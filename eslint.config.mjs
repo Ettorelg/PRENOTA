@@ -11,6 +11,7 @@ export default defineConfig([
     "coverage/**",
     "drizzle/**",
     "mobile/**",
+    "postazione/**",
   ]),
   {
     files: [
