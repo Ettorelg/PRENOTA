@@ -39,7 +39,7 @@ Icone/splash: sostituire `mobile/assets/icon-only.png` e `splash.png` (1024px/27
 ## Roadmap
 
 1. **Fase 1 (fatta)** – shell nativa, icone, splash, offline, back button.
-2. **Fase 2 – Login social (fatto) e push native (codice pronto, manca Firebase)**: Google/Apple in WebView vengono bloccati da Google → usare
+2. **Fase 2 – Login social (fatto) e push native (fatto)**: Google/Apple in WebView vengono bloccati da Google → usare
    `@capacitor/browser` o plugin nativo + callback deep link; registrare token FCM/APNs
    (`@capacitor/push-notifications`) affiancandoli alle sottoscrizioni Web Push in `src/lib/push-notifications.ts`.
    Apple richiede "Sign in with Apple" se si offre Google.
@@ -78,4 +78,4 @@ e riapre l'app con `it.alphasystemsrl.prenota://auth?token=…`. `NativeBridge` 
   `sendPushToUser` invia sia Web Push sia FCM. Nuove prenotazioni online → notifica ai titolari e all'operatore (`notifyBusinessTeam`).
 - Railway: variabile `FIREBASE_SERVICE_ACCOUNT` = JSON dell'account di servizio Firebase (anche in base64).
 - App: serve `mobile/android/app/google-services.json`, poi `npm i @capacitor/push-notifications@^7 && npx cap sync android`.
-  Il plugin non è ancora incluso: senza `google-services.json` l'app andrebbe in crash all'avvio.
+  Incluso dalla versione 1.2.0 (progetto Firebase `prenota-1c640`).
