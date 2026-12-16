@@ -65,7 +65,7 @@
 .dash-list small { display:block; color:#857770; }
 .dash-list em { color:#6f5145; font-size:.78rem; font-style:normal; font-weight:700; }
 .dash-booking { display:flex; gap:18px; align-items:center; flex-wrap:wrap; }
-.dash-booking > div { flex:1; min-width:220px; display:grid; gap:10px; }
+.dash-booking > div:first-child { flex:1; min-width:220px; display:grid; gap:10px; }
 .dash-copy { display:flex; gap:8px; }
 .dash-copy input { flex:1; min-width:0; min-height:42px; padding:8px 10px; border:1px solid #ddd3cd; border-radius:10px; background:#faf8f7; }
 .dash-qr { padding:6px; border:1px solid #efe8e4; border-radius:12px; background:#fff; line-height:0; }
