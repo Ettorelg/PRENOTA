@@ -41,8 +41,8 @@ public class UiSmokeTest {
     static JSONObject snapshot() throws Exception {
         LocalDate today = LocalDate.now(ZoneId.of("Europe/Rome"));
         JSONArray perms = new JSONArray();
-        return j("apiVersion", 2, "serverTime", Instant.now().toString(),
-                "business", j("id", "biz", "name", "Salone Test", "slug", "test", "timezone", "Europe/Rome"),
+        return j("apiVersion", 3, "serverTime", Instant.now().toString(),
+                "business", j("id", "biz", "name", "Salone Test", "slug", "test", "timezone", "Europe/Rome", "bookingUrl", "https://prenota.example.test/s/test"),
                 "serviceCategories", new JSONArray().put(j("id", "k1", "name", "Capelli", "sortOrder", 0, "active", true)),
                 "services", new JSONArray()
                         .put(j("id", "s1", "name", "Piega", "durationMinutes", 30, "price", "20.00", "category", "Capelli", "categoryId", "k1", "active", true, "additionalServiceMode", "ALL", "compatibleServiceIds", new JSONArray(), "capacity", 1))
@@ -68,8 +68,14 @@ public class UiSmokeTest {
                 "waitlist", new JSONArray().put(j("id", "wl1", "serviceId", "s1", "staffId", JSONObject.NULL, "customerId", "c1", "customerName", "Anna Rossi", "email", "", "phone", "333",
                         "startsAt", JSONObject.NULL, "requestedDay", today.plusDays(3).toString(), "anyStaff", true, "status", "WAITING", "offerExpiresAt", JSONObject.NULL, "createdAt", Instant.now().toString())),
                 "inventory", j("enabled", true, "categories", new JSONArray().put(j("id", "ic1", "name", "Rivendita")),
-                        "products", new JSONArray().put(j("id", "p1", "categoryId", "ic1", "name", "Shampoo", "sku", "SH1", "salePrice", "3.00", "stock", 1, "minimumStock", 2))),
-                "fidelity", j("settings", JSONObject.NULL, "rules", new JSONArray().put(j("id", "rule1", "points", 10, "type", "DISCOUNT_EUR", "value", 500, "serviceId", JSONObject.NULL)), "promotions", new JSONArray()),
+                        "products", new JSONArray().put(j("id", "p1", "categoryId", "ic1", "name", "Shampoo", "sku", "SH1", "salePrice", "3.00", "stock", 1, "minimumStock", 2)),
+                        "productServices", new JSONArray().put(j("productId", "p1", "serviceId", "s1", "quantity", 1)),
+                        "categoryServices", new JSONArray().put(j("inventoryCategoryId", "ic1", "serviceId", "s2")),
+                        "categoryServiceCategories", new JSONArray().put(j("inventoryCategoryId", "ic1", "serviceCategoryId", "k1")),
+                        "movements", new JSONArray().put(j("id", "mv1", "productId", "p1", "quantity", -1, "reason", "VENDITA", "note", JSONObject.NULL, "createdAt", Instant.now().toString()))),
+                "fidelity", j("settings", JSONObject.NULL, "rules", new JSONArray().put(j("id", "rule1", "points", 10, "type", "DISCOUNT_EUR", "value", 500, "serviceId", JSONObject.NULL)),
+                        "promotions", new JSONArray().put(j("id", "pr1", "serviceId", "s1", "discountPercent", 20, "startsAt", at(today, 0, 0), "endsAt", at(today.plusDays(7), 23, 59))),
+                        "broadcasts", new JSONArray().put(j("id", "b1", "promotionId", "pr1", "status", "PARTIAL", "recipients", 10, "sent", 8, "failed", 2, "sentAt", Instant.now().toString(), "createdAt", Instant.now().toString()))),
                 "fiscal", j("model", JSONObject.NULL, "host", "", "port", 80, "vatCode", "1", "verified", false));
     }
 
@@ -118,8 +124,12 @@ public class UiSmokeTest {
 
     @Test public void navigatesAllSectionsAndSheets() {
         assertEquals("main", m.screen);
-        for (String s : new String[]{"home", "agenda", "sospesi", "clienti", "staff", "servizi", "magazzino", "report", "chiusura", "fiscale"}) nav(s);
+        for (String s : new String[]{"home", "agenda", "sospesi", "clienti", "staff", "servizi", "magazzino", "fidelity", "report", "chiusura", "fiscale"}) nav(s);
         nav("agenda");
+        View view = m.getWindow().getDecorView().findViewWithTag("agenda-view");
+        assertTrue(view.performClick()); idle(); assertEquals("week", m.agendaView);
+        assertTrue(view.performClick()); idle(); assertEquals("month", m.agendaView);
+        assertTrue(view.performClick()); idle(); assertEquals("day", m.agendaView);
         dialog(() -> m.appointmentSheet("a1"));
         dialog(() -> ApptSheet.reschedule(m, "a1"));
         dialog(() -> ApptSheet.changeService(m, "a1"));
@@ -144,6 +154,54 @@ public class UiSmokeTest {
         dialog(() -> InventoryScreen.move(m, engine.inventoryItems("products").get(0)));
         dialog(() -> InventoryScreen.newProduct(m));
         dialog(() -> InventoryScreen.newCategory(m));
+        dialog(() -> InventoryScreen.links(m));
+        dialog(() -> FidelityScreen.newRule(m));
+        dialog(() -> FidelityScreen.newPromotion(m));
+    }
+
+    @Test public void homeShowsBookingLinkAndQr() {
+        nav("home");
+        View url = m.getWindow().getDecorView().findViewWithTag("booking-url");
+        assertNotNull(url);
+        assertEquals("https://prenota.example.test/s/test", ((android.widget.TextView) url).getText().toString());
+        android.widget.ImageView qr = m.getWindow().getDecorView().findViewWithTag("booking-qr");
+        assertNotNull("QR code", qr);
+        assertNotNull(qr.getDrawable());
+    }
+
+    @Test public void fidelityScreenSavesSettingsAsOperation() throws Exception {
+        nav("fidelity");
+        View save = m.getWindow().getDecorView().findViewWithTag("fidelity-save");
+        assertNotNull(save);
+        assertTrue(save.performClick());
+        idle();
+        assertEquals(1, engine.pendingOps());
+        JSONObject st = engine.fidelity().getJSONObject("settings");
+        assertEquals("BY_SPEND", st.getString("awardMode"));
+        assertEquals(1000, st.getInt("spendCents"));
+        assertTrue(m.enqueue("inventory.link.product", j("productId", "p1", "serviceId", "s2", "quantity", 2), null));
+        assertEquals(2, engine.inventoryItems("productServices").size());
+    }
+
+    @Test public void operatorLinkedToStaffIsLimitedToOwnAgenda() throws Exception {
+        JSONObject op = j("id", "op3", "name", "Marco", "permissions", new JSONArray().put("agenda.view").put("agenda.edit"), "admin", false, "staffId", "t2");
+        engine.login(op);
+        idle();
+        assertEquals("t2", engine.restrictedStaffId());
+        assertTrue(engine.canEditFor("t2"));
+        assertFalse(engine.canEditFor("t1"));
+        assertEquals(1, engine.editableStaff().size());
+        assertEquals("t2", engine.editableStaff().get(0).getString("id"));
+        assertEquals("t2", m.agendaStaff().get(0).getString("id")); // propria colonna per prima
+        nav("agenda");
+        dialog(() -> m.appointmentSheet("a1")); // appuntamento di un altro: sola lettura
+        dialog(() -> m.newAppointment(null, null));
+        // con agenda.all nessuna restrizione
+        engine.login(j("id", "op4", "name", "Marco", "permissions", new JSONArray().put("agenda.view").put("agenda.edit").put("agenda.all"), "admin", false, "staffId", "t2"));
+        idle();
+        assertNull(engine.restrictedStaffId());
+        assertTrue(engine.canEditFor("t1"));
+        assertFalse(m.sections().stream().anyMatch(x -> "fidelity".equals(x[0])));
     }
 
     @Test public void quickActionsUpdateLocalStateAndQueue() throws Exception {

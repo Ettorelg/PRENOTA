@@ -2,7 +2,7 @@ import { and, eq, sql } from "drizzle-orm";
 import { appointments, businessMemberships, customerRelations, locations, services, staffAbsences, staffMembers, staffServices, workingHours } from "@/db/schema";
 import { sendAbsenceConflictNotification } from "@/lib/staff-invitations";
 import { validateDailyShifts, type DailyShift } from "@/modules/availability/domain/staff-shifts";
-import { DomainError, runUnit, type ActorContext, type UnitOptions } from "@/modules/shared/application/actor";
+import { assertStaffScope, DomainError, runUnit, type ActorContext, type UnitOptions } from "@/modules/shared/application/actor";
 
 export async function createStaffMember(actor: ActorContext, input: { name: string; title?: string | null; locationId?: string; staffId?: string }, options?: UnitOptions) {
   return runUnit(options, async tx => {
@@ -72,6 +72,7 @@ export const ABSENCE_CONFLICT_MESSAGE = "Sono presenti appuntamenti sovrapposti.
  */
 export async function addStaffAbsence(actor: ActorContext, input: { staffId: string; startsAt: Date; endsAt: Date; reason?: string | null; force: boolean; timezone: string; businessName: string; absenceId?: string }, options?: UnitOptions) {
   if (input.endsAt <= input.startsAt) throw new DomainError("La fine dell’assenza deve essere successiva all’inizio.");
+  assertStaffScope(actor, input.staffId, "Puoi registrare solo le tue assenze.");
   return runUnit(options, async (tx, defer) => {
     const [staff] = await tx.select({ id: staffMembers.id }).from(staffMembers).where(and(eq(staffMembers.id, input.staffId), eq(staffMembers.businessId, actor.businessId), eq(staffMembers.active, true))).limit(1);
     if (!staff) throw new DomainError("Profilo operatore non collegato.");

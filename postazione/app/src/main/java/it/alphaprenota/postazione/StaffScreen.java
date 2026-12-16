@@ -39,9 +39,12 @@ final class StaffScreen {
             }
             box.addView(head, lpm(-1, -2, dp(m, 4)));
             Instant now = Instant.now();
-            for (JSONObject s : e.activeStaff()) {
+            List<JSONObject> staffList = m.agendaStaff();
+            String own = e.linkedStaffId();
+            for (JSONObject s : staffList) {
                 LinearLayout c = vbox(m);
                 card(m, c);
+                if (s.optString("id").equals(own)) c.addView(text(m, "Le mie assenze e i miei orari", 13, BRAND, true));
                 c.addView(text(m, s.optString("name") + (s.optString("title").isEmpty() || s.isNull("title") ? "" : " · " + s.optString("title")), 18, TEXT, true));
                 c.addView(text(m, hoursSummary(e, s.optString("id")), 14, MUTED, false));
                 List<JSONObject> abs = new ArrayList<>();
@@ -52,7 +55,7 @@ final class StaffScreen {
                 for (JSONObject a : abs) c.addView(text(m, "Assenza: " + m.fmtDayTime(a.optString("startsAt")) + " → " + m.fmtDayTime(a.optString("endsAt"))
                         + (a.optString("reason").isEmpty() || a.isNull("reason") ? "" : " · " + a.optString("reason")) + (a.optBoolean("local") ? " (da sincronizzare)" : ""), 14, 0xFFE65100, false));
                 LinearLayout bs = hbox(m);
-                if (e.can("agenda.edit")) bs.addView(ApptSheet.btn(m, "+ Assenza", () -> addAbsence(m, s)), weight(1));
+                if (e.canEditFor(s.optString("id"))) bs.addView(ApptSheet.btn(m, "+ Assenza", () -> addAbsence(m, s)), weight(1));
                 if (e.isAdmin()) {
                     bs.addView(gap(m, 6)); bs.addView(ApptSheet.btn(m, "Modifica", () -> editStaff(m, s)), weight(1));
                     bs.addView(gap(m, 6)); bs.addView(ApptSheet.btn(m, "Servizi", () -> services(m, s)), weight(1));
@@ -197,6 +200,28 @@ final class StaffScreen {
     static void services(MainActivity m, JSONObject s) {
         Engine e = m.engine;
         MainActivity.Sheet sh = m.newSheet("Servizi di " + s.optString("name"));
+        // "Assegna categoria" della dashboard: abilita tutti i servizi attivi della categoria
+        List<JSONObject> cats = new ArrayList<>();
+        for (JSONObject c : e.items("serviceCategories")) if (c.optBoolean("active", true)) cats.add(c);
+        if (!cats.isEmpty()) {
+            LinearLayout cr = hbox(m);
+            android.widget.Spinner csp = m.spinner(MainActivity.names(cats));
+            cr.addView(csp, new LinearLayout.LayoutParams(0, dp(m, 52), 1));
+            Button all = secondary(m, "Abilita categoria");
+            all.setOnClickListener(v -> {
+                String cid = cats.get(csp.getSelectedItemPosition()).optString("id");
+                int n = 0;
+                try {
+                    for (JSONObject svc : e.activeServices()) if (cid.equals(svc.optString("categoryId")) && !e.staffDoes(s.optString("id"), svc.optString("id"))) {
+                        e.enqueue("staff.service.assign", new JSONObject().put("staffId", s.getString("id")).put("serviceId", svc.getString("id"))); n++;
+                    }
+                } catch (Exception ex) { m.toast(ex.getMessage()); return; }
+                m.toast(n == 0 ? "Servizi della categoria già abilitati" : "Abilitati " + n + " servizi");
+                sh.dialog.dismiss(); services(m, s);
+            });
+            cr.addView(gap(m, 6)); cr.addView(all);
+            sh.box.addView(cr, lpm(-1, -2, dp(m, 2)));
+        }
         for (JSONObject svc : e.activeServices()) {
             CheckBox cb = new CheckBox(m);
             cb.setText(svc.optString("name") + (svc.optString("category").isEmpty() ? "" : " · " + svc.optString("category")));

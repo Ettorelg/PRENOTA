@@ -18,28 +18,30 @@ echo "sdk.dir=/opt/android-sdk" > local.properties   # non versionato
 POSTAZIONE_IT_URL=http://localhost:3178 POSTAZIONE_IT_DB=postgresql://beauty@localhost:5432/beauty ./gradlew testDebugUnitTest
 ```
 
-Versione 0.2.0 (versionCode 2): API postazione v2. I test girano senza emulatore (Robolectric 4.14, SDK 34):
+Versione 0.3.0 (versionCode 3): API postazione v3. I test girano senza emulatore (Robolectric 4.14, SDK 34):
 `SecureStore` ha un'implementazione sostituibile (`SecureStore.impl`), nei test `FakeSealer` sostituisce l'Android Keystore.
 Le dipendenze Maven Central sono scaricate anche dal mirror Google (`settings.gradle`) perché repo.maven.apache.org
 risponde 429 dalla rete di build.
 
 Progetto Gradle standard: AGP 8.7.2, Gradle 8.14.3 (wrapper), Java 8 sorgente, minSdk 28,
 targetSdk 35, `applicationId it.alphasystemsrl.prenota.postazione`. Nessun Kotlin, Compose o
-WebView: viste Android native costruite da codice, come AlphaMenu. Unica dipendenza:
-BouncyCastle `bcprov-jdk18on` (licenza MIT) per Ed25519 su Android 9.
+WebView: viste Android native costruite da codice, come AlphaMenu. Dipendenze:
+BouncyCastle `bcprov-jdk18on` (licenza MIT) per Ed25519 su Android 9; ZXing `core` 3.5.3 (Apache-2.0) per il QR del link prenotazioni.
 
 ## Struttura (`app/src/main/java/it/alphaprenota/postazione`)
 
 | File | Ruolo |
 |---|---|
 | `MainActivity` | UI: attivazione, scelta operatore + PIN, barra laterale per sezioni filtrata per permessi, agenda giorno, nuovo appuntamento, incasso, sospesi, clienti, fiscale; blocco automatico dopo 5 minuti |
-| `HomeScreen` | "Oggi": appuntamenti, arrivati, da incassare, incassato oggi (dal server se online), prossimi arrivi, badge richieste/lista d'attesa |
+| `HomeScreen` | "Oggi": appuntamenti, arrivati, da incassare, incassato oggi (dal server se online), prossimi arrivi, badge richieste/lista d'attesa, conteggi, link prenotazioni + QR + condividi |
+| `BookingQr` | QR code del link prenotazioni (ZXing) |
+| `FidelityScreen` | admin: assegnazione punti, premi, promozioni a tempo, invio a tutti i clienti con esito |
 | `ApptSheet` | scheda appuntamento: stati, sposta (con "orari liberi" da `/disponibilita`), cambia servizio, aggiuntivi, articoli, prezzo, incasso, riscatto premio |
 | `RequestsScreen` | richieste di spostamento (approva/rifiuta), lista d'attesa (rimuovi), sessioni a capienza (serie: crea/annulla) |
 | `CustomerScreens` | scheda cliente con storico da `GET /clienti/{id}`, modifica, unione duplicati, riscatto premio Fidelity |
 | `StaffScreen` | assenze (conflitti → conferma → reinvio `force:true`), admin: anagrafica, servizi abilitati, orari (0–2 turni) |
 | `ServicesScreen` | admin: categorie e servizi con tutti i campi (ripetizione, online, capienza, lista d'attesa, aggiuntivi compatibili) |
-| `InventoryScreen` | magazzino: giacenza/minimo (sotto scorta evidenziati), carico/scarico/vendita/rettifica, nuovi articoli/categorie |
+| `InventoryScreen` | magazzino: giacenza/minimo (sotto scorta evidenziati), carico/scarico/vendita/rettifica, nuovi articoli/categorie, collegamenti a servizi/categorie, ultimi movimenti |
 | `ReportScreen` | report del periodo da `GET /report` (incassi per metodo, per collaboratore/servizio/categoria/mese, esiti, clienti) |
 | `ClosingScreen` | chiusura giornaliera: incassi di oggi per metodo (postazione + salone), esiti scontrini, contatore Z DCR13 (sola lettura) |
 | `LocalApply` | anteprima ottimistica di tutte le operazioni sull'istantanea (logica pura, testata) |
@@ -99,10 +101,27 @@ BouncyCastle `bcprov-jdk18on` (licenza MIT) per Ed25519 su Android 9.
   dell'accodamento. Nessun comando fiscale di chiusura Z: la Z si fa sul registratore; per DCR13 si legge solo il contatore
   (`i/`, già usato per l'emissione).
 
+### Novità v3 (0.3.0)
+
+Con la 0.3.0 tutte le funzioni della dashboard `/app` sono nell'app, tranne profilo, configurazione, inviti staff,
+dispositivi/operatori e impostazioni del registratore (vedi `../docs/CONVERSIONE_APP.md`).
+
+- **Fidelity** (admin, voce "Fidelity"): impostazioni punti, premi (sconto €/%, omaggio), promozioni a tempo, "Invia a tutti i clienti"
+  (`promotion.send` immediato, l'esito arriva con la sync in `fidelity.broadcasts`).
+- **Magazzino**: "Collegamenti" (articolo→servizio con quantità, categoria articoli→servizio/categoria servizi), "Usato in" per articolo,
+  ultimi 50 movimenti.
+- **Operatore collegato allo staff** (dashboard › Dispositivi, `operators[].staffId`): senza il permesso `agenda.all` l'operatore
+  crea/modifica solo i propri appuntamenti e registra solo le proprie assenze (stessa regola applicata dal server); la sua colonna è
+  la prima in agenda e nello Staff ("Le mie assenze e i miei orari"); "Oggi" mostra solo i suoi arrivi. Con `agenda.all` (predefinito
+  per i nuovi operatori) nessuna limitazione.
+- **Oggi**: link pubblico di prenotazione (`business.bookingUrl`) con QR, Condividi (intent di sistema) e Copia; conteggi clienti/collaboratori/servizi.
+- **Agenda**: viste Giorno / Settimana / Mese (pulsante accanto a "Richieste"); "Sposta" offre anche "Proponi al cliente (email)"
+  (`appointment.reschedule.propose`, l'appuntamento resta invariato finché il cliente non accetta).
+- **Staff**: "Abilita categoria" (tutti i servizi attivi di una categoria) nei servizi del collaboratore.
+
 ### Limiti noti
 
-- Collegamenti articolo↔servizio, regole Fidelity e promozioni: solo dashboard online (API in sola lettura).
-- Assenze: tutti gli operatori con `agenda.edit` possono registrarle per qualsiasi collaboratore (l'API non collega operatori PIN e staff).
+- Vista settimana/mese: solo il periodo sincronizzato (da ieri a +30 giorni).
 - `payments_log` conta anche incassi poi rifiutati dal server (es. importo oltre il residuo): il totale "salone" dal server fa fede.
 
 ## Portato da AlphaMenu (`ettorelg/native-app`, stesso titolare)

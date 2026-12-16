@@ -1,6 +1,6 @@
-# API postazione (v2)
+# API postazione (v3)
 
-v2 estende v1 senza rompere nulla: tutti i campi e le operazioni v1 restano validi. Le aggiunte sono marcate **(v2)**.
+v3 estende v2 (che estende v1) senza rompere nulla: tutti i campi e le operazioni precedenti restano validi. Le aggiunte sono marcate **(v2)** / **(v3)**.
 
 Base URL: `https://prenota.alphasystemsrl.it`. JSON UTF-8. Orari ISO-8601 UTC. Importi stringhe decimali ("25.00").
 
@@ -35,8 +35,8 @@ Tutte le altre chiamate: `Authorization: Bearer <deviceId>.<credential>`. 401 = 
 ```json
 {
   "serverTime": "...",
-  "apiVersion": 2,
-  "business": { "id", "name", "slug", "timezone", "address", "phone" },
+  "apiVersion": 3,
+  "business": { "id", "name", "slug", "timezone", "address", "phone", "bookingUrl": "https://prenota.alphasystemsrl.it/s/<slug>" }, // bookingUrl v3
   "services": [{ "id", "name", "durationMinutes", "price", "category", "active",
                  "categoryId", "description", "repeatPrice": "15.00"|null, "repeatPriceEnabled", "repeatDurationMinutes": 45|null,
                  "onlineBookable", "capacity", "waitlistEnabled", "waitlistConfirmationMinutes", "addsDuration",
@@ -47,7 +47,8 @@ Tutte le altre chiamate: `Authorization: Bearer <deviceId>.<credential>`. 401 = 
   "workingHours": [{ "id", "staffId", "weekday": 0-6 (0 = domenica), "startMinutes", "endMinutes" }], // v2
   "absences": [{ "id", "staffId", "startsAt", "endsAt", "reason" }],                                // v2, da ieri a +60 giorni
   "serviceOccurrences": [{ "id", "serviceId", "staffId", "startsAt", "endsAt", "capacity" }],         // v2 sessioni attive, da ieri a +60 giorni
-  "operators": [{ "id", "name", "pinSalt": "<base64>", "pinHash": "<base64>", "iterations": 210000, "permissions": ["agenda.view", ...], "admin": false }],
+  "operators": [{ "id", "name", "pinSalt": "<base64>", "pinHash": "<base64>", "iterations": 210000, "permissions": ["agenda.view", ...], "admin": false,
+                  "staffId": "<staffId>"|null }],                                                     // staffId v3: membro dello staff collegato
   "customers": [{ "id", "name", "phone", "email", "points", "notes" }],
   "appointments": [{ "id", "staffId", "serviceId", "serviceName", "customerId", "customerName", "customerPhone", "startsAt", "endsAt", "status", "price", "total", "amountPaid", "paymentStatus", "notes", "source",
                      "version": 3, "updatedAt": "...", "durationMinutes": 45,
@@ -55,10 +56,15 @@ Tutte le altre chiamate: `Authorization: Bearer <deviceId>.<credential>`. 401 = 
                      "products": [{ "id", "productId": "<uuid>"|null, "description", "quantity", "unitPrice" }] }],
   "rescheduleRequests": [{ "id", "appointmentId", "proposedStaffId", "proposedStartsAt", "proposedEndsAt", "proposerType": "CUSTOMER"|"STAFF", "expiresAt", "createdAt" }], // v2 solo PENDING
   "waitlist": [{ "id", "serviceId", "staffId", "customerId", "customerName", "email", "phone", "startsAt", "requestedDay", "anyStaff", "status": "WAITING"|"OFFERED", "offerExpiresAt", "createdAt" }], // v2
-  "inventory": { "enabled": true, "categories": [{ "id", "name" }], "products": [{ "id", "categoryId", "name", "sku", "salePrice", "stock", "minimumStock" }] }, // v2
+  "inventory": { "enabled": true, "categories": [{ "id", "name" }], "products": [{ "id", "categoryId", "name", "sku", "salePrice", "stock", "minimumStock" }], // v2
+                 "productServices": [{ "productId", "serviceId", "quantity" }],                     // v3 collegamenti articolo → servizio
+                 "categoryServices": [{ "inventoryCategoryId", "serviceId" }],                       // v3
+                 "categoryServiceCategories": [{ "inventoryCategoryId", "serviceCategoryId" }],      // v3
+                 "movements": [{ "id", "productId", "quantity": -2, "reason", "note", "createdAt" }] }, // v3 ultimi 50 movimenti
   "fidelity": { "settings": { "awardMode", "spendCents", "pointsAward", "pointsValidityMonths", "allowRewardStacking" } | null,
                 "rules": [{ "id", "points", "type", "value", "serviceId" }],
-                "promotions": [{ "id", "serviceId", "discountPercent", "startsAt", "endsAt" }] },          // v2 sola lettura
+                "promotions": [{ "id", "serviceId", "discountPercent", "startsAt", "endsAt" }],            // v2 (attive o future)
+                "broadcasts": [{ "id", "promotionId", "status": "SENDING"|"SENT"|"PARTIAL"|"FAILED", "recipients", "sent", "failed", "sentAt", "createdAt" }] }, // v3 ultimi 20 invii
   "fiscal": { "model": "AXON_DADO" | "AXON_DCR13" | null, "host": "192.168.1.50", "port": 80, "vatCode": "1", "verified": false }
 }
 ```
@@ -68,7 +74,9 @@ Stati appuntamento: BOOKED, CONFIRMED, ARRIVED, COMPLETED, NO_SHOW, CANCELLED. S
 
 ## Permessi operatore
 
-`agenda.view`, `agenda.edit`, `cassa.incassa`, `cassa.fiscale`, `clienti.view`, `clienti.edit` (v2), `magazzino` (v2), `report.view` (v2), `chiusure`.
+`agenda.view`, `agenda.edit`, `agenda.all` (v3), `cassa.incassa`, `cassa.fiscale`, `clienti.view`, `clienti.edit` (v2), `magazzino` (v2), `report.view` (v2), `chiusure`.
+
+**Operatori collegati allo staff (v3).** In dashboard (Dispositivi) un operatore può essere collegato a un membro dello staff (`operators[].staffId`). Un operatore **non admin**, collegato e **senza `agenda.all`** ha le stesse limitazioni dell'accesso STAFF online sulle operazioni con permesso `agenda.edit`: crea/modifica/sposta/propone solo appuntamenti del proprio collaboratore, approva/rifiuta solo richieste sui propri appuntamenti, programma solo le proprie sessioni, registra solo le proprie assenze (errori es. "Appuntamento non disponibile.", "Puoi creare appuntamenti solo nella tua agenda.", "Puoi registrare solo le tue assenze."). Le operazioni di cassa (`cassa.incassa`: incasso, prezzo, riscatto) non sono limitate. `agenda.all` è selezionato di default per i nuovi operatori; gli operatori non collegati non hanno limitazioni (comportamento v2).
 Un operatore con `admin: true` ha tutti i permessi ed è l'unico che può eseguire le operazioni **admin**. Il server verifica il permesso di ogni operazione; le letture (`sync`, `clienti/{id}`, `report`, `disponibilita`) sono a livello di postazione: l'app deve nascondere schede/report a chi non ha `clienti.view` / `report.view`.
 
 ## Operazioni (outbox)
@@ -100,6 +108,7 @@ Risposta: `{ "results": [{ "id", "ok": true, "result"?: {...} } | { "id", "ok": 
 | `appointment.product.remove` | `{ lineId }` | – | Solo appuntamenti attivi; se da magazzino ricarica la giacenza (STORNO_PRENOTAZIONE). |
 | `appointment.series.create` | `{ serviceId, staffId, startsAt: "YYYY-MM-DDTHH:mm" (ora locale attività), capacity: 1-500, frequency: ONCE\|DAILY\|WEEKLY, occurrences?: 1-104, interval?: 1-12 }` | `{ occurrenceIds: [...] }` | Sessioni di servizi a capienza (corsi). Occorrenze già esistenti ignorate. |
 | `appointment.series.cancel` | `{ occurrenceId }` | – | Rifiuto se la sessione ha iscritti attivi. |
+| `appointment.reschedule.propose` (v3) | `{ appointmentId, startsAt, staffId? }` | `{ requestId, startsAt, endsAt, staffId, expiresAt }` | **Proposta** al cliente (come "Sposta" della dashboard): stessi controlli di `appointment.reschedule` (senza blocco per altre richieste), crea una richiesta `proposerType` STAFF valida 24 h e invia dopo il commit l'email con il link per accettare. L'appuntamento resta invariato finché il cliente non accetta. Rifiuto se il cliente non ha email. Sostituisce le richieste pendenti dell'appuntamento. |
 | `reschedule.approve` | `{ requestId }` | `{ alreadyAccepted }` | Solo richieste del cliente (`proposerType` CUSTOMER) PENDING; già approvata = ok. Ricontrolla turno, assenze e conflitti; se scaduta viene riaperta per 5 minuti. |
 | `reschedule.reject` | `{ requestId }` | – | Solo richieste CUSTOMER PENDING ("La richiesta è già stata gestita."). |
 | `waitlist.remove` | `{ entryId }` | – | Stato REMOVED (id inesistente = nessun effetto). |
@@ -128,6 +137,8 @@ Risposta: `{ "results": [{ "id", "ok": true, "result"?: {...} } | { "id", "ok": 
 | `stock.move` | `{ productId, reason: CARICO\|SCARICO\|VENDITA\|RETTIFICA, quantity, note? }` | `{ stock }` | CARICO/SCARICO/VENDITA: `quantity` > 0. RETTIFICA: `quantity` = giacenza contata (≥ 0), il movimento registra la differenza. Rifiuto se la giacenza diventerebbe negativa ("Giacenza insufficiente."). |
 | `product.create` | `{ productId?, categoryId, name, sku?, price, stock?: 0, minimum?: 0 }` | `{ productId }` | SKU univoco. Giacenza iniziale registrata come CARICO_INIZIALE. |
 | `product.category.create` | `{ categoryId?, name }` | `{ categoryId }` | Nome univoco. |
+| `inventory.link.product` (v3) | `{ productId, serviceId, quantity: 1-1000 }` | – | Articolo usato nel servizio (quantità per servizio); ripetuto = aggiorna la quantità. |
+| `inventory.link.category` (v3) | `{ inventoryCategoryId, serviceId }` oppure `{ inventoryCategoryId, serviceCategoryId }` | – | Categoria articoli collegata a un servizio o a una categoria di servizi; già presente = nessun effetto. Entrambi o nessuno → "Indica un servizio oppure una categoria di servizi.". |
 
 ### Amministrazione (solo operatori `admin`)
 
@@ -143,7 +154,16 @@ Risposta: `{ "results": [{ "id", "ok": true, "result"?: {...} } | { "id", "ok": 
 | `staff.service.assign` / `staff.service.remove` | `{ staffId, serviceId }` | – | |
 | `hours.set` | `{ staffId, weekday: 0-6 (0 = domenica), shifts: [{ start: "09:00", end: "13:00" }] }` | – | Sostituisce i turni del giorno: 0 (giorno libero), 1 o 2 turni non sovrapposti. |
 
-Regole Fidelity, premi e promozioni: sola lettura (da `sync`), configurazione solo online.
+### Fidelity (v3, solo operatori `admin`)
+
+| type | data | result | note |
+|---|---|---|---|
+| `fidelity.settings` | `{ awardMode: BY_SPEND\|PER_SERVICE\|PER_APPOINTMENT, spendEuros ≥ 1, pointsAward ≥ 1, pointsValidityMonths: 1-60, allowRewardStacking?: false }` | – | Come "Assegnazione punti" della dashboard (`spendEuros` salvato in centesimi, `sync.fidelity.settings.spendCents`). |
+| `fidelity.rule.create` | `{ ruleId?, points ≥ 1, type: DISCOUNT_EUR\|DISCOUNT_PERCENT\|FREE_SERVICE, value?, serviceId? }` | `{ ruleId }` | `value` in euro per DISCOUNT_EUR (in `sync` in centesimi), percentuale ≤ 100 per DISCOUNT_PERCENT; FREE_SERVICE richiede `serviceId` ("Seleziona il servizio omaggio."). |
+| `fidelity.rule.delete` | `{ ruleId }` | – | Id inesistente = nessun effetto. |
+| `promotion.create` | `{ promotionId?, serviceId, discountPercent: 1-100, startsAt, endsAt }` | `{ promotionId }` | Servizio attivo; fine dopo l'inizio. |
+| `promotion.delete` | `{ promotionId }` | – | Id inesistente = nessun effetto. |
+| `promotion.send` | `{ promotionId }` | `{ broadcastId, recipients }` | Registra l'invio (SENDING, `recipients` = clienti con email distinte) e invia email/WhatsApp **dopo il commit**; l'esito (SENT/PARTIAL/FAILED, conteggi) compare in `sync.fidelity.broadcasts`. "Nessun cliente con email disponibile." se nessun destinatario. Non ripetere con un nuovo id se non si vuole un secondo invio. |
 
 ## Letture (v2)
 

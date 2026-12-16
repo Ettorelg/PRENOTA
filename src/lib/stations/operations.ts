@@ -10,13 +10,14 @@ import { ensureRescheduleSchema } from "@/lib/ensure-reschedule-schema";
 import { ensureServicePricingSchema } from "@/lib/ensure-service-pricing-schema";
 import { bookAppointment } from "@/modules/appointments/application/booking";
 import { addAdditionalService, addCustomProductToAppointment, addInventoryProductToAppointment, changeAppointmentService, removeAdditionalService, removeProductFromAppointment, updateAppointmentPrice } from "@/modules/appointments/application/edit";
-import { approveCustomerReschedule, cancelServiceOccurrence, createServiceOccurrences, moveAppointment, rejectCustomerReschedule, removeWaitlistEntry } from "@/modules/appointments/application/reschedule";
+import { approveCustomerReschedule, cancelServiceOccurrence, createServiceOccurrences, moveAppointment, proposeAppointmentReschedule, rejectCustomerReschedule, removeWaitlistEntry } from "@/modules/appointments/application/reschedule";
 import { changeAppointmentStatus, lockAppointment, recordAppointmentPayment } from "@/modules/appointments/application/status";
 import { parseTimeToMinutes } from "@/modules/availability/domain/time-slots";
 import { createService, createServiceCategory, deleteService, updateService } from "@/modules/catalog/application/catalog";
 import { mergeDuplicateCustomers, updateCustomer } from "@/modules/customers/application/customers";
+import { createFidelityRule, createPromotion, deleteFidelityRule, deletePromotion, saveFidelitySettings, sendPromotionToAllCustomers } from "@/modules/fidelity/application/config";
 import { redeemFidelityReward } from "@/modules/fidelity/application/points";
-import { createInventoryCategory, createInventoryProduct, moveStock } from "@/modules/inventory/application/inventory";
+import { createInventoryCategory, createInventoryProduct, linkInventoryCategoryToService, linkInventoryCategoryToServiceCategory, linkProductToService, moveStock } from "@/modules/inventory/application/inventory";
 import { DomainError, type ActorContext, type DeferredTask, type Tx, type UnitOptions } from "@/modules/shared/application/actor";
 import { addStaffAbsence, assignServiceToStaff, createStaffMember, deleteStaffMember, removeServiceFromStaff, saveWorkingDay, updateStaffMember } from "@/modules/staff/application/staff";
 import type { StationDevice } from "./auth";
@@ -108,6 +109,11 @@ const HANDLERS: Record<string, Handler> = {
     return createServiceOccurrences(actor, { ...data, timezone: (await business()).timezone }, options);
   } },
   "appointment.series.cancel": { permission: "agenda.edit", run: async ({ actor, op, options }) => cancelServiceOccurrence(actor, z.object({ occurrenceId: uuid }).parse(op.data), options) },
+  "appointment.reschedule.propose": { permission: "agenda.edit", run: async ({ actor, op, options, business }) => {
+    const data = z.object({ appointmentId: uuid, startsAt: isoInstant, staffId: uuid.nullish() }).parse(op.data);
+    const info = await business();
+    return proposeAppointmentReschedule(actor, { appointmentId: data.appointmentId, startsAt: data.startsAt, staffId: data.staffId ?? undefined, timezone: info.timezone, businessName: info.name }, options);
+  } },
   "reschedule.approve": { permission: "agenda.edit", run: async ({ actor, op, options }) => approveCustomerReschedule(actor, z.object({ requestId: uuid }).parse(op.data), options) },
   "reschedule.reject": { permission: "agenda.edit", run: async ({ actor, op, options }) => rejectCustomerReschedule(actor, z.object({ requestId: uuid }).parse(op.data), options) },
   "waitlist.remove": { permission: "agenda.edit", run: async ({ actor, op, options }) => removeWaitlistEntry(actor, z.object({ entryId: uuid }).parse(op.data), options) },
@@ -139,6 +145,38 @@ const HANDLERS: Record<string, Handler> = {
     await requireInventory(ctx);
     const data = z.object({ productId: uuid.nullish(), categoryId: uuid, name: z.string().trim().min(2).max(120), sku: z.string().trim().max(60).nullish(), price: money, stock: z.coerce.number().int().min(0).default(0), minimum: z.coerce.number().int().min(0).default(0) }).parse(ctx.op.data);
     return createInventoryProduct(ctx.actor, { ...data, sku: data.sku || null, productId: data.productId ?? undefined }, ctx.options);
+  } },
+  "inventory.link.product": { permission: "magazzino", run: async ctx => {
+    await requireInventory(ctx);
+    return linkProductToService(ctx.actor, z.object({ productId: uuid, serviceId: uuid, quantity: z.coerce.number().int().min(1).max(1000) }).parse(ctx.op.data), ctx.options);
+  } },
+  "inventory.link.category": { permission: "magazzino", run: async ctx => {
+    await requireInventory(ctx);
+    const data = z.object({ inventoryCategoryId: uuid, serviceId: uuid.nullish(), serviceCategoryId: uuid.nullish() }).parse(ctx.op.data);
+    if (Boolean(data.serviceId) === Boolean(data.serviceCategoryId)) throw new DomainError("Indica un servizio oppure una categoria di servizi.");
+    return data.serviceId
+      ? linkInventoryCategoryToService(ctx.actor, { inventoryCategoryId: data.inventoryCategoryId, serviceId: data.serviceId }, ctx.options)
+      : linkInventoryCategoryToServiceCategory(ctx.actor, { inventoryCategoryId: data.inventoryCategoryId, serviceCategoryId: data.serviceCategoryId! }, ctx.options);
+  } },
+  // ---- v3: fidelity (solo operatori admin) ----
+  "fidelity.settings": { permission: ADMIN, run: async ({ actor, op, options }) => {
+    const data = z.object({ awardMode: z.enum(["BY_SPEND", "PER_SERVICE", "PER_APPOINTMENT"]), spendEuros: z.coerce.number().min(1).max(100000), pointsAward: z.coerce.number().int().min(1).max(100000), pointsValidityMonths: z.coerce.number().int().min(1).max(60), allowRewardStacking: z.boolean().default(false) }).parse(op.data);
+    return saveFidelitySettings(actor, { awardMode: data.awardMode, spendCents: Math.round(data.spendEuros * 100), pointsAward: data.pointsAward, pointsValidityMonths: data.pointsValidityMonths, allowRewardStacking: data.allowRewardStacking }, options);
+  } },
+  "fidelity.rule.create": { permission: ADMIN, run: async ({ actor, op, options }) => {
+    const data = z.object({ ruleId: uuid.nullish(), points: z.coerce.number().int().min(1).max(1000000), type: z.enum(["DISCOUNT_EUR", "DISCOUNT_PERCENT", "FREE_SERVICE"]), value: z.coerce.number().min(0).max(100000).default(0), serviceId: uuid.nullish() }).parse(op.data);
+    return createFidelityRule(actor, { ...data, ruleId: data.ruleId ?? undefined }, options);
+  } },
+  "fidelity.rule.delete": { permission: ADMIN, run: async ({ actor, op, options }) => deleteFidelityRule(actor, z.object({ ruleId: uuid }).parse(op.data), options) },
+  "promotion.create": { permission: ADMIN, run: async ({ actor, op, options }) => {
+    const data = z.object({ promotionId: uuid.nullish(), serviceId: uuid, discountPercent: z.coerce.number().int().min(1).max(100), startsAt: isoInstant, endsAt: isoInstant }).parse(op.data);
+    return createPromotion(actor, { ...data, promotionId: data.promotionId ?? undefined }, options);
+  } },
+  "promotion.delete": { permission: ADMIN, run: async ({ actor, op, options }) => deletePromotion(actor, z.object({ promotionId: uuid }).parse(op.data), options) },
+  "promotion.send": { permission: ADMIN, run: async ({ actor, op, options, business }) => {
+    const info = await business();
+    const result = await sendPromotionToAllCustomers(actor, { promotionId: z.object({ promotionId: uuid }).parse(op.data).promotionId, businessName: info.name, timezone: info.timezone }, options);
+    return { broadcastId: result.broadcastId, recipients: result.recipients };
   } },
   // ---- v2: amministrazione (solo operatori admin) ----
   "category.create": { permission: ADMIN, run: async ({ actor, op, options }) => {
@@ -176,13 +214,19 @@ function ensureSchemas() {
   return schemasReady;
 }
 
+/** Permessi il cui ambito si restringe al membro dello staff collegato (come il ruolo STAFF della dashboard). */
+const SCOPED_PERMISSIONS = new Set(["agenda.edit"]);
+
 async function operatorAllowed(device: StationDevice, operatorId: string | null | undefined, permission: string) {
   if (!operatorId) throw new OperationError("Operatore mancante.");
-  const rows = await db.execute(sql`select name, permissions, admin, active from station_operators where id=${operatorId} and business_id=${device.businessId}`);
-  const op = rows.rows[0] as { name: string; permissions: string; admin: boolean; active: boolean } | undefined;
+  const rows = await db.execute(sql`select name, permissions, admin, active, staff_member_id from station_operators where id=${operatorId} and business_id=${device.businessId}`);
+  const op = rows.rows[0] as { name: string; permissions: string; admin: boolean; active: boolean; staff_member_id: string | null } | undefined;
   if (!op?.active) throw new OperationError("Operatore non valido o disattivato.");
-  if (!op.admin && (permission === ADMIN || !(JSON.parse(op.permissions || "[]") as string[]).includes(permission))) throw new OperationError(permission === ADMIN ? "Operazione riservata agli operatori amministratori." : "Permesso negato per questo operatore.");
-  return op.name;
+  const permissions = JSON.parse(op.permissions || "[]") as string[];
+  if (!op.admin && (permission === ADMIN || !permissions.includes(permission))) throw new OperationError(permission === ADMIN ? "Operazione riservata agli operatori amministratori." : "Permesso negato per questo operatore.");
+  // Operatore collegato a un membro dello staff senza "agenda.all": solo i propri appuntamenti/assenze.
+  const staffRestrictionId = !op.admin && op.staff_member_id && !permissions.includes("agenda.all") && SCOPED_PERMISSIONS.has(permission) ? op.staff_member_id : undefined;
+  return { name: op.name, staffRestrictionId };
 }
 
 const parseResult = (value: string | null | undefined) => { try { return value ? JSON.parse(value) : undefined; } catch { return undefined; } };
@@ -199,8 +243,8 @@ export async function applyOperation(device: StationDevice, op: StationOperation
   try {
     const handler = HANDLERS[op.type];
     if (!handler) throw new OperationError(`Tipo di operazione non supportato: ${op.type}`);
-    const operatorName = await operatorAllowed(device, op.operatorId, handler.permission);
-    const actor: ActorContext = { businessId: device.businessId, actorUserId: null, actorLabel: `Postazione: ${device.name} · ${operatorName}` };
+    const operator = await operatorAllowed(device, op.operatorId, handler.permission);
+    const actor: ActorContext = { businessId: device.businessId, actorUserId: null, actorLabel: `Postazione: ${device.name} · ${operator.name}`, ...(operator.staffRestrictionId ? { staffRestrictionId: operator.staffRestrictionId } : {}) };
     let businessInfo: { timezone: string; name: string; modules: string[] } | undefined;
     const business = async () => {
       if (!businessInfo) {

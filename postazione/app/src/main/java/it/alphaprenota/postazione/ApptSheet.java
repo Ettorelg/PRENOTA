@@ -44,7 +44,7 @@ final class ApptSheet {
             when = MainActivity.capital(s.format(MainActivity.DAY)) + " · " + s.format(MainActivity.HM) + "–" + en.format(MainActivity.HM);
         } catch (Exception ignored) {}
         String status = a.optString("status");
-        boolean edit = e.can("agenda.edit"), cash = e.can("cassa.incassa");
+        boolean edit = e.canEditFor(a.optString("staffId")), cash = e.can("cassa.incassa");
         box.addView(text(m, a.optString("customerName", "Cliente"), 22, TEXT, true));
         LinearLayout badges = hbox(m);
         badges.addView(badge(m, Labels.status(status), Labels.statusColor(status)));
@@ -257,6 +257,28 @@ final class ApptSheet {
             } catch (Exception ex) { err.setText(ex.getMessage()); }
         });
         box.addView(save, lpm(-1, -2, dp(m, 4)));
+        // proposta al cliente (come "Sposta" della dashboard): l'appuntamento resta invariato finché il cliente non accetta via email
+        Button propose = secondary(m, "Proponi al cliente (email)");
+        propose.setOnClickListener(v -> {
+            try {
+                JSONObject st = staff.get(staffSp.getSelectedItemPosition());
+                String chosen = slots.get(timeSp.getSelectedItemPosition());
+                Instant ns = date[0].atTime(LocalTime.parse(chosen)).atZone(e.zone()).toInstant();
+                if (exactStart[0] != null && Instant.parse(exactStart[0]).atZone(e.zone()).format(MainActivity.HM).equals(chosen)) ns = Instant.parse(exactStart[0]);
+                if (ns.isBefore(Instant.now())) { err.setText("Non si può proporre un orario nel passato"); return; }
+                JSONObject data = new JSONObject().put("appointmentId", id).put("startsAt", ns.toString()).put("staffId", st.getString("id"));
+                propose.setEnabled(false);
+                e.submit("appointment.reschedule.propose", data, (r, ex) -> {
+                    propose.setEnabled(true);
+                    if (ex != null) { err.setText(MainActivity.friendly(ex)); return; }
+                    if (!r.optBoolean("ok")) { err.setText(r.optString("error")); return; }
+                    sh.dialog.dismiss();
+                    m.alert("Proposta inviata", "Il cliente riceverà un'email per accettare il nuovo orario. Fino ad allora l'appuntamento resta invariato.");
+                    e.syncAsync(null);
+                });
+            } catch (Exception ex) { err.setText(ex.getMessage()); }
+        });
+        box.addView(propose, lpm(-1, -2, dp(m, 4)));
         m.closeButton(sh);
         sh.dialog.show();
     }

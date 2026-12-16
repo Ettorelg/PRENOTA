@@ -22,7 +22,7 @@ export async function stationSnapshot(businessId: string) {
     q(sql`select s.id, s.name, s.description, s.category_id, s.duration_minutes, s.price, s.repeat_price, s.repeat_price_enabled, s.repeat_duration_minutes, s.online_bookable, s.capacity, s.waitlist_enabled, s.waitlist_confirmation_minutes, s.adds_duration, s.additional_service_mode, s.active, c.name as category,
       coalesce((select json_agg(x.additional_service_id) from service_additional_compatibilities x where x.primary_service_id=s.id), '[]'::json) as compatible_ids from services s left join service_categories c on c.id=s.category_id where s.business_id=${businessId} order by c.name nulls last, s.name`),
     q(sql`select id, name, title, active from staff_members where business_id=${businessId} order by name`),
-    q(sql`select id, name, pin_salt, pin_hash, iterations, permissions, admin from station_operators where business_id=${businessId} and active order by name`),
+    q(sql`select id, name, pin_salt, pin_hash, iterations, permissions, admin, staff_member_id from station_operators where business_id=${businessId} and active order by name`),
     q(sql`select c.id, c.name, c.phone, c.email, c.notes, coalesce(f.points,0) as points from customer_relations c left join fidelity_cards f on f.business_id=c.business_id and f.customer_relation_id=c.id where c.business_id=${businessId} order by c.name limit 20000`),
     q(sql`select a.id, a.staff_id, a.service_id, a.service_name, a.customer_relation_id, c.name as customer_name, c.phone as customer_phone, a.starts_at, a.ends_at, a.status, a.price, a.amount_paid, a.payment_status, a.notes, a.source, a.version, a.updated_at, a.duration_minutes,
       a.price::numeric + coalesce((select sum(x.price::numeric) from appointment_additional_services x where x.appointment_id=a.id),0) + coalesce((select sum(p.quantity*p.unit_price) from appointment_products p where p.appointment_id=a.id),0) as total
@@ -32,7 +32,7 @@ export async function stationSnapshot(businessId: string) {
     q(sql`select model, host, port, vat_code, verified from station_fiscal_settings where business_id=${businessId}`),
   ]);
   const appointmentIds = appointments.map(a => String(a.id));
-  const [categories, staffServices, hours, absences, extras, products, requests, waitlist, invCategories, invProducts, fidelity, rules, promotions, occurrences] = await Promise.all([
+  const [categories, staffServices, hours, absences, extras, products, requests, waitlist, invCategories, invProducts, fidelity, rules, promotions, occurrences, productLinks, categoryLinks, categoryGroupLinks, movements, broadcasts] = await Promise.all([
     q(sql`select id, name, sort_order, active from service_categories where business_id=${businessId} order by sort_order, name`),
     q(sql`select staff_id, service_id from staff_services where business_id=${businessId}`),
     q(sql`select id, staff_id, weekday, start_minutes, end_minutes from working_hours where business_id=${businessId} order by staff_id, weekday, start_minutes`),
@@ -47,6 +47,11 @@ export async function stationSnapshot(businessId: string) {
     q(sql`select id, points, type, value, service_id from fidelity_rules where business_id=${businessId} order by points`),
     q(sql`select id, service_id, discount_percent, starts_at, ends_at from fidelity_promotions where business_id=${businessId} and ends_at > now() order by starts_at`),
     q(sql`select id, service_id, staff_id, starts_at, ends_at, capacity from service_occurrences where business_id=${businessId} and active and starts_at >= date_trunc('day', now() - interval '1 day') and starts_at < now() + interval '61 days' order by starts_at`),
+    q(sql`select product_id, service_id, quantity from inventory_product_services where business_id=${businessId}`),
+    q(sql`select inventory_category_id, service_id from inventory_category_services where business_id=${businessId}`),
+    q(sql`select inventory_category_id, service_category_id from inventory_category_service_categories where business_id=${businessId}`),
+    q(sql`select id, product_id, quantity, reason, note, created_at from inventory_movements where business_id=${businessId} order by created_at desc limit 50`),
+    q(sql`select id, promotion_id, status, recipient_count, success_count, failure_count, sent_at, created_at from promotion_broadcasts where business_id=${businessId} order by created_at desc limit 20`),
   ]);
   const byAppointment = <T,>(rows: Row[], map: (row: Row) => T) => rows.reduce<Record<string, T[]>>((acc, row) => { (acc[String(row.appointment_id)] ??= []).push(map(row)); return acc; }, {});
   const extrasBy = byAppointment(extras, x => ({ id: x.id, serviceId: x.service_id ?? null, serviceName: x.service_name, durationMinutes: Number(x.duration_minutes), price: money(x.price) }));
@@ -55,7 +60,7 @@ export async function stationSnapshot(businessId: string) {
   const f = fiscal[0];
   return {
     serverTime: new Date().toISOString(),
-    business: business && { id: business.id, name: business.name, slug: business.slug, timezone: business.timezone, address: business.address ?? null, phone: business.phone ?? null },
+    business: business && { id: business.id, name: business.name, slug: business.slug, timezone: business.timezone, address: business.address ?? null, phone: business.phone ?? null, bookingUrl: `${(process.env.APP_URL ?? "https://prenota.alphasystemsrl.it").replace(/\/$/, "")}/s/${business.slug}` },
     services: services.map(s => ({ id: s.id, name: s.name, durationMinutes: Number(s.duration_minutes), price: money(s.price), category: s.category ?? null, active: Boolean(s.active),
       categoryId: s.category_id, description: s.description ?? null, repeatPrice: s.repeat_price == null ? null : money(s.repeat_price), repeatPriceEnabled: Boolean(s.repeat_price_enabled), repeatDurationMinutes: s.repeat_duration_minutes == null ? null : Number(s.repeat_duration_minutes),
       onlineBookable: Boolean(s.online_bookable), capacity: Number(s.capacity), waitlistEnabled: Boolean(s.waitlist_enabled), waitlistConfirmationMinutes: Number(s.waitlist_confirmation_minutes), addsDuration: Boolean(s.adds_duration), additionalServiceMode: s.additional_service_mode, compatibleServiceIds: (s.compatible_ids ?? []) as string[] })),
@@ -70,18 +75,23 @@ export async function stationSnapshot(businessId: string) {
       enabled: parseModules(business?.enabled_modules as string | null).includes("INVENTORY"),
       categories: invCategories.map(c => ({ id: c.id, name: c.name })),
       products: invProducts.map(p => ({ id: p.id, categoryId: p.category_id ?? null, name: p.name, sku: p.sku ?? null, salePrice: money(p.sale_price), stock: Number(p.stock), minimumStock: Number(p.minimum_stock) })),
+      productServices: productLinks.map(l => ({ productId: l.product_id, serviceId: l.service_id, quantity: Number(l.quantity) })),
+      categoryServices: categoryLinks.map(l => ({ inventoryCategoryId: l.inventory_category_id, serviceId: l.service_id })),
+      categoryServiceCategories: categoryGroupLinks.map(l => ({ inventoryCategoryId: l.inventory_category_id, serviceCategoryId: l.service_category_id })),
+      movements: movements.map(x => ({ id: x.id, productId: x.product_id, quantity: Number(x.quantity), reason: x.reason, note: x.note ?? null, createdAt: iso(x.created_at) })),
     },
     fidelity: {
       settings: fs ? { awardMode: fs.award_mode, spendCents: Number(fs.spend_cents), pointsAward: Number(fs.points_award), pointsValidityMonths: Number(fs.points_validity_months), allowRewardStacking: Boolean(fs.allow_reward_stacking) } : null,
       rules: rules.map(r => ({ id: r.id, points: Number(r.points), type: r.type, value: Number(r.value), serviceId: r.service_id ?? null })),
       promotions: promotions.map(p => ({ id: p.id, serviceId: p.service_id, discountPercent: Number(p.discount_percent), startsAt: iso(p.starts_at), endsAt: iso(p.ends_at) })),
+      broadcasts: broadcasts.map(b => ({ id: b.id, promotionId: b.promotion_id ?? null, status: b.status, recipients: Number(b.recipient_count), sent: Number(b.success_count), failed: Number(b.failure_count), sentAt: iso(b.sent_at), createdAt: iso(b.created_at) })),
     },
     staff: staff.map(s => ({ id: s.id, name: s.name, title: s.title ?? null, active: Boolean(s.active) })),
-    operators: operators.map(o => ({ id: o.id, name: o.name, pinSalt: o.pin_salt, pinHash: o.pin_hash, iterations: Number(o.iterations), permissions: JSON.parse(String(o.permissions || "[]")) as string[], admin: Boolean(o.admin) })),
+    operators: operators.map(o => ({ id: o.id, name: o.name, pinSalt: o.pin_salt, pinHash: o.pin_hash, iterations: Number(o.iterations), permissions: JSON.parse(String(o.permissions || "[]")) as string[], admin: Boolean(o.admin), staffId: o.staff_member_id ?? null })),
     customers: customers.map(c => ({ id: c.id, name: c.name, phone: c.phone ?? null, email: c.email ?? null, points: Number(c.points), notes: c.notes ?? null })),
     appointments: appointments.map(a => ({ id: a.id, staffId: a.staff_id, serviceId: a.service_id, serviceName: a.service_name, customerId: a.customer_relation_id, customerName: a.customer_name, customerPhone: a.customer_phone ?? null, startsAt: iso(a.starts_at), endsAt: iso(a.ends_at), status: a.status, price: money(a.price), total: money(a.total), amountPaid: money(a.amount_paid), paymentStatus: a.payment_status, notes: a.notes ?? null, source: a.source,
       version: Number(a.version), updatedAt: iso(a.updated_at), durationMinutes: Number(a.duration_minutes), extras: extrasBy[String(a.id)] ?? [], products: productsBy[String(a.id)] ?? [] })),
-    apiVersion: 2,
+    apiVersion: 3,
     fiscal: { model: f?.model ?? null, host: f?.host ?? null, port: f ? Number(f.port) : 80, vatCode: f?.vat_code ?? "1", verified: Boolean(f?.verified) },
   };
 }

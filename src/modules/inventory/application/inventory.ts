@@ -1,5 +1,5 @@
 import { and, eq, sql } from "drizzle-orm";
-import { inventoryCategories, inventoryMovements, inventoryProducts } from "@/db/schema";
+import { inventoryCategories, inventoryCategoryServiceCategories, inventoryCategoryServices, inventoryMovements, inventoryProductServices, inventoryProducts, serviceCategories, services } from "@/db/schema";
 import { stockDelta } from "@/modules/appointments/domain/pricing";
 import { DomainError, runUnit, type ActorContext, type UnitOptions } from "@/modules/shared/application/actor";
 
@@ -35,5 +35,37 @@ export async function createInventoryCategory(actor: ActorContext, input: { name
     if (existing) throw new DomainError("Esiste già una categoria articoli con questo nome.");
     const [created] = await tx.insert(inventoryCategories).values({ ...(input.categoryId ? { id: input.categoryId } : {}), businessId: actor.businessId, name: input.name }).returning({ id: inventoryCategories.id });
     return { categoryId: created.id };
+  });
+}
+
+/** Collegamento articolo → servizio con quantità usata per servizio (ripetuto = aggiorna la quantità). */
+export async function linkProductToService(actor: ActorContext, input: { productId: string; serviceId: string; quantity: number }, options?: UnitOptions) {
+  return runUnit(options, async tx => {
+    const [product] = await tx.select({ id: inventoryProducts.id }).from(inventoryProducts).where(and(eq(inventoryProducts.id, input.productId), eq(inventoryProducts.businessId, actor.businessId)));
+    if (!product) throw new DomainError("Articolo non valido.");
+    const [service] = await tx.select({ id: services.id }).from(services).where(and(eq(services.id, input.serviceId), eq(services.businessId, actor.businessId)));
+    if (!service) throw new DomainError("Servizio non valido.");
+    await tx.insert(inventoryProductServices).values({ businessId: actor.businessId, ...input }).onConflictDoUpdate({ target: [inventoryProductServices.productId, inventoryProductServices.serviceId], set: { quantity: input.quantity } });
+  });
+}
+
+/** Collegamento categoria articoli → servizio (già presente = nessun effetto). */
+export async function linkInventoryCategoryToService(actor: ActorContext, input: { inventoryCategoryId: string; serviceId: string }, options?: UnitOptions) {
+  return runUnit(options, async tx => {
+    const [category] = await tx.select({ id: inventoryCategories.id }).from(inventoryCategories).where(and(eq(inventoryCategories.id, input.inventoryCategoryId), eq(inventoryCategories.businessId, actor.businessId)));
+    const [service] = await tx.select({ id: services.id }).from(services).where(and(eq(services.id, input.serviceId), eq(services.businessId, actor.businessId)));
+    if (!category || !service) throw new DomainError("Categoria articoli o servizio non valido.");
+    await tx.insert(inventoryCategoryServices).values({ businessId: actor.businessId, ...input }).onConflictDoNothing();
+  });
+}
+
+/** Collegamento categoria articoli → categoria servizi (già presente = nessun effetto). */
+export async function linkInventoryCategoryToServiceCategory(actor: ActorContext, input: { inventoryCategoryId: string; serviceCategoryId: string }, options?: UnitOptions) {
+  return runUnit(options, async tx => {
+    const [category] = await tx.select({ id: inventoryCategories.id }).from(inventoryCategories).where(and(eq(inventoryCategories.id, input.inventoryCategoryId), eq(inventoryCategories.businessId, actor.businessId)));
+    if (!category) throw new DomainError("Categoria articoli non valida.");
+    const [valid] = await tx.select({ id: serviceCategories.id }).from(serviceCategories).where(and(eq(serviceCategories.id, input.serviceCategoryId), eq(serviceCategories.businessId, actor.businessId)));
+    if (!valid) throw new DomainError("Categoria servizi non valida.");
+    await tx.insert(inventoryCategoryServiceCategories).values({ businessId: actor.businessId, ...input }).onConflictDoNothing();
   });
 }

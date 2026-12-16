@@ -36,7 +36,7 @@ final class RequestsScreen {
             c.addView(text(m, "Proposto: " + m.fmtDayTime(r.optString("proposedStartsAt")) + (staff == null ? "" : " · " + staff.optString("name")), 15, BRAND, true));
             boolean customer = "CUSTOMER".equals(r.optString("proposerType"));
             c.addView(text(m, (customer ? "Richiesta del cliente" : "Proposta dello staff (in attesa del cliente)") + " · scade " + m.fmtDayTime(r.optString("expiresAt")), 13, MUTED, false));
-            if (edit && customer) {
+            if (edit && customer && a != null && e.canEditFor(a.optString("staffId"))) {
                 LinearLayout bs = hbox(m);
                 Button ok = primary(m, "Approva"), no = secondary(m, "Rifiuta");
                 ok.setOnClickListener(v -> { if (send(m, "reschedule.approve", r.optString("id"), "Spostamento approvato")) { sh.dialog.dismiss(); show(m); } });

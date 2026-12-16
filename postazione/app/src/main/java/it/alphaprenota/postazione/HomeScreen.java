@@ -79,8 +79,10 @@ final class HomeScreen {
             appts.sort((x, y) -> x.optString("startsAt").compareTo(y.optString("startsAt")));
             Instant now = Instant.now().minusSeconds(15 * 60);
             int n = 0;
+            String own = e.restrictedStaffId();
             for (JSONObject a : appts) {
                 String st = a.optString("status");
+                if (own != null && !own.equals(a.optString("staffId"))) continue;
                 if (!("BOOKED".equals(st) || "CONFIRMED".equals(st) || "ARRIVED".equals(st))) continue;
                 try { if (Instant.parse(a.getString("endsAt")).isBefore(now)) continue; } catch (Exception ex) { continue; }
                 if (++n > 12) break;
@@ -102,7 +104,7 @@ final class HomeScreen {
             }
             if (n == 0) box.addView(text(m, "Nessun altro arrivo previsto oggi.", 16, MUTED, false));
             LinearLayout quick = hbox(m);
-            if (e.can("agenda.edit")) {
+            if (e.can("agenda.edit") && !e.editableStaff().isEmpty()) {
                 Button add = primary(m, "+ Appuntamento");
                 add.setOnClickListener(v -> { m.day = d; m.newAppointment(null, null); });
                 quick.addView(add, weight(1));
@@ -112,8 +114,53 @@ final class HomeScreen {
             agenda.setOnClickListener(v -> { m.day = d; m.go("agenda"); });
             quick.addView(agenda, weight(1));
             box.addView(quick, lpm(-1, -2, dp(m, 8)));
+            LinearLayout counts = hbox(m);
+            if (e.can("clienti.view")) tile(m, counts, "Clienti", String.valueOf(e.list("customers").length()));
+            tile(m, counts, "Collaboratori attivi", String.valueOf(e.activeStaff().size()));
+            tile(m, counts, "Servizi attivi", String.valueOf(e.activeServices().size()));
+            box.addView(counts, lp(-1, -2));
+            shareSection(m, box);
         };
         m.refreshTab.run();
+    }
+
+    /** Link e QR della pagina di prenotazione (come "Condividi la pagina di prenotazione" della dashboard). */
+    static void shareSection(MainActivity m, LinearLayout box) {
+        String url = m.engine.bookingUrl();
+        if (url == null) return;
+        m.sectionTitle(box, "Prenotazioni online");
+        LinearLayout c = tablet(m) ? hbox(m) : vbox(m);
+        card(m, c);
+        LinearLayout info = vbox(m);
+        info.addView(text(m, "Condividi il link o fai inquadrare il QR ai clienti per prenotare online.", 14, MUTED, false));
+        TextView link = text(m, url, 17, BRAND, true);
+        link.setTag("booking-url");
+        link.setTextIsSelectable(true);
+        info.addView(link, lpm(-1, -2, dp(m, 4)));
+        LinearLayout bs = hbox(m);
+        Button share = primary(m, "Condividi"), copy = secondary(m, "Copia");
+        share.setOnClickListener(v -> {
+            android.content.Intent i = new android.content.Intent(android.content.Intent.ACTION_SEND).setType("text/plain")
+                    .putExtra(android.content.Intent.EXTRA_SUBJECT, "Prenota online · " + m.engine.businessName()).putExtra(android.content.Intent.EXTRA_TEXT, url);
+            try { m.startActivity(android.content.Intent.createChooser(i, "Condividi link prenotazioni")); } catch (Exception ex) { m.toast("Nessuna app per condividere"); }
+        });
+        copy.setOnClickListener(v -> {
+            android.content.ClipboardManager cm = (android.content.ClipboardManager) m.getSystemService(android.content.Context.CLIPBOARD_SERVICE);
+            if (cm != null) { cm.setPrimaryClip(android.content.ClipData.newPlainText("Link prenotazioni", url)); m.toast("Link copiato"); }
+        });
+        bs.addView(share, weight(1)); bs.addView(gap(m, 8)); bs.addView(copy, weight(1));
+        info.addView(bs, lp(-1, -2));
+        c.addView(info, tablet(m) ? weight(1) : lp(-1, -2));
+        try {
+            android.widget.ImageView qr = new android.widget.ImageView(m);
+            qr.setTag("booking-qr");
+            int size = dp(m, 180);
+            qr.setImageBitmap(BookingQr.bitmap(url, size));
+            qr.setContentDescription("QR code prenotazioni");
+            LinearLayout.LayoutParams qp = lp(size, size); qp.setMargins(dp(m, 12), dp(m, 8), 0, 0);
+            c.addView(qr, qp);
+        } catch (Exception ignored) {}
+        box.addView(c, lpm(-1, -2, dp(m, 3)));
     }
 
     static void tile(MainActivity m, LinearLayout row, String label, String value) {
