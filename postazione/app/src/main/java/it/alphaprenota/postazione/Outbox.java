@@ -46,6 +46,8 @@ public final class Outbox {
         public int sent, removed, failed;
         public boolean stopped;
         public final List<String> errors = new ArrayList<>();
+        /** Risposte del server per id operazione (ok o rifiuto definitivo). */
+        public final java.util.Map<String, JSONObject> responses = new java.util.LinkedHashMap<>();
     }
 
     private Outbox() {}
@@ -77,10 +79,12 @@ public final class Outbox {
                 JSONObject x = byId.get(op.id);
                 if (x == null) { r.stopped = true; return r; } // risposta senza esito: manteniamo e ritentiamo dopo
                 if (x.optBoolean("ok")) {
+                    r.responses.put(op.id, x);
                     store.remove(op.id); r.removed++; progress = true;
                 } else if (x.optBoolean("retry")) {
                     r.stopped = true; return r; // errore temporaneo: l'ordine resta invariato
                 } else {
+                    r.responses.put(op.id, x);
                     String err = x.optString("error", "Operazione rifiutata");
                     store.recordError(op, err); store.remove(op.id);
                     r.failed++; r.removed++; r.errors.add(err); progress = true;

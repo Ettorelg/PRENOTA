@@ -32,6 +32,19 @@ public final class Engine {
         return instance;
     }
 
+    /** Solo test: chiude e dimentica l'istanza (nuovo database al prossimo get). */
+    public static synchronized void resetForTests() {
+        if (instance != null) { instance.io.shutdownNow(); instance.fiscalIo.shutdownNow(); instance.db.close(); }
+        instance = null;
+    }
+
+    /** Invio automatico dell'outbox dopo enqueue (i test lo disattivano per pilotare l'ordine). */
+    public volatile boolean autoFlush = true;
+    /** Esiti recenti delle operazioni (id operazione → risposta server), per la UI. */
+    private final java.util.Map<String, JSONObject> opResults = java.util.Collections.synchronizedMap(new java.util.LinkedHashMap<String, JSONObject>() {
+        protected boolean removeEldestEntry(java.util.Map.Entry<String, JSONObject> e) { return size() > 200; }
+    });
+
     public final Context context;
     public final Db db;
     private final ExecutorService io = Executors.newSingleThreadExecutor();
@@ -80,43 +93,42 @@ public final class Engine {
      */
     public void activate(String baseUrl, String code, String name, Callback<Void> cb) {
         io.execute(() -> {
-            try {
-                String url = baseUrl == null || baseUrl.trim().isEmpty() ? DEFAULT_BASE_URL : baseUrl.trim();
-                String deviceId = db.get("pending_device_id"), sealed = db.get("pending_credential");
-                if (deviceId == null || sealed == null) {
-                    deviceId = Crypto.uuid();
-                    sealed = SecureStore.seal(Crypto.newCredential());
-                    db.put("pending_device_id", deviceId);
-                    db.put("pending_credential", sealed);
-                }
-                String credential = SecureStore.open(sealed);
-                JSONObject body = new JSONObject().put("code", code.trim().toUpperCase(java.util.Locale.ROOT)).put("deviceId", deviceId)
-                        .put("credential", credential).put("name", name.trim()).put("platform", "android");
-                JSONObject r = Api.call(url, "POST", "/api/postazioni/attiva", null, body);
-                String returnedDevice = r.optString("deviceId", deviceId);
-                if (!deviceId.equals(returnedDevice)) throw new Exception("Risposta di attivazione per un altro dispositivo");
-                String key = r.getString("leasePublicKey"), business = r.getString("businessId");
-                JSONObject leaseJson = r.getJSONObject("lease");
-                long now = System.currentTimeMillis();
-                LeaseVerifier.verify(leaseJson, key, deviceId, business, now, 0);
-                db.put("base_url", url);
-                db.put("credential", sealed);
-                db.put("business_id", business);
-                db.put("business_name", r.optString("businessName"));
-                db.put("lease", leaseJson.toString());
-                db.put("clock_max", String.valueOf(now));
-                db.put("device_name", name.trim());
-                db.put("lease_public_key", key);
-                db.put("device_id", deviceId); // ultimo: segna l'attivazione come completa
-                db.put("pending_device_id", null);
-                db.put("pending_credential", null);
-                refreshLease();
-                deliver(cb, null, null);
-                syncAsync(null);
-            } catch (Exception e) {
-                deliver(cb, null, e);
-            }
+            try { activateBlocking(baseUrl, code, name); deliver(cb, null, null); syncAsync(null); }
+            catch (Exception e) { deliver(cb, null, e); }
         });
+    }
+
+    public void activateBlocking(String baseUrl, String code, String name) throws Exception {
+        String url = baseUrl == null || baseUrl.trim().isEmpty() ? DEFAULT_BASE_URL : baseUrl.trim();
+        String deviceId = db.get("pending_device_id"), sealed = db.get("pending_credential");
+        if (deviceId == null || sealed == null) {
+            deviceId = Crypto.uuid();
+            sealed = SecureStore.seal(Crypto.newCredential());
+            db.put("pending_device_id", deviceId);
+            db.put("pending_credential", sealed);
+        }
+        String credential = SecureStore.open(sealed);
+        JSONObject body = new JSONObject().put("code", code.trim().toUpperCase(java.util.Locale.ROOT)).put("deviceId", deviceId)
+                .put("credential", credential).put("name", name.trim()).put("platform", "android");
+        JSONObject r = Api.call(url, "POST", "/api/postazioni/attiva", null, body);
+        String returnedDevice = r.optString("deviceId", deviceId);
+        if (!deviceId.equals(returnedDevice)) throw new Exception("Risposta di attivazione per un altro dispositivo");
+        String key = r.getString("leasePublicKey"), business = r.getString("businessId");
+        JSONObject leaseJson = r.getJSONObject("lease");
+        long now = System.currentTimeMillis();
+        LeaseVerifier.verify(leaseJson, key, deviceId, business, now, 0);
+        db.put("base_url", url);
+        db.put("credential", sealed);
+        db.put("business_id", business);
+        db.put("business_name", r.optString("businessName"));
+        db.put("lease", leaseJson.toString());
+        db.put("clock_max", String.valueOf(now));
+        db.put("device_name", name.trim());
+        db.put("lease_public_key", key);
+        db.put("device_id", deviceId); // ultimo: segna l'attivazione come completa
+        db.put("pending_device_id", null);
+        db.put("pending_credential", null);
+        refreshLease();
     }
 
     private String bearer() throws Exception { return deviceId() + "." + SecureStore.open(db.get("credential")); }
@@ -152,17 +164,21 @@ public final class Engine {
 
     public void syncAsync(Callback<Void> cb) {
         if (!activated()) return;
-        io.execute(() -> {
-            syncing = true; notifyChanged();
-            Exception err = null;
-            try { syncNow(); online = true; lastSyncError = null; lastSyncAt = System.currentTimeMillis(); }
-            catch (Api.HttpError h) {
-                err = h; online = true; lastSyncError = h.getMessage();
-                if (h.revoked()) wipe();
-            } catch (Exception e) { err = e; online = false; lastSyncError = e.getMessage(); }
-            syncing = false; notifyChanged();
-            deliver(cb, null, err);
-        });
+        io.execute(() -> deliver(cb, null, syncBlocking()));
+    }
+
+    /** Un giro completo di sincronizzazione sul thread chiamante; ritorna l'errore o null. */
+    public Exception syncBlocking() {
+        if (!activated()) return new Exception("Postazione non attivata");
+        syncing = true; notifyChanged();
+        Exception err = null;
+        try { syncNow(); online = true; lastSyncError = null; lastSyncAt = System.currentTimeMillis(); }
+        catch (Api.HttpError h) {
+            err = h; online = true; lastSyncError = h.getMessage();
+            if (h.revoked()) wipe();
+        } catch (Exception e) { err = e; online = false; lastSyncError = e.getMessage(); }
+        syncing = false; notifyChanged();
+        return err;
     }
 
     private void syncNow() throws Exception {
@@ -190,16 +206,61 @@ public final class Engine {
         try { long t = Instant.parse(iso).toEpochMilli(); if (t > clockMax()) db.put("clock_max", String.valueOf(t)); } catch (Exception ignored) {}
     }
 
-    private void flushOutbox() throws Exception {
+    private Outbox.Result flushOutbox() throws Exception {
         final String url = baseUrl(), auth = bearer();
         final Exception[] httpError = {null};
         Outbox.Result r = Outbox.flush(db, body -> {
             try { return Api.call(url, "POST", "/api/postazioni/operazioni", auth, body); }
             catch (Api.HttpError h) { if (h.status == 401 || h.status == 403) httpError[0] = h; throw h; }
         });
+        opResults.putAll(r.responses);
         if (httpError[0] != null) throw httpError[0];
         if (r.failed > 0) notifyChanged();
+        return r;
     }
+
+    /** Invia l'outbox sul thread chiamante (test / azioni che richiedono il server). */
+    public Outbox.Result flushBlocking() throws Exception { return flushOutbox(); }
+
+    /** Risposta del server per un'operazione già inviata (null se non ancora inviata). */
+    public JSONObject opResult(String opId) { return opResults.get(opId); }
+
+    /**
+     * Invio immediato di una singola operazione (dopo aver svuotato la coda, per mantenere l'ordine).
+     * Ritorna la risposta {id, ok, error, retry, result}. Eccezione = server non raggiungibile: nulla è stato accodato.
+     * Se ok la modifica viene applicata anche alla cache locale.
+     */
+    public JSONObject submitBlocking(String type, JSONObject data) throws Exception {
+        Outbox.Result before = flushOutbox();
+        if (before.stopped && db.pendingCount() > 0) throw new java.io.IOException("Coda operazioni non inviata: server non raggiungibile");
+        String id = Crypto.uuid();
+        JSONObject op = new JSONObject().put("id", id).put("type", type).put("operatorId", operator == null ? JSONObject.NULL : operator.optString("id"))
+                .put("at", Instant.now().toString()).put("data", data);
+        JSONObject res = Api.call(baseUrl(), "POST", "/api/postazioni/operazioni", bearer(), new JSONObject().put("operations", new JSONArray().put(op)));
+        JSONArray rs = res.optJSONArray("results");
+        JSONObject x = rs == null ? null : rs.optJSONObject(0);
+        if (x == null) throw new java.io.IOException("Risposta del server senza esito");
+        online = true;
+        if (x.optBoolean("ok")) { synchronized (this) { applyLocal(type, data, x.optJSONObject("result")); persistSnapshot(); } notifyChanged(); }
+        return x;
+    }
+
+    public void submit(String type, JSONObject data, Callback<JSONObject> cb) {
+        io.execute(() -> { try { deliver(cb, submitBlocking(type, data), null); } catch (Api.HttpError h) { if (h.revoked()) wipe(); deliver(cb, null, h); } catch (Exception e) { online = false; deliver(cb, null, e); } });
+    }
+
+    // ------------------------------------------------------------ letture online (v2)
+    public JSONObject getBlocking(String path) throws Exception {
+        JSONObject r = Api.call(baseUrl(), "GET", path, bearer(), null);
+        online = true;
+        return r;
+    }
+
+    public void read(String path, Callback<JSONObject> cb) {
+        io.execute(() -> { try { deliver(cb, getBlocking(path), null); } catch (Api.HttpError h) { if (h.revoked()) wipe(); deliver(cb, null, h); } catch (Exception e) { deliver(cb, null, e); } });
+    }
+
+    public static String q(String v) { try { return java.net.URLEncoder.encode(v, "UTF-8"); } catch (Exception e) { return v; } }
 
     public int pendingOps() { return db.pendingCount(); }
 
@@ -245,6 +306,51 @@ public final class Engine {
         return out;
     }
 
+    public synchronized List<JSONObject> items(String key) {
+        List<JSONObject> out = new ArrayList<>(); JSONArray a = list(key);
+        for (int i = 0; i < a.length(); i++) { JSONObject o = a.optJSONObject(i); if (o != null) out.add(o); }
+        return out;
+    }
+
+    public synchronized JSONObject inventory() {
+        JSONObject i = snapshot == null ? null : snapshot.optJSONObject("inventory");
+        return i == null ? new JSONObject() : i;
+    }
+
+    public synchronized List<JSONObject> inventoryItems(String key) {
+        List<JSONObject> out = new ArrayList<>(); JSONArray a = inventory().optJSONArray(key);
+        if (a != null) for (int i = 0; i < a.length(); i++) out.add(a.optJSONObject(i));
+        return out;
+    }
+
+    public synchronized JSONObject fidelity() {
+        JSONObject f = snapshot == null ? null : snapshot.optJSONObject("fidelity");
+        return f == null ? new JSONObject() : f;
+    }
+
+    public synchronized boolean staffDoes(String staffId, String serviceId) {
+        return LocalApply.hasAssignment(list("staffServices"), staffId, serviceId);
+    }
+
+    /** Servizi aggiungibili come extra a un appuntamento col servizio dato (additionalServiceMode). */
+    public List<JSONObject> compatibleExtras(String serviceId) {
+        JSONObject main = find("services", serviceId);
+        String mode = main == null ? "ALL" : main.optString("additionalServiceMode", "ALL");
+        List<JSONObject> out = new ArrayList<>();
+        if ("NONE".equals(mode)) return out;
+        JSONArray ids = main == null ? null : main.optJSONArray("compatibleServiceIds");
+        for (JSONObject s : activeServices()) {
+            if (s.optString("id").equals(serviceId)) continue;
+            if ("SELECTED".equals(mode)) {
+                boolean ok = false;
+                if (ids != null) for (int i = 0; i < ids.length(); i++) if (s.optString("id").equals(ids.optString(i))) ok = true;
+                if (!ok) continue;
+            }
+            out.add(s);
+        }
+        return out;
+    }
+
     // ------------------------------------------------------------ operatore e permessi
     public synchronized JSONObject operator() { return operator; }
     public synchronized void login(JSONObject op) { operator = op; notifyChanged(); }
@@ -278,15 +384,21 @@ public final class Engine {
         String id = Crypto.uuid();
         String op = operator == null ? null : operator.optString("id");
         db.insert(id, type, op, Instant.now().toString(), data);
-        synchronized (this) { applyLocal(type, data); persistSnapshot(); }
+        if ("payment.record".equals(type)) db.logPayment(id, data.optString("appointmentId"), data.optString("amount"), data.optString("method"), operator == null ? "" : operator.optString("name"));
+        synchronized (this) { applyLocal(type, data, null); persistSnapshot(); }
         notifyChanged();
         syncOutboxSoon();
         return id;
     }
 
     private void syncOutboxSoon() {
+        if (!autoFlush) return;
         io.execute(() -> {
-            try { flushOutbox(); online = true; }
+            try {
+                Outbox.Result r = flushOutbox(); online = true;
+                // rifiuto definitivo: la modifica ottimistica va annullata → nuova istantanea
+                if (r.failed > 0) syncBlocking();
+            }
             catch (Api.HttpError h) { if (h.revoked()) wipe(); }
             catch (Exception e) { online = false; }
             notifyChanged();
@@ -297,43 +409,14 @@ public final class Engine {
 
     /** Dopo una nuova istantanea, riapplica le operazioni non ancora confermate dal server. */
     private void replayPending() {
-        for (Outbox.Op op : db.pending(10_000)) applyLocal(op.type, op.data);
+        for (Outbox.Op op : db.pending(10_000)) applyLocal(op.type, op.data, null);
     }
 
-    private void applyLocal(String type, JSONObject d) {
+    /** Aggiornamento ottimistico della cache: la prossima istantanea del server è comunque la verità. */
+    private void applyLocal(String type, JSONObject d, JSONObject result) {
         if (snapshot == null) return;
         try {
-            if ("appointment.status".equals(type)) {
-                JSONObject a = find("appointments", d.getString("appointmentId"));
-                if (a != null) a.put("status", d.getString("status"));
-            } else if ("payment.record".equals(type)) {
-                JSONObject a = find("appointments", d.getString("appointmentId"));
-                if (a != null) {
-                    BigDecimal paid = Money.of(a.optString("amountPaid")).add(Money.of(d.getString("amount")));
-                    a.put("amountPaid", Money.str(paid)).put("status", "COMPLETED");
-                    a.put("paymentStatus", paid.compareTo(Money.of(a.optString("total"))) >= 0 ? "PAID" : "PARTIALLY_PAID");
-                }
-            } else if ("appointment.create".equals(type)) {
-                if (find("appointments", d.getString("appointmentId")) != null) return;
-                JSONObject svc = find("services", d.getString("serviceId"));
-                Instant start = Instant.parse(d.getString("startsAt"));
-                int minutes = svc == null ? 30 : svc.optInt("durationMinutes", 30);
-                JSONObject a = new JSONObject().put("id", d.getString("appointmentId")).put("staffId", d.getString("staffId"))
-                        .put("serviceId", d.getString("serviceId")).put("serviceName", svc == null ? "" : svc.optString("name"))
-                        .put("startsAt", start.toString()).put("endsAt", start.plusSeconds(minutes * 60L).toString())
-                        .put("status", "CONFIRMED").put("price", svc == null ? "0.00" : svc.optString("price", "0.00"))
-                        .put("total", svc == null ? "0.00" : svc.optString("price", "0.00")).put("amountPaid", "0.00")
-                        .put("paymentStatus", "UNPAID").put("notes", d.optString("notes")).put("source", "POSTAZIONE").put("local", true);
-                if (d.has("customerId")) {
-                    JSONObject c = find("customers", d.getString("customerId"));
-                    a.put("customerId", d.getString("customerId"));
-                    if (c != null) a.put("customerName", c.optString("name")).put("customerPhone", c.optString("phone"));
-                } else if (d.has("customer")) {
-                    JSONObject c = d.getJSONObject("customer");
-                    a.put("customerName", c.optString("name")).put("customerPhone", c.optString("phone"));
-                }
-                snapshot.getJSONArray("appointments").put(a);
-            }
+            LocalApply.apply(snapshot, type, d, result);
         } catch (Exception ignored) {}
     }
 
@@ -376,6 +459,21 @@ public final class Engine {
         if (dcr13) return new Dcr13Wire(context);
         JSONObject f = fiscalConfig();
         return new AxonHttpWire(f.optString("host"), f.optInt("port", 80));
+    }
+
+    /** Solo lettura: numero di chiusure Z completate (DCR13, comando "i/"). Nessun comando fiscale di chiusura. */
+    public void readZCounter(Callback<Integer> cb) {
+        fiscalIo.execute(() -> {
+            AxonProtocol.Wire w = null;
+            try {
+                if (!"AXON_DCR13".equals(fiscalModel())) throw new Exception("Contatore Z disponibile solo su DCR13");
+                String reason = fiscalUnavailableReason();
+                if (reason != null) throw new Exception(reason);
+                w = openWire(true);
+                deliver(cb, AxonProtocol.zCompleted(w), null);
+            } catch (Exception e) { deliver(cb, null, e); }
+            finally { if (w instanceof AutoCloseable) try { ((AutoCloseable) w).close(); } catch (Exception ignored) {} }
+        });
     }
 
     public void testFiscal(Callback<String> cb) {

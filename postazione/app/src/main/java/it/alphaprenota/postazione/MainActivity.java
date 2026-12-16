@@ -63,7 +63,7 @@ public class MainActivity extends Activity {
     final List<Dialog> dialogs = new ArrayList<>();
 
     String screen = "";
-    String tab = "agenda";
+    String tab = "home";
     LocalDate day;
     TextView syncChip;
     FrameLayout content;
@@ -93,8 +93,13 @@ public class MainActivity extends Activity {
         return "main";
     }
 
+    String renderedOperator = "";
+
+    String operatorKey() { JSONObject o = engine.operator(); return o == null ? "" : o.optString("id") + "|" + o.optString("permissions") + "|" + o.optBoolean("admin"); }
+
     void render() {
         screen = wantedScreen();
+        renderedOperator = operatorKey();
         root.removeAllViews();
         refreshTab = null; syncChip = null;
         if (screen.equals("activation")) root.addView(activationView());
@@ -105,11 +110,17 @@ public class MainActivity extends Activity {
     void onEngineChanged() {
         if (!screen.equals(wantedScreen())) { closeDialogs(); render(); return; }
         if (screen.equals("lock")) { render(); return; }
+        if (screen.equals("main") && !renderedOperator.equals(operatorKey())) { closeDialogs(); render(); return; } // operatore o permessi cambiati
         if (screen.equals("main")) {
             updateChip();
             if (refreshTab != null) refreshTab.run();
             List<String> errors = engine.takeOperationErrors();
-            if (!errors.isEmpty()) alert("Operazioni rifiutate dal server", String.join("\n", errors));
+            if (!errors.isEmpty()) {
+                boolean conflict = false;
+                for (String x : errors) if (x.contains("modificato") || x.contains("in conflitto")) conflict = true;
+                alert(conflict ? "Dati cambiati su un'altra postazione" : "Operazioni rifiutate dal server",
+                        String.join("\n", errors) + (conflict ? "\n\nL'agenda è stata aggiornata con i dati attuali: ricontrolla e ripeti la modifica se serve." : ""));
+            }
         }
     }
 
@@ -291,52 +302,157 @@ public class MainActivity extends Activity {
         syncChip.setTextColor(engine.online || engine.syncing ? WHITE : 0xFFFFCDD2);
     }
 
+    /** Sezioni della barra laterale: id, etichetta, visibile per l'operatore corrente. */
+    List<String[]> sections() {
+        List<String[]> out = new ArrayList<>();
+        boolean admin = engine.isAdmin();
+        if (engine.can("agenda.view")) { out.add(new String[]{"home", "Oggi"}); out.add(new String[]{"agenda", "Agenda"}); }
+        if (engine.can("cassa.incassa")) out.add(new String[]{"sospesi", "Sospesi"});
+        if (engine.can("clienti.view")) out.add(new String[]{"clienti", "Clienti"});
+        if (engine.can("agenda.view") || admin) out.add(new String[]{"staff", "Staff"});
+        if (admin) out.add(new String[]{"servizi", "Servizi"});
+        if (engine.can("magazzino")) out.add(new String[]{"magazzino", "Magazzino"});
+        if (engine.can("report.view")) out.add(new String[]{"report", "Report"});
+        if (engine.can("chiusure")) out.add(new String[]{"chiusura", "Chiusura"});
+        if (engine.can("cassa.fiscale") || admin) out.add(new String[]{"fiscale", "Fiscale"});
+        return out;
+    }
+
     View mainView() {
         if (day == null) day = LocalDate.now(engine.zone());
+        List<String[]> secs = sections();
+        boolean found = false;
+        for (String[] x : secs) if (x[0].equals(tab)) found = true;
+        if (!found && !secs.isEmpty()) tab = secs.get(0)[0];
         LinearLayout box = vbox(this);
         box.addView(topBar(true));
-        LinearLayout tabs = hbox(this);
-        tabs.setBackgroundColor(WHITE);
-        tabs.setPadding(dp(this, 8), 0, dp(this, 8), 0);
-        addTab(tabs, "agenda", "Agenda", engine.can("agenda.view"));
-        addTab(tabs, "sospesi", "Sospesi", engine.can("cassa.incassa"));
-        addTab(tabs, "clienti", "Clienti", engine.can("clienti.view"));
-        addTab(tabs, "fiscale", "Cassa / Fiscale", engine.can("cassa.fiscale") || engine.isAdmin());
-        box.addView(tabs, lp(-1, -2));
+        LinearLayout body = hbox(this);
+        body.setGravity(Gravity.TOP);
+        ScrollView railScroll = new ScrollView(this);
+        LinearLayout rail = vbox(this);
+        rail.setBackgroundColor(WHITE);
+        rail.setPadding(dp(this, 6), dp(this, 8), dp(this, 6), dp(this, 8));
+        railScroll.addView(rail);
+        railScroll.setBackgroundColor(WHITE);
+        for (String[] x : secs) {
+            boolean on = x[0].equals(tab);
+            TextView t = text(this, x[1], tablet(this) ? 17 : 14, on ? WHITE : TEXT, on);
+            t.setTag("nav:" + x[0]);
+            t.setPadding(dp(this, 14), dp(this, 14), dp(this, 10), dp(this, 14));
+            t.setBackground(on ? round(BRAND, dp(this, 10), 0, 0) : null);
+            t.setOnClickListener(v -> { tab = x[0]; render(); });
+            rail.addView(t, lpm(-1, -2, dp(this, 2)));
+        }
+        body.addView(railScroll, new LinearLayout.LayoutParams(dp(this, tablet(this) ? 168 : 104), -1));
+        View sep = new View(this); sep.setBackgroundColor(LINE);
+        body.addView(sep, new LinearLayout.LayoutParams(1, -1));
         content = new FrameLayout(this);
-        box.addView(content, new LinearLayout.LayoutParams(-1, 0, 1));
+        body.addView(content, new LinearLayout.LayoutParams(0, -1, 1));
+        box.addView(body, new LinearLayout.LayoutParams(-1, 0, 1));
         showTab();
         return box;
     }
 
-    void addTab(LinearLayout tabs, String id, String label, boolean allowed) {
-        if (!allowed) return;
-        TextView t = text(this, label, 16, id.equals(tab) ? BRAND : MUTED, id.equals(tab));
-        t.setPadding(dp(this, 16), dp(this, 14), dp(this, 16), dp(this, 12));
-        if (id.equals(tab)) t.setBackground(underline());
-        t.setOnClickListener(v -> { tab = id; render(); });
-        tabs.addView(t);
-    }
+    /** Larghezza utile dell'area contenuti (schermo meno barra laterale). */
+    int contentWidth() { return getResources().getDisplayMetrics().widthPixels - dp(this, tablet(this) ? 169 : 105); }
 
-    android.graphics.drawable.Drawable underline() {
-        android.graphics.drawable.LayerDrawable l = new android.graphics.drawable.LayerDrawable(new android.graphics.drawable.Drawable[]{
-                new android.graphics.drawable.ColorDrawable(BRAND), new android.graphics.drawable.ColorDrawable(WHITE)});
-        l.setLayerInset(1, 0, 0, 0, dp(this, 3));
-        return l;
-    }
+    void go(String section) { tab = section; render(); }
 
     void showTab() {
         content.removeAllViews();
         refreshTab = null;
         switch (tab) {
+            case "home": if (engine.can("agenda.view")) { HomeScreen.show(this); return; } break;
             case "agenda": if (engine.can("agenda.view")) { agendaTab(); return; } break;
             case "sospesi": if (engine.can("cassa.incassa")) { sospesiTab(); return; } break;
             case "clienti": if (engine.can("clienti.view")) { clientiTab(); return; } break;
+            case "staff": if (engine.can("agenda.view") || engine.isAdmin()) { StaffScreen.show(this); return; } break;
+            case "servizi": if (engine.isAdmin()) { ServicesScreen.show(this); return; } break;
+            case "magazzino": if (engine.can("magazzino")) { InventoryScreen.show(this); return; } break;
+            case "report": if (engine.can("report.view")) { ReportScreen.show(this); return; } break;
+            case "chiusura": if (engine.can("chiusure")) { ClosingScreen.show(this); return; } break;
             case "fiscale": if (engine.can("cassa.fiscale") || engine.isAdmin()) { fiscaleTab(); return; } break;
         }
         TextView t = text(this, "Non hai i permessi per questa sezione.", 18, MUTED, false);
         t.setPadding(dp(this, 24), dp(this, 24), dp(this, 24), dp(this, 24));
         content.addView(t);
+    }
+
+    // ---------------------------------------------------------------- helper condivisi dalle schermate
+    static final class Sheet { Dialog dialog; LinearLayout box; }
+
+    /** Finestra a scheda con contenuto scorrevole; chiamare sh.dialog.show() dopo averla riempita. */
+    Sheet newSheet(String title) {
+        Sheet sh = new Sheet();
+        sh.dialog = sheet();
+        sh.box = vbox(this);
+        card(this, sh.box);
+        if (title != null) sh.box.addView(text(this, title, 20, TEXT, true));
+        ScrollView sv = new ScrollView(this);
+        sv.addView(sh.box);
+        sh.dialog.setContentView(sv);
+        return sh;
+    }
+
+    void closeButton(Sheet sh) {
+        Button close = secondary(this, "Chiudi");
+        close.setOnClickListener(v -> sh.dialog.dismiss());
+        sh.box.addView(close, lpm(-1, -2, dp(this, 4)));
+    }
+
+    EditText field(LinearLayout parent, String labelText, String value, int type) {
+        parent.addView(label(labelText));
+        EditText e = input(this, labelText, type);
+        if (value != null) e.setText(value);
+        parent.addView(e, lp(-1, -2));
+        return e;
+    }
+
+    static final int T_TEXT = InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_FLAG_CAP_SENTENCES;
+    static final int T_MONEY = InputType.TYPE_CLASS_NUMBER | InputType.TYPE_NUMBER_FLAG_DECIMAL;
+    static final int T_INT = InputType.TYPE_CLASS_NUMBER;
+
+    /** Importo digitato ("12,50") → BigDecimal; null se non valido. */
+    static BigDecimal parseMoney(String s) {
+        try { BigDecimal v = new BigDecimal(s.trim().replace(',', '.')); return v.scale() > 2 ? null : v.setScale(2); } catch (Exception e) { return null; }
+    }
+
+    static String moneyInput(String s) { return Money.str(Money.of(s)).replace('.', ','); }
+
+    /** Accoda un'operazione con aggiornamento locale immediato. */
+    boolean enqueue(String type, JSONObject data, String done) {
+        try { engine.enqueue(type, data); if (done != null) toast(done); return true; }
+        catch (Exception e) { toast(e.getMessage()); return false; }
+    }
+
+    TextView sectionTitle(LinearLayout parent, String s) {
+        TextView t = text(this, s, 20, TEXT, true);
+        t.setPadding(0, dp(this, 12), 0, dp(this, 6));
+        parent.addView(t);
+        return t;
+    }
+
+    /** Contenitore scorrevole standard per una sezione. */
+    LinearLayout scrollPage() {
+        ScrollView sv = new ScrollView(this);
+        LinearLayout box = vbox(this);
+        box.setPadding(dp(this, 16), dp(this, 8), dp(this, 16), dp(this, 24));
+        sv.addView(box);
+        content.addView(sv);
+        return box;
+    }
+
+    String fmtTime(String iso) { try { return Instant.parse(iso).atZone(engine.zone()).format(HM); } catch (Exception e) { return ""; } }
+    String fmtDayTime(String iso) { try { return Instant.parse(iso).atZone(engine.zone()).format(DateTimeFormatter.ofPattern("EEE d MMM HH:mm", Locale.ITALY)); } catch (Exception e) { return iso == null ? "" : iso; } }
+
+    void pickDate(LocalDate initial, java.util.function.Consumer<LocalDate> cb) {
+        track(new DatePickerDialog(this, (dp, y, m, d) -> cb.accept(LocalDate.of(y, m + 1, d)), initial.getYear(), initial.getMonthValue() - 1, initial.getDayOfMonth())).show();
+    }
+
+    /** Errore leggibile per l'operatore (rete, conflitti di versione). */
+    static String friendly(Exception e) {
+        if (e instanceof java.io.IOException) return "Server non raggiungibile: serve la connessione Internet.";
+        return e.getMessage();
     }
 
     // ================================================================ agenda
@@ -359,12 +475,18 @@ public class MainActivity extends Activity {
             add.setOnClickListener(v -> newAppointment(null, null));
             nav.addView(add);
         }
+        Button req = secondary(this, "Richieste");
+        req.setOnClickListener(v -> RequestsScreen.show(this));
+        nav.addView(gap(this, 6));
+        nav.addView(req);
         box.addView(nav);
         FrameLayout gridHolder = new FrameLayout(this);
         box.addView(gridHolder, new LinearLayout.LayoutParams(-1, 0, 1));
         content.addView(box);
         final int[] scroll = {-1, 0};
         refreshTab = () -> {
+            int pend = engine.list("rescheduleRequests").length(), wait = engine.list("waitlist").length();
+            req.setText("Richieste " + pend + " · Attesa " + wait);
             label.setText(capital(day.format(DAY)));
             View old = gridHolder.getChildCount() > 0 ? gridHolder.getChildAt(0) : null;
             if (old != null) { scroll[0] = (Integer) old.getTag(); }
@@ -391,7 +513,7 @@ public class MainActivity extends Activity {
         endHour = Math.min(24, endHour);
         final float perMin = dp(this, 1.6f);
         int timeCol = dp(this, 56), header = dp(this, 44);
-        int width = getResources().getDisplayMetrics().widthPixels - timeCol - dp(this, 8);
+        int width = contentWidth() - timeCol - dp(this, 8);
         int colW = Math.max(dp(this, tablet(this) ? 180 : 150), staff.isEmpty() ? width : width / staff.size());
         int height = Math.round((endHour - startHour) * 60 * perMin);
 
@@ -441,6 +563,27 @@ public class MainActivity extends Activity {
             });
             grid.addView(column, cp);
         }
+        // assenze: fasce grigie non prenotabili
+        for (JSONObject ab : engine.items("absences")) {
+            int idx = -1;
+            for (int i = 0; i < staff.size(); i++) if (staff.get(i).optString("id").equals(ab.optString("staffId"))) idx = i;
+            if (idx < 0) continue;
+            try {
+                ZonedDateTime dayStart = day.atTime(startHour, 0).atZone(z), dayEnd = day.atTime(LocalTime.MIDNIGHT).plusHours(endHour).atZone(z);
+                ZonedDateTime s0 = Instant.parse(ab.getString("startsAt")).atZone(z), e0 = Instant.parse(ab.getString("endsAt")).atZone(z);
+                if (!e0.isAfter(dayStart) || !s0.isBefore(dayEnd)) continue;
+                if (s0.isBefore(dayStart)) s0 = dayStart;
+                if (e0.isAfter(dayEnd)) e0 = dayEnd;
+                int top = Math.round(java.time.Duration.between(dayStart, s0).toMinutes() * perMin);
+                int h = Math.max(dp(this, 20), Math.round(java.time.Duration.between(s0, e0).toMinutes() * perMin));
+                TextView blk = text(this, "Assenza" + (ab.optString("reason").isEmpty() ? "" : " · " + ab.optString("reason")), 12, MUTED, false);
+                blk.setPadding(dp(this, 6), dp(this, 4), dp(this, 6), 0);
+                blk.setBackgroundColor(0x22000000);
+                FrameLayout.LayoutParams bp = new FrameLayout.LayoutParams(colW, h);
+                bp.leftMargin = timeCol + idx * colW; bp.topMargin = top;
+                grid.addView(blk, bp);
+            } catch (Exception ignored) {}
+        }
         for (JSONObject a : appts) {
             int idx = -1;
             for (int i = 0; i < staff.size(); i++) if (staff.get(i).optString("id").equals(a.optString("staffId"))) idx = i;
@@ -474,70 +617,7 @@ public class MainActivity extends Activity {
     }
 
     // ================================================================ dettaglio appuntamento
-    void appointmentSheet(String id) {
-        JSONObject a = engine.find("appointments", id);
-        if (a == null) return;
-        Dialog d = sheet();
-        LinearLayout box = vbox(this);
-        card(this, box);
-        java.time.ZoneId z = engine.zone();
-        String when = "";
-        try {
-            ZonedDateTime s = Instant.parse(a.getString("startsAt")).atZone(z), e = Instant.parse(a.getString("endsAt")).atZone(z);
-            when = capital(s.format(DAY)) + " · " + s.format(HM) + "–" + e.format(HM);
-        } catch (Exception ignored) {}
-        String status = a.optString("status");
-        box.addView(text(this, a.optString("customerName", "Cliente"), 22, TEXT, true));
-        TextView st = text(this, Labels.status(status), 14, WHITE, true);
-        st.setBackground(round(Labels.statusColor(status), dp(this, 12), 0, 0));
-        st.setPadding(dp(this, 10), dp(this, 4), dp(this, 10), dp(this, 4));
-        LinearLayout.LayoutParams sp = lp(-2, -2); sp.topMargin = dp(this, 6);
-        box.addView(st, sp);
-        box.addView(row("Servizio", a.optString("serviceName")));
-        JSONObject staff = engine.find("staff", a.optString("staffId"));
-        box.addView(row("Collaboratore", staff == null ? "" : staff.optString("name")));
-        box.addView(row("Quando", when));
-        box.addView(row("Prezzo", Money.fmt(a.optString("price"))));
-        box.addView(row("Totale", Money.fmt(a.optString("total"))));
-        box.addView(row("Pagato", Money.fmt(a.optString("amountPaid"))));
-        if (!a.optString("notes").isEmpty()) box.addView(row("Note", a.optString("notes")));
-        String phone = a.optString("customerPhone");
-        if (!phone.isEmpty()) {
-            Button call = secondary(this, "📞  " + phone);
-            call.setOnClickListener(v -> { try { startActivity(new Intent(Intent.ACTION_DIAL, Uri.parse("tel:" + phone))); } catch (Exception ex) { toast("Nessuna app telefono"); } });
-            box.addView(call, lpm(-1, -2, dp(this, 4)));
-        }
-        LinearLayout actions = new LinearLayout(this);
-        actions.setOrientation(tablet(this) ? LinearLayout.HORIZONTAL : LinearLayout.VERTICAL);
-        boolean edit = engine.can("agenda.edit");
-        if (edit && ("PENDING".equals(status) || "BOOKED".equals(status))) actions.addView(action("Conferma", BRAND, () -> { setStatus(a, "CONFIRMED"); d.dismiss(); }), weightOrFull());
-        if (edit && (("PENDING".equals(status) || "BOOKED".equals(status)) || "CONFIRMED".equals(status))) actions.addView(action("Arrivato", 0xFF1E88E5, () -> { setStatus(a, "ARRIVED"); d.dismiss(); }), weightOrFull());
-        if (edit && ("CONFIRMED".equals(status) || "ARRIVED".equals(status))) actions.addView(action("Completa", 0xFF2E7D32, () -> { setStatus(a, "COMPLETED"); d.dismiss(); }), weightOrFull());
-        BigDecimal residual = Money.of(a.optString("total")).subtract(Money.of(a.optString("amountPaid")));
-        if (engine.can("cassa.incassa") && ("ARRIVED".equals(status) || "COMPLETED".equals(status)) && residual.signum() > 0)
-            actions.addView(action("Incassa " + Money.fmt(residual), BRAND, () -> { d.dismiss(); incassa(a.optString("id")); }), weightOrFull());
-        box.addView(actions, lp(-1, -2));
-        LinearLayout danger = hbox(this);
-        if (edit && (("PENDING".equals(status) || "BOOKED".equals(status)) || "CONFIRMED".equals(status))) {
-            Button ns = secondary(this, "Non presentato");
-            ns.setOnClickListener(v -> confirm("Non presentato", "Segnare " + a.optString("customerName") + " come non presentato?", "Conferma", () -> { setStatus(a, "NO_SHOW"); d.dismiss(); }));
-            danger.addView(ns, weight(1));
-        }
-        if (edit && !"COMPLETED".equals(status) && !"CANCELLED".equals(status)) {
-            Button cancel = button(this, "Annulla appuntamento", WHITE, DANGER);
-            cancel.setOnClickListener(v -> confirm("Annulla appuntamento", "Annullare l'appuntamento di " + a.optString("customerName") + "? Il cliente non verrà avvisato automaticamente dalla postazione.", "Annulla appuntamento", () -> { setStatus(a, "CANCELLED"); d.dismiss(); }));
-            danger.addView(gap(this, 6));
-            danger.addView(cancel, weight(1));
-        }
-        box.addView(danger, lpm(-1, -2, 0));
-        Button close = secondary(this, "Chiudi");
-        close.setOnClickListener(v -> d.dismiss());
-        box.addView(close, lpm(-1, -2, dp(this, 4)));
-        ScrollView sv = new ScrollView(this);
-        sv.addView(box);
-        d.setContentView(sv);
-        d.show();
-    }
+    void appointmentSheet(String id) { ApptSheet.show(this, id); }
 
     LinearLayout.LayoutParams weightOrFull() {
         LinearLayout.LayoutParams p = tablet(this) ? new LinearLayout.LayoutParams(0, -2, 1) : lp(-1, -2);
@@ -858,47 +938,7 @@ public class MainActivity extends Activity {
         refreshTab.run();
     }
 
-    void customerSheet(JSONObject c) {
-        Dialog d = sheet();
-        LinearLayout box = vbox(this);
-        card(this, box);
-        box.addView(text(this, c.optString("name"), 22, TEXT, true));
-        box.addView(row("Telefono", c.optString("phone")));
-        box.addView(row("Email", c.optString("email")));
-        box.addView(row("Punti", String.valueOf(c.optInt("points"))));
-        if (!c.optString("phone").isEmpty()) {
-            Button call = secondary(this, "📞  Chiama");
-            call.setOnClickListener(v -> { try { startActivity(new Intent(Intent.ACTION_DIAL, Uri.parse("tel:" + c.optString("phone")))); } catch (Exception ex) { toast("Nessuna app telefono"); } });
-            box.addView(call, lpm(-1, -2, dp(this, 4)));
-        }
-        box.addView(label("Prossimi appuntamenti"));
-        JSONArray all = engine.list("appointments");
-        java.time.ZoneId z = engine.zone();
-        Instant now = Instant.now();
-        List<JSONObject> next = new ArrayList<>();
-        for (int i = 0; i < all.length(); i++) {
-            JSONObject a = all.optJSONObject(i);
-            if (a == null || !c.optString("id").equals(a.optString("customerId")) || "CANCELLED".equals(a.optString("status"))) continue;
-            try { if (Instant.parse(a.getString("endsAt")).isAfter(now)) next.add(a); } catch (Exception ignored) {}
-        }
-        next.sort((x, y) -> x.optString("startsAt").compareTo(y.optString("startsAt")));
-        for (JSONObject a : next) {
-            String when = "";
-            try { when = Instant.parse(a.getString("startsAt")).atZone(z).format(DateTimeFormatter.ofPattern("EEE d MMM HH:mm", Locale.ITALY)); } catch (Exception ignored) {}
-            TextView t = text(this, when + " · " + a.optString("serviceName") + " · " + Labels.status(a.optString("status")), 15, TEXT, false);
-            t.setPadding(0, dp(this, 8), 0, dp(this, 8));
-            t.setOnClickListener(v -> { d.dismiss(); appointmentSheet(a.optString("id")); });
-            box.addView(t);
-        }
-        if (next.isEmpty()) box.addView(text(this, "Nessuno", 15, MUTED, false));
-        Button close = secondary(this, "Chiudi");
-        close.setOnClickListener(v -> d.dismiss());
-        box.addView(close, lpm(-1, -2, dp(this, 4)));
-        ScrollView sv = new ScrollView(this);
-        sv.addView(box);
-        d.setContentView(sv);
-        d.show();
-    }
+    void customerSheet(JSONObject c) { CustomerScreens.detail(this, c.optString("id")); }
 
     // ================================================================ fiscale
     void fiscaleTab() {

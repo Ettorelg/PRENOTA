@@ -13,7 +13,7 @@ import java.util.List;
 
 /** SQLite locale: chiave/valore, istantanea sync, outbox, errori operazioni, registro fiscale. */
 public final class Db extends SQLiteOpenHelper implements Outbox.Store, FiscalJournal.Store {
-    public Db(Context c) { super(c, "postazione.db", null, 1); }
+    public Db(Context c) { super(c, "postazione.db", null, 2); }
 
     @Override
     public void onConfigure(SQLiteDatabase db) { db.enableWriteAheadLogging(); db.execSQL("PRAGMA synchronous=FULL"); }
@@ -24,10 +24,33 @@ public final class Db extends SQLiteOpenHelper implements Outbox.Store, FiscalJo
         db.execSQL("CREATE TABLE outbox (seq INTEGER PRIMARY KEY AUTOINCREMENT, id TEXT NOT NULL UNIQUE, type TEXT NOT NULL, operator_id TEXT, at TEXT NOT NULL, data TEXT NOT NULL)");
         db.execSQL("CREATE TABLE op_errors (seq INTEGER PRIMARY KEY AUTOINCREMENT, id TEXT, type TEXT, error TEXT, at INTEGER, seen INTEGER DEFAULT 0)");
         db.execSQL("CREATE TABLE fiscal_journal (id TEXT PRIMARY KEY, appointment_id TEXT, model TEXT, state TEXT, detail TEXT, document_number TEXT, amount TEXT, method TEXT, created_at INTEGER)");
+        createV2(db);
     }
 
     @Override
-    public void onUpgrade(SQLiteDatabase db, int o, int n) {}
+    public void onUpgrade(SQLiteDatabase db, int o, int n) {
+        if (o < 2) createV2(db);
+    }
+
+    static void createV2(SQLiteDatabase db) {
+        db.execSQL("CREATE TABLE IF NOT EXISTS payments_log (id TEXT PRIMARY KEY, appointment_id TEXT, amount TEXT, method TEXT, operator TEXT, at INTEGER)");
+    }
+
+    // ---- incassi registrati da questa postazione (chiusura giornaliera) ----
+    public void logPayment(String id, String appointmentId, String amount, String method, String operator) {
+        ContentValues cv = new ContentValues();
+        cv.put("id", id); cv.put("appointment_id", appointmentId); cv.put("amount", amount); cv.put("method", method); cv.put("operator", operator); cv.put("at", System.currentTimeMillis());
+        getWritableDatabase().insertWithOnConflict("payments_log", null, cv, SQLiteDatabase.CONFLICT_IGNORE);
+    }
+
+    /** Incassi con istante in [from, to): righe {amount, method, operator, at, appointmentId}. */
+    public List<String[]> payments(long from, long to) {
+        List<String[]> out = new ArrayList<>();
+        try (Cursor c = getReadableDatabase().rawQuery("SELECT amount,method,operator,at,appointment_id FROM payments_log WHERE at>=? AND at<? ORDER BY at", new String[]{String.valueOf(from), String.valueOf(to)})) {
+            while (c.moveToNext()) out.add(new String[]{c.getString(0), c.getString(1), c.getString(2), String.valueOf(c.getLong(3)), c.getString(4)});
+        }
+        return out;
+    }
 
     // ---- kv ----
     public String get(String k) {
@@ -43,7 +66,7 @@ public final class Db extends SQLiteOpenHelper implements Outbox.Store, FiscalJo
     public void wipe() {
         SQLiteDatabase db = getWritableDatabase();
         db.beginTransaction();
-        try { for (String t : new String[]{"kv", "outbox", "op_errors", "fiscal_journal"}) db.delete(t, null, null); db.setTransactionSuccessful(); }
+        try { for (String t : new String[]{"kv", "outbox", "op_errors", "fiscal_journal", "payments_log"}) db.delete(t, null, null); db.setTransactionSuccessful(); }
         finally { db.endTransaction(); }
     }
 

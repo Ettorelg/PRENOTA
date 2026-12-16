@@ -47,9 +47,67 @@ public final class Labels {
             case "appointment.create": return "Nuovo appuntamento";
             case "payment.record": return "Incasso";
             case "fiscal.receipt": return "Esito scontrino";
+            case "appointment.reschedule": return "Spostamento appuntamento";
+            case "appointment.service": return "Cambio servizio";
+            case "appointment.extra.add": return "Servizio aggiuntivo";
+            case "appointment.extra.remove": return "Rimozione servizio aggiuntivo";
+            case "appointment.product.add": return "Articolo su appuntamento";
+            case "appointment.product.remove": return "Rimozione articolo";
+            case "appointment.price": return "Modifica prezzo";
+            case "appointment.series.create": return "Nuova serie";
+            case "appointment.series.cancel": return "Annullamento sessione";
+            case "reschedule.approve": return "Approvazione spostamento";
+            case "reschedule.reject": return "Rifiuto spostamento";
+            case "waitlist.remove": return "Lista d'attesa";
+            case "staff.absence.add": return "Assenza";
+            case "customer.update": return "Modifica cliente";
+            case "customer.merge": return "Unione clienti";
+            case "fidelity.redeem": return "Riscatto premio";
+            case "stock.move": return "Movimento magazzino";
+            case "product.create": return "Nuovo articolo";
+            case "product.category.create": return "Nuova categoria articoli";
+            case "category.create": return "Nuova categoria servizi";
+            case "service.create": return "Nuovo servizio";
+            case "service.update": return "Modifica servizio";
+            case "service.delete": return "Disattivazione servizio";
+            case "staff.create": return "Nuovo collaboratore";
+            case "staff.update": return "Modifica collaboratore";
+            case "staff.delete": return "Eliminazione collaboratore";
+            case "staff.service.assign": case "staff.service.remove": return "Servizi collaboratore";
+            case "hours.set": return "Orari di lavoro";
             default: return t;
         }
     }
+
+    public static String paymentStatus(String s) {
+        if (s == null) return "";
+        switch (s) {
+            case "NOT_DUE": return "Non dovuto";
+            case "UNPAID": return "Da incassare";
+            case "PARTIALLY_PAID": return "Acconto";
+            case "PAID": return "Pagato";
+            default: return s;
+        }
+    }
+
+    public static String stockReason(String s) {
+        switch (s) {
+            case "CARICO": return "Carico";
+            case "SCARICO": return "Scarico";
+            case "VENDITA": return "Vendita";
+            case "RETTIFICA": return "Rettifica (giacenza contata)";
+            default: return s;
+        }
+    }
+
+    public static String reward(String type, String value) {
+        if ("DISCOUNT_EUR".equals(type)) { try { return "Sconto " + Money.fmt(new java.math.BigDecimal(value).movePointLeft(2)); } catch (Exception e) { return "Sconto " + value; } }
+        if ("DISCOUNT_PERCENT".equals(type)) return "Sconto " + value + "%";
+        if ("FREE_SERVICE".equals(type)) return "Servizio omaggio";
+        return type + (value == null || value.isEmpty() ? "" : " " + value);
+    }
+
+    public static final String[] WEEKDAYS = {"Domenica", "Lunedì", "Martedì", "Mercoledì", "Giovedì", "Venerdì", "Sabato"};
 
     public static String fiscalState(String s) {
         switch (s) {

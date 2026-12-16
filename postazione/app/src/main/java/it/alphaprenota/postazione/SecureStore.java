@@ -13,6 +13,23 @@ import javax.crypto.spec.GCMParameterSpec;
 
 /** Cifratura AES-GCM con chiave non esportabile in Android Keystore (credenziale della postazione). */
 public final class SecureStore {
+    /** Implementazione sostituibile (test JVM/Robolectric: Android Keystore non disponibile). */
+    public interface Sealer {
+        String seal(String plain) throws Exception;
+        String open(String sealed) throws Exception;
+        void destroy();
+    }
+
+    public static volatile Sealer impl = new Sealer() {
+        public String seal(String plain) throws Exception { return keystoreSeal(plain); }
+        public String open(String sealed) throws Exception { return keystoreOpen(sealed); }
+        public void destroy() { keystoreDestroy(); }
+    };
+
+    public static String seal(String plain) throws Exception { return impl.seal(plain); }
+    public static String open(String sealed) throws Exception { return impl.open(sealed); }
+    public static void destroy() { impl.destroy(); }
+
     private static final String ALIAS = "alphaprenota-postazione-v1";
     private static final byte[] AAD = "AlphaPrenota-Postazione-v1".getBytes(StandardCharsets.UTF_8);
 
@@ -29,7 +46,7 @@ public final class SecureStore {
         return g.generateKey();
     }
 
-    public static String seal(String plain) throws Exception {
+    static String keystoreSeal(String plain) throws Exception {
         Cipher c = Cipher.getInstance("AES/GCM/NoPadding");
         c.init(Cipher.ENCRYPT_MODE, key());
         c.updateAAD(AAD);
@@ -37,7 +54,7 @@ public final class SecureStore {
         return Crypto.b64url(c.getIV()) + "." + Crypto.b64url(ct);
     }
 
-    public static String open(String sealed) throws Exception {
+    static String keystoreOpen(String sealed) throws Exception {
         String[] p = sealed.split("\\.");
         Cipher c = Cipher.getInstance("AES/GCM/NoPadding");
         c.init(Cipher.DECRYPT_MODE, key(), new GCMParameterSpec(128, Crypto.unb64(p[0])));
@@ -45,7 +62,7 @@ public final class SecureStore {
         return new String(c.doFinal(Crypto.unb64(p[1])), StandardCharsets.UTF_8);
     }
 
-    public static void destroy() {
+    static void keystoreDestroy() {
         try { KeyStore ks = KeyStore.getInstance("AndroidKeyStore"); ks.load(null); ks.deleteEntry(ALIAS); } catch (Exception ignored) {}
     }
 }
