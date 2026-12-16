@@ -1,106 +1,29 @@
-import { and, asc, eq } from "drizzle-orm";
 import { redirect } from "next/navigation";
-import { db } from "@/db/client";
-import { appointments, serviceCategories, services, staffMembers } from "@/db/schema";
 import { requireBusinessContext } from "@/lib/business-context";
 import { AppNav } from "../app-nav";
-import { zonedLocalToUtc } from "@/modules/availability/domain/timezone";
-
-type Ranked = { name: string; count: number; amount: number };
+import { computeBusinessReport } from "@/modules/reports/application/report";
+import { percentage } from "@/modules/reports/domain/report";
 
 const money = (value: number) => new Intl.NumberFormat("it-IT", { style: "currency", currency: "EUR" }).format(value);
-const percentage = (value: number, total: number) => total ? Math.round(value / total * 100) : 0;
 
 export default async function StatisticsPage({ searchParams }: { searchParams: Promise<{ from?: string; to?: string }> }) {
   const context = await requireBusinessContext();
   if (context.role !== "OWNER") redirect("/app/agenda");
   const query = await searchParams;
-  const now = new Date();
-  const todayKey = new Intl.DateTimeFormat("en-CA", { timeZone: context.timezone }).format(now);
-  const validDate = (value?: string) => /^\d{4}-\d{2}-\d{2}$/.test(value ?? "");
-  let from = validDate(query.from) ? query.from! : todayKey;
-  let to = validDate(query.to) ? query.to! : todayKey;
-  if (from > to) { from = todayKey; to = todayKey; }
-  const addDay = (value: string) => { const date = new Date(`${value}T12:00:00Z`); date.setUTCDate(date.getUTCDate() + 1); return date.toISOString().slice(0, 10); };
-  const periodStart = zonedLocalToUtc(`${from}T00:00`, context.timezone);
-  const periodEnd = zonedLocalToUtc(`${addDay(to)}T00:00`, context.timezone);
-  const duration = periodEnd.getTime() - periodStart.getTime();
-  const previousStart = new Date(periodStart.getTime() - duration);
-
-  const allRows = await db.select({
-    id: appointments.id,
-    customerId: appointments.customerRelationId,
-    price: appointments.price,
-    startsAt: appointments.startsAt,
-    status: appointments.status,
-    service: appointments.serviceName,
-    categoryId: serviceCategories.id,
-    category: serviceCategories.name,
-    staff: staffMembers.name,
-    staffId: staffMembers.id,
-  }).from(appointments)
-    .innerJoin(staffMembers, and(eq(appointments.staffId, staffMembers.id), eq(staffMembers.businessId, context.businessId)))
-    .innerJoin(services, and(eq(appointments.serviceId, services.id), eq(services.businessId, context.businessId)))
-    .innerJoin(serviceCategories, and(eq(services.categoryId, serviceCategories.id), eq(serviceCategories.businessId, context.businessId)))
-    .where(eq(appointments.businessId, context.businessId))
-    .orderBy(asc(appointments.startsAt));
-  const rows = allRows.filter((row) => row.startsAt >= periodStart && row.startsAt < periodEnd);
-  const previousRows = allRows.filter((row) => row.startsAt >= previousStart && row.startsAt < periodStart);
-  const monthFormatter = new Intl.DateTimeFormat("en-CA", { timeZone: context.timezone, year: "numeric", month: "2-digit" });
-  const dayFormatter = new Intl.DateTimeFormat("en-CA", { timeZone: context.timezone });
-  const weekdayFormatter = new Intl.DateTimeFormat("it-IT", { timeZone: context.timezone, weekday: "long" });
-  const hourFormatter = new Intl.DateTimeFormat("it-IT", { timeZone: context.timezone, hour: "2-digit", hour12: false });
-
-  const completed = rows.filter((row) => row.status === "COMPLETED");
-  const past = rows.filter((row) => row.startsAt <= now);
-
-  const totalRevenue = completed.reduce((sum, row) => sum + Number(row.price), 0);
-  const currentRevenue = totalRevenue;
-  const previousRevenue = previousRows.filter((row) => row.status === "COMPLETED").reduce((sum, row) => sum + Number(row.price), 0);
-  const growth = previousRevenue ? Math.round((currentRevenue - previousRevenue) / previousRevenue * 100) : currentRevenue ? 100 : 0;
-
-  const byStaff = Object.values(completed.reduce<Record<string, Ranked>>((map, row) => {
-    map[row.staffId] ??= { name: row.staff, count: 0, amount: 0 };
-    map[row.staffId].count++;
-    map[row.staffId].amount += Number(row.price);
-    return map;
-  }, {})).sort((a, b) => b.amount - a.amount);
-  const byService = Object.values(completed.reduce<Record<string, Ranked>>((map, row) => {
-    map[row.service] ??= { name: row.service, count: 0, amount: 0 };
-    map[row.service].count++;
-    map[row.service].amount += Number(row.price);
-    return map;
-  }, {})).sort((a, b) => b.count - a.count);
-
-  const byCategory = Object.values(completed.reduce<Record<string, Ranked>>((map, row) => {
-    map[row.categoryId] ??= { name: row.category, count: 0, amount: 0 };
-    map[row.categoryId].count++;
-    map[row.categoryId].amount += Number(row.price);
-    return map;
-  }, {})).sort((a, b) => b.amount - a.amount);
-  const customerVisits = completed.reduce<Record<string, { count: number; last: Date; first: Date }>>((map, row) => {
-    const current = map[row.customerId];
-    if (!current) map[row.customerId] = { count: 1, first: row.startsAt, last: row.startsAt };
-    else { current.count++; current.last = row.startsAt; }
-    return map;
-  }, {});
-  const customers = Object.values(customerVisits);
-  const recurringCustomers = customers.filter((customer) => customer.count >= 2).length;
-  const periodMonths: string[] = [];
-  const monthCursor = new Date(`${from.slice(0, 7)}-01T12:00:00Z`);
-  const finalMonth = new Date(`${to.slice(0, 7)}-01T12:00:00Z`);
-  while (monthCursor <= finalMonth) { periodMonths.push(monthCursor.toISOString().slice(0, 7)); monthCursor.setUTCMonth(monthCursor.getUTCMonth() + 1); }
-  const lastSixMonths = periodMonths.slice(-12).map((key) => {
-    const date = new Date(`${key}-15T12:00:00Z`);
-    return { key, label: date.toLocaleDateString("it-IT", { month: "short", year: "2-digit" }), amount: completed.filter((row) => monthFormatter.format(row.startsAt) === key).reduce((sum, row) => sum + Number(row.price), 0) };
-  });
+  const report = await computeBusinessReport({ businessId: context.businessId, timezone: context.timezone, from: query.from, to: query.to });
+  const { from, to, revenue: totalRevenue, previousRevenue, growthPercent: growth, byStaff, byService, byCategory } = report;
+  const completed = { length: report.completed };
+  const past = { length: report.outcomes.past };
+  const customers = { length: report.customers.served };
+  const recurringCustomers = report.customers.recurring;
+  const lastSixMonths = report.byMonth.map((month) => ({ ...month, label: new Date(`${month.key}-15T12:00:00Z`).toLocaleDateString("it-IT", { month: "short", year: "2-digit" }) }));
   const maxMonth = Math.max(...lastSixMonths.map((month) => month.amount), 1);
-  const weekdays = completed.reduce<Record<string, number>>((map, row) => { const day = weekdayFormatter.format(row.startsAt); map[day] = (map[day] ?? 0) + 1; return map; }, {});
-  const timeBands = completed.reduce<Record<string, number>>((map, row) => { const hour = Number(hourFormatter.format(row.startsAt)); const band = hour < 12 ? "Mattina" : hour < 18 ? "Pomeriggio" : "Sera"; map[band] = (map[band] ?? 0) + 1; return map; }, {});
+  const weekdays = Object.fromEntries(report.byWeekday.map((item) => [item.day, item.count]));
+  const timeBands: Record<string, number> = Object.fromEntries(report.byTimeBand.map((item) => [item.band, item.count]));
   const statusRows = [
-    { label: "Eseguiti", value: past.filter((row) => row.status === "COMPLETED").length },
-    { label: "Cancellati", value: past.filter((row) => row.status === "CANCELLED").length },
-    { label: "Non presentati", value: past.filter((row) => row.status === "NO_SHOW").length },
+    { label: "Eseguiti", value: report.outcomes.completed },
+    { label: "Cancellati", value: report.outcomes.cancelled },
+    { label: "Non presentati", value: report.outcomes.noShow },
   ];
 
   return <main className="dashboard-shell">
@@ -110,8 +33,8 @@ export default async function StatisticsPage({ searchParams }: { searchParams: P
       <article className="module-card"><h2>{money(totalRevenue)}</h2><p>Incasso nel periodo selezionato</p></article>
       <article className="module-card"><h2>{money(previousRevenue)}</h2><p>Periodo precedente · il periodo scelto è {growth >= 0 ? "+" : ""}{growth}%</p></article>
       <article className="module-card"><h2>{money(completed.length ? totalRevenue / completed.length : 0)}</h2><p>Scontrino medio</p></article>
-      <article className="module-card"><h2>{percentage(past.filter((row) => row.status === "COMPLETED").length, past.length)}%</h2><p>Tasso di completamento</p></article>
-      <article className="module-card"><h2>{rows.length}</h2><p>Appuntamenti nel periodo</p></article>
+      <article className="module-card"><h2>{report.completionRatePercent}%</h2><p>Tasso di completamento</p></article>
+      <article className="module-card"><h2>{report.appointments}</h2><p>Appuntamenti nel periodo</p></article>
       <article className="module-card"><h2>{completed.length}</h2><p>Servizi eseguiti nel periodo</p></article>
     </section>
 
@@ -123,7 +46,7 @@ export default async function StatisticsPage({ searchParams }: { searchParams: P
     <section className="module-grid">
       <article className="module-card"><h2>{customers.length}</h2><p>Clienti serviti</p></article>
       <article className="module-card"><h2>{recurringCustomers}</h2><p>Clienti ricorrenti · {percentage(recurringCustomers, customers.length)}%</p></article>
-      <article className="module-card"><h2>{customers.filter((customer) => customer.count === 1).length}</h2><p>Clienti con una visita nel periodo</p></article>
+      <article className="module-card"><h2>{report.customers.singleVisit}</h2><p>Clienti con una visita nel periodo</p></article>
       <article className="module-card"><h2>{completed.length && customers.length ? (completed.length / customers.length).toFixed(1) : "0"}</h2><p>Servizi medi per cliente</p></article>
     </section>
 

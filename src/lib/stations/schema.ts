@@ -19,6 +19,7 @@ export function ensureStationSchema() {
       `CREATE TABLE IF NOT EXISTS station_fiscal_settings (business_id uuid PRIMARY KEY REFERENCES businesses(id) ON DELETE CASCADE, model text, host text, port integer NOT NULL DEFAULT 80, vat_code text NOT NULL DEFAULT '1', verified boolean NOT NULL DEFAULT false, updated_at timestamptz NOT NULL DEFAULT now())`,
       `CREATE TABLE IF NOT EXISTS fiscal_receipts (id uuid PRIMARY KEY, business_id uuid NOT NULL REFERENCES businesses(id) ON DELETE CASCADE, device_id uuid NOT NULL, operator_id uuid, appointment_id uuid REFERENCES appointments(id) ON DELETE SET NULL, amount numeric(10,2) NOT NULL, outcome text NOT NULL, model text, document_number text, document_date text, detail text, created_at timestamptz NOT NULL DEFAULT now())`,
       `CREATE INDEX IF NOT EXISTS fiscal_receipts_business_idx ON fiscal_receipts(business_id, created_at)`,
+      `ALTER TABLE station_operations ADD COLUMN IF NOT EXISTS result text`,
     ]) await db.execute(sql.raw(statement));
   })().catch(error => { ready = undefined; throw error; });
   return ready;
@@ -30,6 +31,9 @@ export const STATION_PERMISSIONS = [
   ["cassa.incassa", "Incassare"],
   ["cassa.fiscale", "Emettere scontrini"],
   ["clienti.view", "Vedere i clienti"],
+  ["clienti.edit", "Modificare e unire i clienti"],
+  ["magazzino", "Magazzino (carico/scarico, nuovi articoli)"],
+  ["report.view", "Vedere statistiche e incassi"],
   ["chiusure", "Chiusure di cassa"],
 ] as const;
 export type StationPermission = (typeof STATION_PERMISSIONS)[number][0];

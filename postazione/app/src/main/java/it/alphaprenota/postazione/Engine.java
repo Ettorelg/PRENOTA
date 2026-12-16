@@ -311,7 +311,7 @@ public final class Engine {
                 if (a != null) {
                     BigDecimal paid = Money.of(a.optString("amountPaid")).add(Money.of(d.getString("amount")));
                     a.put("amountPaid", Money.str(paid)).put("status", "COMPLETED");
-                    a.put("paymentStatus", paid.compareTo(Money.of(a.optString("total"))) >= 0 ? "PAID" : "PARTIAL");
+                    a.put("paymentStatus", paid.compareTo(Money.of(a.optString("total"))) >= 0 ? "PAID" : "PARTIALLY_PAID");
                 }
             } else if ("appointment.create".equals(type)) {
                 if (find("appointments", d.getString("appointmentId")) != null) return;

@@ -55,6 +55,7 @@ export const LEASE_HOURS = 72;
 export async function signLease(input: { deviceId: string; businessId: string; permissions: string[] }) {
   const key = await leaseKey();
   const now = new Date();
-  const payload = Buffer.from(JSON.stringify({ deviceId: input.deviceId, businessId: input.businessId, issuedAt: now.toISOString(), expiresAt: new Date(now.getTime() + LEASE_HOURS * 3600_000).toISOString(), permissions: input.permissions })).toString("base64url");
-  return { lease: { payload, signature: sign(null, Buffer.from(payload), key.privateKey).toString("base64url") }, leasePublicKey: key.publicRaw };
+  const json = Buffer.from(JSON.stringify({ deviceId: input.deviceId, businessId: input.businessId, issuedAt: now.toISOString(), expiresAt: new Date(now.getTime() + LEASE_HOURS * 3600_000).toISOString(), permissions: input.permissions }), "utf8");
+  // La firma copre i byte UTF-8 del JSON (non la stringa base64url).
+  return { lease: { payload: json.toString("base64url"), signature: sign(null, json, key.privateKey).toString("base64url") }, leasePublicKey: key.publicRaw };
 }

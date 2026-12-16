@@ -38,9 +38,11 @@ public class OutboxTest {
             calls++;
             if (down) throw new java.io.IOException("offline");
             JSONArray ops = body.getJSONArray("operations"), res = new JSONArray();
+            boolean halted = false;
             for (int i = 0; i < ops.length(); i++) {
                 String id = ops.getJSONObject(i).getString("id");
-                if (id.equals(retryId)) { res.put(new JSONObject().put("id", id).put("ok", false).put("error", "busy").put("retry", true)); continue; }
+                // comportamento richiesto al server: dopo un errore temporaneo non applica le successive del lotto
+                if (halted || id.equals(retryId)) { halted = true; res.put(new JSONObject().put("id", id).put("ok", false).put("error", "busy").put("retry", true)); continue; }
                 if (reject.containsKey(id)) { res.put(new JSONObject().put("id", id).put("ok", false).put("error", reject.get(id)).put("retry", false)); continue; }
                 if (!applied.contains(id)) applied.add(id);
                 res.put(new JSONObject().put("id", id).put("ok", true));
@@ -49,7 +51,7 @@ public class OutboxTest {
         }
     }
 
-    static void add(MemStore s, String id) { s.insert(id, "appointment.status", "op1", "2026-12-16T10:00:00Z", new JSONObject().put("appointmentId", "a").put("status", "ARRIVED")); }
+    static void add(MemStore s, String id) { try { s.insert(id, "appointment.status", "op1", "2026-12-16T10:00:00Z", new JSONObject().put("appointmentId", "a").put("status", "ARRIVED")); } catch (Exception e) { throw new RuntimeException(e); } }
 
     @Test public void sentInOrderAndRemoved() {
         MemStore s = new MemStore(); FakeServer srv = new FakeServer();
@@ -109,7 +111,7 @@ public class OutboxTest {
         srv.retryId = null;
         Outbox.flush(s, srv);
         assertTrue(s.rows.isEmpty());
-        assertEquals(java.util.Arrays.asList("1", "3", "2"), srv.applied.subList(0, 3).size() == 3 ? srv.applied : null);
+        assertEquals(java.util.Arrays.asList("1", "2", "3"), srv.applied);
     }
 
     @Test public void batchesLargeQueues() {

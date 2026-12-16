@@ -21,4 +21,5 @@ export async function authenticateStation(request: Request): Promise<StationDevi
 }
 
 /** Permessi massimi concessi a una postazione (tetto per i permessi operatore). */
-export const DEVICE_PERMISSIONS = ["agenda.view", "agenda.edit", "cassa.incassa", "cassa.fiscale", "clienti.view", "chiusure"];
+import { STATION_PERMISSIONS } from "./schema";
+export const DEVICE_PERMISSIONS: string[] = STATION_PERMISSIONS.map(([id]) => id);

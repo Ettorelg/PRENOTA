@@ -16,7 +16,7 @@ Risposta 200:
 ```json
 { "deviceId": "...", "businessId": "...", "businessName": "...", "lease": { "payload": "<base64url JSON>", "signature": "<base64url Ed25519>" }, "leasePublicKey": "<base64url raw 32 byte>" }
 ```
-Payload del lease: `{ "deviceId", "businessId", "issuedAt", "expiresAt", "permissions": [...] }` (validità 72 h, rinnovato ad ogni `stato`).
+La firma Ed25519 copre i byte UTF-8 del JSON decodificato (non la stringa base64url). Payload del lease: `{ "deviceId", "businessId", "issuedAt", "expiresAt", "permissions": [...] }` (validità 72 h, rinnovato ad ogni `stato`).
 Errori: 400 `{error}` (codice non valido/scaduto/usato, limite postazioni).
 
 ## Autenticazione
@@ -52,7 +52,7 @@ Permessi: `agenda.view`, `agenda.edit`, `cassa.incassa`, `cassa.fiscale`, `clien
 ```json
 { "operations": [ { "id": "<uuid>", "type": "...", "operatorId": "...", "at": "...", "data": { ... } } ] }
 ```
-Risposta: `{ "results": [{ "id", "ok": true } | { "id", "ok": false, "error": "...", "retry": false }] }`. Stesso `id` già applicato → `ok: true` (idempotente). `retry: true` solo per errori temporanei.
+Risposta: `{ "results": [{ "id", "ok": true } | { "id", "ok": false, "error": "...", "retry": false }] }`. Stesso `id` già applicato → `ok: true` (idempotente). `retry: true` solo per errori temporanei: dopo il primo errore temporaneo il server non applica le operazioni seguenti del lotto (rispondono tutte `retry: true`). Lotti di massimo 50 operazioni lato app.
 
 Tipi:
 - `appointment.status` `{ appointmentId, status }` — status: CONFIRMED, ARRIVED, COMPLETED, NO_SHOW, CANCELLED.

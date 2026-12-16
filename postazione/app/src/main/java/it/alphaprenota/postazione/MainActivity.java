@@ -510,15 +510,15 @@ public class MainActivity extends Activity {
         LinearLayout actions = new LinearLayout(this);
         actions.setOrientation(tablet(this) ? LinearLayout.HORIZONTAL : LinearLayout.VERTICAL);
         boolean edit = engine.can("agenda.edit");
-        if (edit && "PENDING".equals(status)) actions.addView(action("Conferma", BRAND, () -> { setStatus(a, "CONFIRMED"); d.dismiss(); }), weightOrFull());
-        if (edit && ("PENDING".equals(status) || "CONFIRMED".equals(status))) actions.addView(action("Arrivato", 0xFF1E88E5, () -> { setStatus(a, "ARRIVED"); d.dismiss(); }), weightOrFull());
+        if (edit && ("PENDING".equals(status) || "BOOKED".equals(status))) actions.addView(action("Conferma", BRAND, () -> { setStatus(a, "CONFIRMED"); d.dismiss(); }), weightOrFull());
+        if (edit && (("PENDING".equals(status) || "BOOKED".equals(status)) || "CONFIRMED".equals(status))) actions.addView(action("Arrivato", 0xFF1E88E5, () -> { setStatus(a, "ARRIVED"); d.dismiss(); }), weightOrFull());
         if (edit && ("CONFIRMED".equals(status) || "ARRIVED".equals(status))) actions.addView(action("Completa", 0xFF2E7D32, () -> { setStatus(a, "COMPLETED"); d.dismiss(); }), weightOrFull());
         BigDecimal residual = Money.of(a.optString("total")).subtract(Money.of(a.optString("amountPaid")));
         if (engine.can("cassa.incassa") && ("ARRIVED".equals(status) || "COMPLETED".equals(status)) && residual.signum() > 0)
             actions.addView(action("Incassa " + Money.fmt(residual), BRAND, () -> { d.dismiss(); incassa(a.optString("id")); }), weightOrFull());
         box.addView(actions, lp(-1, -2));
         LinearLayout danger = hbox(this);
-        if (edit && ("PENDING".equals(status) || "CONFIRMED".equals(status))) {
+        if (edit && (("PENDING".equals(status) || "BOOKED".equals(status)) || "CONFIRMED".equals(status))) {
             Button ns = secondary(this, "Non presentato");
             ns.setOnClickListener(v -> confirm("Non presentato", "Segnare " + a.optString("customerName") + " come non presentato?", "Conferma", () -> { setStatus(a, "NO_SHOW"); d.dismiss(); }));
             danger.addView(ns, weight(1));
@@ -908,6 +908,8 @@ public class MainActivity extends Activity {
         sv.addView(box);
         content.addView(sv);
         refreshTab = () -> {
+            // non ricostruire mentre l'amministratore sta modificando le impostazioni
+            if (box.findFocus() instanceof EditText) return;
             box.removeAllViews();
             box.addView(text(this, "Registratore telematico", 20, TEXT, true));
             LinearLayout info = vbox(this);

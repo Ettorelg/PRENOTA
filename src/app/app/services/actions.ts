@@ -1,19 +1,14 @@
 "use server";
 
-import { and, eq, inArray } from "drizzle-orm";
 import { revalidatePath } from "next/cache";
 import { z } from "zod";
-import { db } from "@/db/client";
-import {
-  appointments,
-  serviceCategories,
-  serviceAdditionalCompatibilities,
-  serviceWaitlist,
-  services,
-  staffServices,
-} from "@/db/schema";
 import { requireBusinessContext } from "@/lib/business-context";
 import { ensureServicePricingSchema } from "@/lib/ensure-service-pricing-schema";
+import { removeWaitlistEntry as removeEntry } from "@/modules/appointments/application/reschedule";
+import { createService as createCatalogService, createServiceCategory, deleteService as deleteCatalogService, updateService as updateCatalogService } from "@/modules/catalog/application/catalog";
+import type { ActorContext } from "@/modules/shared/application/actor";
+
+const actorOf = (context: { businessId: string; user: { id: string; name?: string | null; email: string } }): ActorContext => ({ businessId: context.businessId, actorUserId: context.user.id, actorLabel: context.user.name || context.user.email });
 
 const categorySchema = z.object({ name: z.string().trim().min(2).max(60) });
 const serviceSchema = z.object({
@@ -48,7 +43,7 @@ export async function removeWaitlistEntry(formData: FormData) {
   const context = await requireBusinessContext();
   ownerOnly(context.role);
   const id = z.string().uuid().parse(formData.get("id"));
-  await db.update(serviceWaitlist).set({ status: "REMOVED", offerTokenHash: null, offerExpiresAt: null, updatedAt: new Date() }).where(and(eq(serviceWaitlist.id, id), eq(serviceWaitlist.businessId, context.businessId)));
+  await removeEntry(actorOf(context), { entryId: id });
   revalidatePath("/app/services");
 }
 
@@ -62,9 +57,7 @@ export async function createCategory(formData: FormData) {
   const context = await requireBusinessContext();
   ownerOnly(context.role);
   const input = categorySchema.parse({ name: formData.get("name") });
-  await db
-    .insert(serviceCategories)
-    .values({ businessId: context.businessId, name: input.name });
+  await createServiceCategory(actorOf(context), input);
   revalidatePath("/app/services");
 }
 
@@ -89,35 +82,7 @@ export async function createService(formData: FormData) {
     addsDuration: formData.get("addsDuration") === "on",
     additionalServiceMode: z.enum(["ALL", "NONE", "SELECTED"]).catch("ALL").parse(formData.get("additionalServiceMode")),
   });
-  const [category] = await db
-    .select({ id: serviceCategories.id })
-    .from(serviceCategories)
-    .where(
-      and(
-        eq(serviceCategories.id, input.categoryId),
-        eq(serviceCategories.businessId, context.businessId),
-        eq(serviceCategories.active, true),
-      ),
-    )
-    .limit(1);
-  if (!category) throw new Error("Categoria non valida.");
-  await db.insert(services).values({
-    businessId: context.businessId,
-    categoryId: input.categoryId,
-    name: input.name,
-    description: input.description,
-    durationMinutes: input.durationMinutes,
-    price: input.price.toFixed(2),
-    repeatPrice: input.repeatPrice?.toFixed(2) ?? null,
-    repeatPriceEnabled: input.repeatPriceEnabled && input.repeatPrice != null,
-    repeatDurationMinutes: input.repeatDurationMinutes ?? null,
-    onlineBookable: input.onlineBookable,
-    capacity: input.capacity,
-    waitlistEnabled: input.waitlistEnabled,
-    waitlistConfirmationMinutes: input.waitlistConfirmationMinutes,
-    addsDuration: input.addsDuration,
-    additionalServiceMode: input.additionalServiceMode,
-  });
+  await createCatalogService(actorOf(context), input);
   refreshServicePages();
 }
 
@@ -143,48 +108,7 @@ export async function updateService(formData: FormData) {
     addsDuration: formData.get("addsDuration") === "on",
     additionalServiceMode: z.enum(["ALL", "NONE", "SELECTED"]).catch("ALL").parse(formData.get("additionalServiceMode")),
   });
-  const [category] = await db
-    .select({ id: serviceCategories.id })
-    .from(serviceCategories)
-    .where(
-      and(
-        eq(serviceCategories.id, input.categoryId),
-        eq(serviceCategories.businessId, context.businessId),
-        eq(serviceCategories.active, true),
-      ),
-    )
-    .limit(1);
-  if (!category) throw new Error("Categoria non valida.");
-  await db
-    .update(services)
-    .set({
-      name: input.name,
-      description: input.description ?? null,
-      durationMinutes: input.durationMinutes,
-      price: input.price.toFixed(2),
-      repeatPrice: input.repeatPrice?.toFixed(2) ?? null,
-      repeatPriceEnabled: input.repeatPriceEnabled && input.repeatPrice != null,
-      repeatDurationMinutes: input.repeatDurationMinutes ?? null,
-      onlineBookable: input.onlineBookable,
-      capacity: input.capacity,
-      waitlistEnabled: input.waitlistEnabled,
-      waitlistConfirmationMinutes: input.waitlistConfirmationMinutes,
-      addsDuration: input.addsDuration,
-      additionalServiceMode: input.additionalServiceMode,
-      updatedAt: new Date(),
-    })
-    .where(
-      and(
-        eq(services.id, input.id),
-        eq(services.businessId, context.businessId),
-      ),
-    );
-  await db.delete(serviceAdditionalCompatibilities).where(and(eq(serviceAdditionalCompatibilities.businessId, context.businessId), eq(serviceAdditionalCompatibilities.primaryServiceId, input.id)));
-  if (input.additionalServiceMode === "SELECTED") {
-    const requested = [...new Set(formData.getAll("compatibleServiceIds").map(String))].filter(id => id !== input.id && z.string().uuid().safeParse(id).success);
-    const valid = requested.length ? await db.select({ id: services.id }).from(services).where(and(eq(services.businessId, context.businessId), eq(services.active, true), inArray(services.id, requested))) : [];
-    if (valid.length) await db.insert(serviceAdditionalCompatibilities).values(valid.map(item => ({ businessId: context.businessId, primaryServiceId: input.id, additionalServiceId: item.id })));
-  }
+  await updateCatalogService(actorOf(context), { ...input, serviceId: input.id, compatibleServiceIds: formData.getAll("compatibleServiceIds").map(String).filter(id => z.string().uuid().safeParse(id).success) });
   refreshServicePages();
 }
 
@@ -192,19 +116,6 @@ export async function deleteService(formData: FormData) {
   const context = await requireBusinessContext();
   ownerOnly(context.role);
   const id = z.string().uuid().parse(formData.get("id"));
-  await db
-    .delete(staffServices)
-    .where(
-      and(
-        eq(staffServices.serviceId, id),
-        eq(staffServices.businessId, context.businessId),
-      ),
-    );
-  await db
-    .update(services)
-    .set({ active: false, onlineBookable: false, updatedAt: new Date() })
-    .where(
-      and(eq(services.id, id), eq(services.businessId, context.businessId)),
-    );
+  await deleteCatalogService(actorOf(context), { serviceId: id });
   refreshServicePages();
 }

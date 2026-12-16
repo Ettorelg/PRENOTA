@@ -1,139 +1,231 @@
-import { and, eq, gt, isNull, lt, sql } from "drizzle-orm";
+import { sql } from "drizzle-orm";
 import { z } from "zod";
 import { db } from "@/db/client";
-import { appointmentEvents, appointmentPayments, appointments, customerRelations, fidelityCards, fidelityRedemptions, fidelitySettings, locations, services } from "@/db/schema";
-import { offerNextWaitlist } from "@/lib/waitlist";
-import { canTransitionAppointment, isAppointmentStatus, type AppointmentStatus } from "@/modules/appointments/domain/status";
-import { calculateEarnedPoints } from "@/modules/fidelity/domain/rewards";
+import { parseModules } from "@/lib/business-settings";
+import { ensureAdditionalServicesSchema } from "@/lib/ensure-additional-services-schema";
+import { ensureFidelitySchema } from "@/lib/ensure-fidelity-schema";
+import { ensureInventorySchema } from "@/lib/ensure-inventory-schema";
+import { ensurePaymentSchema } from "@/lib/ensure-payment-schema";
+import { ensureRescheduleSchema } from "@/lib/ensure-reschedule-schema";
+import { ensureServicePricingSchema } from "@/lib/ensure-service-pricing-schema";
+import { bookAppointment } from "@/modules/appointments/application/booking";
+import { addAdditionalService, addCustomProductToAppointment, addInventoryProductToAppointment, changeAppointmentService, removeAdditionalService, removeProductFromAppointment, updateAppointmentPrice } from "@/modules/appointments/application/edit";
+import { approveCustomerReschedule, cancelServiceOccurrence, createServiceOccurrences, moveAppointment, rejectCustomerReschedule, removeWaitlistEntry } from "@/modules/appointments/application/reschedule";
+import { changeAppointmentStatus, lockAppointment, recordAppointmentPayment } from "@/modules/appointments/application/status";
+import { parseTimeToMinutes } from "@/modules/availability/domain/time-slots";
+import { createService, createServiceCategory, deleteService, updateService } from "@/modules/catalog/application/catalog";
+import { mergeDuplicateCustomers, updateCustomer } from "@/modules/customers/application/customers";
+import { redeemFidelityReward } from "@/modules/fidelity/application/points";
+import { createInventoryCategory, createInventoryProduct, moveStock } from "@/modules/inventory/application/inventory";
+import { DomainError, type ActorContext, type DeferredTask, type Tx, type UnitOptions } from "@/modules/shared/application/actor";
+import { addStaffAbsence, assignServiceToStaff, createStaffMember, deleteStaffMember, removeServiceFromStaff, saveWorkingDay, updateStaffMember } from "@/modules/staff/application/staff";
 import type { StationDevice } from "./auth";
+import { ensureStationSchema } from "./schema";
 
-type Tx = Parameters<Parameters<typeof db.transaction>[0]>[0];
 export class OperationError extends Error { constructor(message: string, public retry = false) { super(message); } }
 
 const uuid = z.string().uuid();
+const isoInstant = z.string().datetime({ offset: true }).transform(value => new Date(value));
+const money = z.coerce.number().min(0).max(100000);
 export const operationSchema = z.object({ id: uuid, type: z.string(), operatorId: uuid.nullish(), at: z.string().optional(), data: z.record(z.string(), z.unknown()) });
 export type StationOperation = z.infer<typeof operationSchema>;
+export type OperationResult = { id: string; ok: boolean; error?: string; retry?: boolean; result?: unknown };
 
-const PERMISSION: Record<string, string> = { "appointment.status": "agenda.edit", "appointment.create": "agenda.edit", "payment.record": "cassa.incassa", "fiscal.receipt": "cassa.fiscale" };
+type Ctx = { tx: Tx; options: UnitOptions; actor: ActorContext; device: StationDevice; op: StationOperation; business: () => Promise<{ timezone: string; name: string; modules: string[] }> };
+type Handler = { permission: string; run: (ctx: Ctx) => Promise<unknown> };
+
+/** Permesso richiesto per tipo ("admin" = solo operatori amministratori). */
+const ADMIN = "admin";
+
+const serviceFields = z.object({
+  categoryId: uuid, name: z.string().trim().min(2).max(100), description: z.string().trim().max(180).nullish(),
+  durationMinutes: z.coerce.number().int().min(5).max(480), price: money,
+  repeatPrice: money.nullish(), repeatPriceEnabled: z.boolean().default(false), repeatDurationMinutes: z.coerce.number().int().min(5).max(480).nullish(),
+  onlineBookable: z.boolean().default(true), capacity: z.coerce.number().int().min(1).max(500).default(1),
+  waitlistEnabled: z.boolean().default(false), waitlistConfirmationMinutes: z.coerce.number().int().min(15).max(10080).default(120),
+  addsDuration: z.boolean().default(true), additionalServiceMode: z.enum(["ALL", "NONE", "SELECTED"]).default("ALL"),
+});
+const time = z.string().regex(/^\d{2}:\d{2}$/).transform(value => parseTimeToMinutes(value));
+
+async function requireInventory(ctx: Ctx) {
+  if (!(await ctx.business()).modules.includes("INVENTORY")) throw new DomainError("Modulo magazzino non attivo.");
+}
+
+const HANDLERS: Record<string, Handler> = {
+  // ---- v1 ----
+  "appointment.status": { permission: "agenda.edit", run: async ({ actor, op, options }) => {
+    const data = z.object({ appointmentId: uuid, status: z.enum(["CONFIRMED", "ARRIVED", "COMPLETED", "NO_SHOW", "CANCELLED"]).catch(() => { throw new DomainError("Stato non valido."); }) }).parse(op.data);
+    await changeAppointmentStatus(actor, { appointmentId: data.appointmentId, status: data.status, payment: "PRESERVE", strict: true }, options);
+  } },
+  "appointment.create": { permission: "agenda.edit", run: async ({ actor, op, options, business }) => {
+    const data = z.object({ appointmentId: uuid, staffId: uuid, serviceId: uuid, startsAt: isoInstant, durationMinutes: z.coerce.number().int().min(5).max(480).nullish(), customerId: uuid.nullish(), customer: z.object({ name: z.string().trim().min(2).max(100), phone: z.string().trim().max(30).nullish(), email: z.string().trim().email().nullish().or(z.literal("")) }).nullish(), notes: z.string().max(500).nullish() }).parse(op.data);
+    if (!data.customerId && !data.customer) throw new DomainError("Cliente mancante.");
+    const result = await bookAppointment(actor, {
+      appointmentId: data.appointmentId, staffId: data.staffId, serviceId: data.serviceId, startsAt: data.startsAt, durationMinutes: data.durationMinutes ?? undefined, notes: data.notes,
+      idempotencyKey: op.id, timezone: (await business()).timezone, source: "STATION",
+      customer: data.customerId ? { id: data.customerId } : { name: data.customer!.name, phone: data.customer!.phone, email: data.customer!.email || null },
+      rules: { requireAssignment: false, requireFuture: false, ambiguousCustomer: "first", updateKnownCustomer: false, missingCustomerMessage: "Cliente non trovato.", notifyStoredEmail: true },
+    }, options);
+    return { appointmentId: result.appointmentId, customerId: result.customerId };
+  } },
+  "payment.record": { permission: "cassa.incassa", run: async ({ actor, op, options }) => {
+    const data = z.object({ appointmentId: uuid, amount: z.coerce.number().positive().max(100000), method: z.enum(["CASH", "CARD", "TRANSFER", "OTHER"]), note: z.string().max(300).nullish() }).parse(op.data);
+    return recordAppointmentPayment(actor, { ...data, autoComplete: true }, options);
+  } },
+  "fiscal.receipt": { permission: "cassa.fiscale", run: async ({ tx, device, op, actor }) => {
+    const data = z.object({ appointmentId: uuid.nullish(), amount: z.coerce.number().min(0), documentNumber: z.string().max(60).nullish(), documentDate: z.string().max(40).nullish(), outcome: z.enum(["EMITTED", "UNCERTAIN", "FAILED"]), model: z.string().max(40).nullish(), detail: z.string().max(2000).nullish() }).parse(op.data);
+    if (data.appointmentId) await lockAppointment(tx, actor.businessId, data.appointmentId);
+    await tx.execute(sql`insert into fiscal_receipts(id,business_id,device_id,operator_id,appointment_id,amount,outcome,model,document_number,document_date,detail) values(${op.id},${device.businessId},${device.id},${op.operatorId ?? null},${data.appointmentId ?? null},${data.amount.toFixed(2)},${data.outcome},${data.model ?? null},${data.documentNumber ?? null},${data.documentDate ?? null},${data.detail ?? null}) on conflict(id) do nothing`);
+  } },
+  // ---- v2: agenda ----
+  "appointment.reschedule": { permission: "agenda.edit", run: async ({ actor, op, options, business }) => {
+    const data = z.object({ appointmentId: uuid, startsAt: isoInstant, staffId: uuid.nullish(), expectedVersion: z.number().int().nullish() }).parse(op.data);
+    return moveAppointment(actor, { appointmentId: data.appointmentId, startsAt: data.startsAt, staffId: data.staffId ?? undefined, expectedVersion: data.expectedVersion ?? undefined, timezone: (await business()).timezone }, options);
+  } },
+  "appointment.service": { permission: "agenda.edit", run: async ({ actor, op, options }) => {
+    const data = z.object({ appointmentId: uuid, serviceId: uuid, durationMinutes: z.coerce.number().int().min(5).max(480).nullish() }).parse(op.data);
+    return changeAppointmentService(actor, { appointmentId: data.appointmentId, serviceId: data.serviceId, durationMinutes: data.durationMinutes ?? undefined }, options);
+  } },
+  "appointment.extra.add": { permission: "agenda.edit", run: async ({ actor, op, options }) => {
+    const data = z.object({ appointmentId: uuid, extraId: uuid.nullish(), serviceId: uuid, durationMinutes: z.coerce.number().int().min(0).max(480), price: money }).parse(op.data);
+    return addAdditionalService(actor, { ...data, extraId: data.extraId ?? undefined }, options);
+  } },
+  "appointment.extra.remove": { permission: "agenda.edit", run: async ({ actor, op, options }) => removeAdditionalService(actor, z.object({ extraId: uuid }).parse(op.data), options) },
+  "appointment.product.add": { permission: "agenda.edit", run: async ctx => {
+    await requireInventory(ctx);
+    const data = z.object({ appointmentId: uuid, lineId: uuid.nullish(), quantity: z.coerce.number().int().positive().max(1000), productId: uuid.nullish(), description: z.string().trim().min(2).max(120).nullish(), unitPrice: money.nullish() }).parse(ctx.op.data);
+    if (data.productId) return addInventoryProductToAppointment(ctx.actor, { appointmentId: data.appointmentId, productId: data.productId, quantity: data.quantity, lineId: data.lineId ?? undefined }, ctx.options);
+    if (!data.description || data.unitPrice == null) throw new DomainError("Indica un articolo di magazzino oppure descrizione e prezzo.");
+    return addCustomProductToAppointment(ctx.actor, { appointmentId: data.appointmentId, description: data.description, quantity: data.quantity, unitPrice: data.unitPrice, lineId: data.lineId ?? undefined }, ctx.options);
+  } },
+  "appointment.product.remove": { permission: "agenda.edit", run: async ({ actor, op, options }) => removeProductFromAppointment(actor, z.object({ lineId: uuid }).parse(op.data), options) },
+  "appointment.price": { permission: "cassa.incassa", run: async ({ actor, op, options }) => {
+    const data = z.object({ appointmentId: uuid, price: money, expectedVersion: z.number().int().nullish() }).parse(op.data);
+    return updateAppointmentPrice(actor, { appointmentId: data.appointmentId, price: data.price, expectedVersion: data.expectedVersion ?? undefined }, options);
+  } },
+  "appointment.series.create": { permission: "agenda.edit", run: async ({ actor, op, options, business }) => {
+    const data = z.object({ serviceId: uuid, staffId: uuid, startsAt: z.string().regex(/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}$/), capacity: z.coerce.number().int().min(1).max(500), frequency: z.enum(["ONCE", "DAILY", "WEEKLY"]), occurrences: z.coerce.number().int().min(1).max(104).default(1), interval: z.coerce.number().int().min(1).max(12).default(1) }).parse(op.data);
+    return createServiceOccurrences(actor, { ...data, timezone: (await business()).timezone }, options);
+  } },
+  "appointment.series.cancel": { permission: "agenda.edit", run: async ({ actor, op, options }) => cancelServiceOccurrence(actor, z.object({ occurrenceId: uuid }).parse(op.data), options) },
+  "reschedule.approve": { permission: "agenda.edit", run: async ({ actor, op, options }) => approveCustomerReschedule(actor, z.object({ requestId: uuid }).parse(op.data), options) },
+  "reschedule.reject": { permission: "agenda.edit", run: async ({ actor, op, options }) => rejectCustomerReschedule(actor, z.object({ requestId: uuid }).parse(op.data), options) },
+  "waitlist.remove": { permission: "agenda.edit", run: async ({ actor, op, options }) => removeWaitlistEntry(actor, z.object({ entryId: uuid }).parse(op.data), options) },
+  "staff.absence.add": { permission: "agenda.edit", run: async ({ actor, op, options, business }) => {
+    const data = z.object({ absenceId: uuid.nullish(), staffId: uuid, startsAt: isoInstant, endsAt: isoInstant, reason: z.string().trim().max(120).nullish(), force: z.boolean().default(false) }).parse(op.data);
+    const info = await business();
+    return addStaffAbsence(actor, { ...data, absenceId: data.absenceId ?? undefined, timezone: info.timezone, businessName: info.name }, options);
+  } },
+  // ---- v2: clienti / fidelity ----
+  "customer.update": { permission: "clienti.edit", run: async ({ actor, op, options }) => {
+    const data = z.object({ customerId: uuid, name: z.string().trim().min(2).max(100).optional(), phone: z.string().trim().max(30).nullable().optional(), email: z.string().trim().email().or(z.literal("")).nullable().optional(), notes: z.string().max(2000).nullable().optional() }).parse(op.data);
+    return updateCustomer(actor, data, options);
+  } },
+  "customer.merge": { permission: "clienti.edit", run: async ({ actor, op, options }) => mergeDuplicateCustomers(actor, z.object({ customerId: uuid }).parse(op.data), options) },
+  "fidelity.redeem": { permission: "cassa.incassa", run: async ({ actor, op, options }) => redeemFidelityReward(actor, z.object({ customerId: uuid, ruleId: uuid, appointmentId: uuid.nullish() }).parse(op.data), options) },
+  // ---- v2: magazzino ----
+  "stock.move": { permission: "magazzino", run: async ctx => {
+    await requireInventory(ctx);
+    const data = z.object({ productId: uuid, reason: z.enum(["CARICO", "SCARICO", "VENDITA", "RETTIFICA"]), quantity: z.coerce.number().int().min(0).max(100000), note: z.string().trim().max(160).nullish() }).parse(ctx.op.data);
+    if (data.reason !== "RETTIFICA" && data.quantity === 0) throw new DomainError("Quantità non valida.");
+    return moveStock(ctx.actor, data, ctx.options);
+  } },
+  "product.category.create": { permission: "magazzino", run: async ctx => {
+    await requireInventory(ctx);
+    const data = z.object({ categoryId: uuid.nullish(), name: z.string().trim().min(2).max(80) }).parse(ctx.op.data);
+    return createInventoryCategory(ctx.actor, { name: data.name, categoryId: data.categoryId ?? undefined }, ctx.options);
+  } },
+  "product.create": { permission: "magazzino", run: async ctx => {
+    await requireInventory(ctx);
+    const data = z.object({ productId: uuid.nullish(), categoryId: uuid, name: z.string().trim().min(2).max(120), sku: z.string().trim().max(60).nullish(), price: money, stock: z.coerce.number().int().min(0).default(0), minimum: z.coerce.number().int().min(0).default(0) }).parse(ctx.op.data);
+    return createInventoryProduct(ctx.actor, { ...data, sku: data.sku || null, productId: data.productId ?? undefined }, ctx.options);
+  } },
+  // ---- v2: amministrazione (solo operatori admin) ----
+  "category.create": { permission: ADMIN, run: async ({ actor, op, options }) => {
+    const data = z.object({ categoryId: uuid.nullish(), name: z.string().trim().min(2).max(60) }).parse(op.data);
+    return createServiceCategory(actor, { name: data.name, categoryId: data.categoryId ?? undefined }, options);
+  } },
+  "service.create": { permission: ADMIN, run: async ({ actor, op, options }) => {
+    const data = serviceFields.extend({ serviceId: uuid.nullish() }).parse(op.data);
+    return createService(actor, { ...data, serviceId: data.serviceId ?? undefined }, options);
+  } },
+  "service.update": { permission: ADMIN, run: async ({ actor, op, options }) => updateService(actor, serviceFields.extend({ serviceId: uuid, compatibleServiceIds: z.array(uuid).max(200).optional() }).parse(op.data), options) },
+  "service.delete": { permission: ADMIN, run: async ({ actor, op, options }) => deleteService(actor, z.object({ serviceId: uuid }).parse(op.data), options) },
+  "staff.create": { permission: ADMIN, run: async ({ actor, op, options }) => {
+    const data = z.object({ staffId: uuid.nullish(), name: z.string().trim().min(2).max(100), title: z.string().trim().max(80).nullish() }).parse(op.data);
+    return createStaffMember(actor, { name: data.name, title: data.title, staffId: data.staffId ?? undefined }, options);
+  } },
+  "staff.update": { permission: ADMIN, run: async ({ actor, op, options }) => {
+    const result = await updateStaffMember(actor, z.object({ staffId: uuid, name: z.string().trim().min(2).max(100), title: z.string().trim().max(80).nullish() }).parse(op.data), options);
+    if (!result.found) throw new DomainError("Operatore non trovato.");
+  } },
+  "staff.delete": { permission: ADMIN, run: async ({ actor, op, options }) => deleteStaffMember(actor, z.object({ staffId: uuid }).parse(op.data), options) },
+  "staff.service.assign": { permission: ADMIN, run: async ({ actor, op, options }) => assignServiceToStaff(actor, z.object({ staffId: uuid, serviceId: uuid }).parse(op.data), options) },
+  "staff.service.remove": { permission: ADMIN, run: async ({ actor, op, options }) => removeServiceFromStaff(actor, z.object({ staffId: uuid, serviceId: uuid }).parse(op.data), options) },
+  "hours.set": { permission: ADMIN, run: async ({ actor, op, options }) => {
+    const data = z.object({ staffId: uuid, weekday: z.number().int().min(0).max(6), shifts: z.array(z.object({ start: time, end: time })).max(2) }).parse(op.data);
+    return saveWorkingDay(actor, { staffId: data.staffId, weekday: data.weekday, shifts: data.shifts.map(s => ({ startMinutes: s.start, endMinutes: s.end })) }, options);
+  } },
+};
+
+export const OPERATION_TYPES = Object.fromEntries(Object.entries(HANDLERS).map(([type, handler]) => [type, handler.permission]));
+
+let schemasReady: Promise<unknown> | undefined;
+function ensureSchemas() {
+  schemasReady ??= Promise.all([ensureStationSchema(), ensurePaymentSchema(), ensureFidelitySchema(), ensureAdditionalServicesSchema(), ensureInventorySchema(), ensureServicePricingSchema(), ensureRescheduleSchema()]).catch(error => { schemasReady = undefined; throw error; });
+  return schemasReady;
+}
 
 async function operatorAllowed(device: StationDevice, operatorId: string | null | undefined, permission: string) {
   if (!operatorId) throw new OperationError("Operatore mancante.");
-  const rows = await db.execute(sql`select permissions, admin, active from station_operators where id=${operatorId} and business_id=${device.businessId}`);
-  const op = rows.rows[0] as { permissions: string; admin: boolean; active: boolean } | undefined;
+  const rows = await db.execute(sql`select name, permissions, admin, active from station_operators where id=${operatorId} and business_id=${device.businessId}`);
+  const op = rows.rows[0] as { name: string; permissions: string; admin: boolean; active: boolean } | undefined;
   if (!op?.active) throw new OperationError("Operatore non valido o disattivato.");
-  if (!op.admin && !(JSON.parse(op.permissions || "[]") as string[]).includes(permission)) throw new OperationError("Permesso negato per questo operatore.");
+  if (!op.admin && (permission === ADMIN || !(JSON.parse(op.permissions || "[]") as string[]).includes(permission))) throw new OperationError(permission === ADMIN ? "Operazione riservata agli operatori amministratori." : "Permesso negato per questo operatore.");
+  return op.name;
 }
 
-/** Applica un'operazione in modo idempotente (stesso id → nessun effetto). */
-export async function applyOperation(device: StationDevice, op: StationOperation): Promise<{ id: string; ok: boolean; error?: string; retry?: boolean }> {
-  const done = await db.execute(sql`select ok, error from station_operations where id=${op.id}`);
-  const previous = done.rows[0] as { ok: boolean; error: string | null } | undefined;
-  if (previous) return previous.ok ? { id: op.id, ok: true } : { id: op.id, ok: false, error: previous.error ?? "Operazione rifiutata.", retry: false };
+const parseResult = (value: string | null | undefined) => { try { return value ? JSON.parse(value) : undefined; } catch { return undefined; } };
+
+/** Applica un'operazione in modo idempotente (stesso id → stessa risposta, nessun nuovo effetto). */
+export async function applyOperation(device: StationDevice, op: StationOperation): Promise<OperationResult> {
+  await ensureSchemas();
+  const done = await db.execute(sql`select ok, error, result from station_operations where id=${op.id}`);
+  const previous = done.rows[0] as { ok: boolean; error: string | null; result: string | null } | undefined;
+  if (previous) {
+    const result = parseResult(previous.result);
+    return previous.ok ? { id: op.id, ok: true, ...(result !== undefined ? { result } : {}) } : { id: op.id, ok: false, error: previous.error ?? "Operazione rifiutata.", retry: false, ...(result !== undefined ? { result } : {}) };
+  }
   try {
-    const permission = PERMISSION[op.type];
-    if (!permission) throw new OperationError(`Tipo di operazione non supportato: ${op.type}`);
-    await operatorAllowed(device, op.operatorId, permission);
-    const followUps: (() => Promise<unknown>)[] = [];
-    await db.transaction(async tx => {
-      if (op.type === "appointment.status") await changeStatus(tx, device, op, followUps);
-      else if (op.type === "appointment.create") await createAppointment(tx, device, op);
-      else if (op.type === "payment.record") await recordPayment(tx, device, op, followUps);
-      else if (op.type === "fiscal.receipt") await recordFiscal(tx, device, op);
-      await tx.execute(sql`insert into station_operations(id,business_id,device_id,operator_id,type,ok) values(${op.id},${device.businessId},${device.id},${op.operatorId ?? null},${op.type},true)`);
+    const handler = HANDLERS[op.type];
+    if (!handler) throw new OperationError(`Tipo di operazione non supportato: ${op.type}`);
+    const operatorName = await operatorAllowed(device, op.operatorId, handler.permission);
+    const actor: ActorContext = { businessId: device.businessId, actorUserId: null, actorLabel: `Postazione: ${device.name} · ${operatorName}` };
+    let businessInfo: { timezone: string; name: string; modules: string[] } | undefined;
+    const business = async () => {
+      if (!businessInfo) {
+        const [row] = (await db.execute(sql`select name, timezone, enabled_modules from businesses where id=${device.businessId}`)).rows as { name: string; timezone: string; enabled_modules: string | null }[];
+        businessInfo = { name: row?.name ?? "", timezone: row?.timezone ?? "Europe/Rome", modules: parseModules(row?.enabled_modules) };
+      }
+      return businessInfo;
+    };
+    const followUps: DeferredTask[] = [];
+    const result = await db.transaction(async tx => {
+      const value = await handler.run({ tx, options: { tx, defer: task => followUps.push(task) }, actor, device, op, business });
+      const stored = value === undefined ? null : JSON.stringify(value);
+      await tx.execute(sql`insert into station_operations(id,business_id,device_id,operator_id,type,ok,result) values(${op.id},${device.businessId},${device.id},${op.operatorId ?? null},${op.type},true,${stored})`);
+      return value;
     });
     for (const task of followUps) await task().catch(error => console.error("Station follow-up failed", error));
-    return { id: op.id, ok: true };
+    return { id: op.id, ok: true, ...(result !== undefined ? { result } : {}) };
   } catch (error) {
-    const known = error instanceof OperationError || error instanceof z.ZodError;
-    const message = error instanceof z.ZodError ? "Dati operazione non validi." : error instanceof Error ? error.message : "Errore";
+    const code = (error as { code?: string; cause?: { code?: string } })?.code ?? (error as { cause?: { code?: string } })?.cause?.code;
+    const constraint = code === "23505" || code === "23503" || code === "22P02" || code === "23514";
+    const known = error instanceof OperationError || error instanceof DomainError || error instanceof z.ZodError || constraint;
+    const message = error instanceof z.ZodError ? "Dati operazione non validi." : constraint ? "Dati in conflitto con lo stato attuale (id duplicato o riferimento non valido)." : error instanceof Error ? error.message : "Errore";
     if (!known) { console.error("Station operation failed", op.type, error); return { id: op.id, ok: false, error: "Errore temporaneo del server.", retry: true }; }
-    await db.execute(sql`insert into station_operations(id,business_id,device_id,operator_id,type,ok,error) values(${op.id},${device.businessId},${device.id},${op.operatorId ?? null},${op.type},false,${message}) on conflict(id) do nothing`);
-    return { id: op.id, ok: false, error: message, retry: false };
+    const details = error instanceof DomainError && error.details !== undefined ? error.details : undefined;
+    await db.execute(sql`insert into station_operations(id,business_id,device_id,operator_id,type,ok,error,result) values(${op.id},${device.businessId},${device.id},${op.operatorId ?? null},${op.type},false,${message},${details === undefined ? null : JSON.stringify(details)}) on conflict(id) do nothing`);
+    return { id: op.id, ok: false, error: message, retry: false, ...(details !== undefined ? { result: details } : {}) };
   }
-}
-
-async function loadAppointment(tx: Tx, businessId: string, id: string) {
-  const [row] = await tx.select().from(appointments).where(and(eq(appointments.id, id), eq(appointments.businessId, businessId))).limit(1).for("update");
-  if (!row) throw new OperationError("Appuntamento non trovato.");
-  return row;
-}
-
-async function transition(tx: Tx, device: StationDevice, appointment: typeof appointments.$inferSelect, next: AppointmentStatus, note: string | undefined, followUps: (() => Promise<unknown>)[]) {
-  const from = appointment.status as AppointmentStatus;
-  if (from === next) return;
-  const allowed = canTransitionAppointment(from, next) || (from === "BOOKED" && (next === "CONFIRMED" || next === "ARRIVED"));
-  if (!allowed) throw new OperationError(`Passaggio di stato non consentito (${from} → ${next}).`);
-  const paymentStatus = next === "COMPLETED" ? (appointment.paymentStatus === "PAID" ? "PAID" : appointment.paymentStatus === "PARTIALLY_PAID" ? "PARTIALLY_PAID" : "UNPAID") : appointment.paymentStatus;
-  await tx.update(appointments).set({ status: next, paymentStatus, version: sql`${appointments.version} + 1`, updatedAt: new Date() }).where(eq(appointments.id, appointment.id));
-  await tx.insert(appointmentEvents).values({ appointmentId: appointment.id, businessId: device.businessId, type: "STATUS_CHANGED", fromStatus: from, toStatus: next, note: note ?? `Postazione: ${device.name}` });
-  if (next === "CANCELLED") {
-    const [redemption] = await tx.select().from(fidelityRedemptions).where(and(eq(fidelityRedemptions.appointmentId, appointment.id), isNull(fidelityRedemptions.reversedAt))).limit(1);
-    if (redemption) {
-      await tx.update(fidelityCards).set({ points: sql`${fidelityCards.points} + ${redemption.pointsSpent}`, updatedAt: new Date() }).where(and(eq(fidelityCards.businessId, device.businessId), eq(fidelityCards.customerRelationId, appointment.customerRelationId)));
-      await tx.update(fidelityRedemptions).set({ reversedAt: new Date() }).where(eq(fidelityRedemptions.id, redemption.id));
-    }
-    followUps.push(() => offerNextWaitlist({ businessId: device.businessId, serviceId: appointment.serviceId, staffId: appointment.staffId, startsAt: appointment.startsAt }));
-  }
-  if (next === "COMPLETED") {
-    const [settings] = await tx.select().from(fidelitySettings).where(eq(fidelitySettings.businessId, device.businessId)).limit(1);
-    if (settings) {
-      const earned = calculateEarnedPoints(Number(appointment.price), settings.spendCents, settings.pointsAward, settings.awardMode as "BY_SPEND" | "PER_SERVICE" | "PER_APPOINTMENT");
-      const expiresAt = new Date();
-      expiresAt.setMonth(expiresAt.getMonth() + settings.pointsValidityMonths);
-      await tx.insert(fidelityCards).values({ businessId: device.businessId, customerRelationId: appointment.customerRelationId, cardNumber: `AB-${crypto.randomUUID().slice(0, 8).toUpperCase()}`, points: earned, pointsExpiresAt: expiresAt })
-        .onConflictDoUpdate({ target: [fidelityCards.businessId, fidelityCards.customerRelationId], set: { points: sql`${fidelityCards.points} + ${earned}`, pointsExpiresAt: expiresAt, updatedAt: new Date() } });
-    }
-  }
-}
-
-async function changeStatus(tx: Tx, device: StationDevice, op: StationOperation, followUps: (() => Promise<unknown>)[]) {
-  const data = z.object({ appointmentId: uuid, status: z.string() }).parse(op.data);
-  if (!isAppointmentStatus(data.status) || data.status === "BOOKED") throw new OperationError("Stato non valido.");
-  await transition(tx, device, await loadAppointment(tx, device.businessId, data.appointmentId), data.status, undefined, followUps);
-}
-
-async function createAppointment(tx: Tx, device: StationDevice, op: StationOperation) {
-  const data = z.object({ appointmentId: uuid, staffId: uuid, serviceId: uuid, startsAt: z.string().datetime({ offset: true }), customerId: uuid.nullish(), customer: z.object({ name: z.string().trim().min(2).max(100), phone: z.string().trim().max(30).nullish(), email: z.string().trim().email().nullish().or(z.literal("")) }).nullish(), notes: z.string().max(500).nullish() }).parse(op.data);
-  const [service] = await tx.select().from(services).where(and(eq(services.id, data.serviceId), eq(services.businessId, device.businessId))).limit(1);
-  if (!service) throw new OperationError("Servizio non trovato.");
-  const [staffRow] = (await tx.execute(sql`select s.id, s.location_id, b.timezone from staff_members s join businesses b on b.id=s.business_id where s.id=${data.staffId} and s.business_id=${device.businessId} and s.active`)).rows as { id: string; location_id: string; timezone: string }[];
-  if (!staffRow) throw new OperationError("Operatore non trovato.");
-  const startsAt = new Date(data.startsAt), endsAt = new Date(startsAt.getTime() + service.durationMinutes * 60_000);
-  const [overlap] = await tx.select({ id: appointments.id }).from(appointments).where(and(eq(appointments.businessId, device.businessId), eq(appointments.staffId, data.staffId), lt(appointments.startsAt, endsAt), gt(appointments.endsAt, startsAt), sql`${appointments.status} in ('BOOKED','CONFIRMED','ARRIVED')`)).limit(1);
-  if (overlap) throw new OperationError("L'operatore ha già un appuntamento in quell'orario.");
-  let customerId = data.customerId ?? undefined;
-  if (customerId) {
-    const [known] = await tx.select({ id: customerRelations.id }).from(customerRelations).where(and(eq(customerRelations.id, customerId), eq(customerRelations.businessId, device.businessId))).limit(1);
-    if (!known) throw new OperationError("Cliente non trovato.");
-  } else {
-    if (!data.customer) throw new OperationError("Cliente mancante.");
-    const email = data.customer.email ? data.customer.email.toLowerCase() : null;
-    const [existing] = email ? await tx.select({ id: customerRelations.id }).from(customerRelations).where(and(eq(customerRelations.businessId, device.businessId), eq(customerRelations.email, email))).limit(1) : [];
-    customerId = existing?.id ?? (await tx.insert(customerRelations).values({ businessId: device.businessId, name: data.customer.name, phone: data.customer.phone || null, email }).returning({ id: customerRelations.id }))[0].id;
-  }
-  const [location] = await tx.select({ id: locations.id }).from(locations).where(eq(locations.businessId, device.businessId)).limit(1);
-  await tx.insert(appointments).values({ id: data.appointmentId, businessId: device.businessId, locationId: staffRow.location_id ?? location.id, customerRelationId: customerId, staffId: data.staffId, serviceId: service.id, serviceName: service.name, durationMinutes: service.durationMinutes, price: String(service.price), startsAt, endsAt, timezone: staffRow.timezone, notes: data.notes ?? null, source: "STATION", idempotencyKey: op.id }).onConflictDoNothing();
-  await tx.insert(appointmentEvents).values({ appointmentId: data.appointmentId, businessId: device.businessId, type: "CREATED", toStatus: "BOOKED", note: `Postazione: ${device.name}` });
-}
-
-async function recordPayment(tx: Tx, device: StationDevice, op: StationOperation, followUps: (() => Promise<unknown>)[]) {
-  const data = z.object({ appointmentId: uuid, amount: z.coerce.number().positive().max(100000), method: z.enum(["CASH", "CARD", "TRANSFER", "OTHER"]), note: z.string().max(300).nullish() }).parse(op.data);
-  let appointment = await loadAppointment(tx, device.businessId, data.appointmentId);
-  if (appointment.status !== "COMPLETED") {
-    await transition(tx, device, appointment, "COMPLETED", "Completato all'incasso", followUps);
-    appointment = await loadAppointment(tx, device.businessId, data.appointmentId);
-  }
-  const [extra] = (await tx.execute(sql`select coalesce((select sum(price::numeric) from appointment_additional_services where appointment_id=${appointment.id}),0) + coalesce((select sum(quantity*unit_price) from appointment_products where appointment_id=${appointment.id}),0) as total`)).rows as { total: string }[];
-  const total = Number(appointment.price) + Number(extra?.total ?? 0), paid = Number(appointment.amountPaid ?? 0), balance = Math.max(0, total - paid);
-  if (data.amount > balance + 0.001) throw new OperationError(`L'importo supera il residuo di € ${balance.toFixed(2)}.`);
-  const next = paid + data.amount, status = next + 0.001 >= total ? "PAID" : "PARTIALLY_PAID";
-  await tx.insert(appointmentPayments).values({ businessId: device.businessId, appointmentId: appointment.id, amount: data.amount.toFixed(2), method: data.method, note: data.note ?? `Postazione: ${device.name}` });
-  await tx.update(appointments).set({ amountPaid: next.toFixed(2), paymentStatus: status, paidAt: status === "PAID" ? new Date() : appointment.paidAt, version: sql`${appointments.version} + 1`, updatedAt: new Date() }).where(eq(appointments.id, appointment.id));
-  await tx.insert(appointmentEvents).values({ appointmentId: appointment.id, businessId: device.businessId, type: "PAYMENT_RECORDED", note: `€ ${data.amount.toFixed(2)} · ${data.method} · ${device.name}` });
-}
-
-async function recordFiscal(tx: Tx, device: StationDevice, op: StationOperation) {
-  const data = z.object({ appointmentId: uuid.nullish(), amount: z.coerce.number().min(0), documentNumber: z.string().max(60).nullish(), documentDate: z.string().max(40).nullish(), outcome: z.enum(["EMITTED", "UNCERTAIN", "FAILED"]), model: z.string().max(40).nullish(), detail: z.string().max(2000).nullish() }).parse(op.data);
-  if (data.appointmentId) await loadAppointment(tx, device.businessId, data.appointmentId);
-  await tx.execute(sql`insert into fiscal_receipts(id,business_id,device_id,operator_id,appointment_id,amount,outcome,model,document_number,document_date,detail) values(${op.id},${device.businessId},${device.id},${op.operatorId ?? null},${data.appointmentId ?? null},${data.amount.toFixed(2)},${data.outcome},${data.model ?? null},${data.documentNumber ?? null},${data.documentDate ?? null},${data.detail ?? null}) on conflict(id) do nothing`);
 }

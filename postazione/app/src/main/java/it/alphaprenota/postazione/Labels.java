@@ -8,6 +8,7 @@ public final class Labels {
         if (s == null) return "";
         switch (s) {
             case "PENDING": return "Da confermare";
+            case "BOOKED": return "Prenotato";
             case "CONFIRMED": return "Confermato";
             case "ARRIVED": return "Arrivato";
             case "COMPLETED": return "Completato";
@@ -20,7 +21,7 @@ public final class Labels {
     public static int statusColor(String s) {
         if (s == null) return 0xFF9AA0A6;
         switch (s) {
-            case "PENDING": return 0xFFE0A100;
+            case "PENDING": case "BOOKED": return 0xFFE0A100;
             case "CONFIRMED": return 0xFF6F5145;
             case "ARRIVED": return 0xFF1E88E5;
             case "COMPLETED": return 0xFF2E7D32;
