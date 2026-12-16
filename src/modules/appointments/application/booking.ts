@@ -2,7 +2,7 @@ import { and, eq, gt, lt, or, sql } from "drizzle-orm";
 import { db } from "@/db/client";
 import { appointmentEvents, appointments, businesses, customerRelations, services, staffMembers, staffServices } from "@/db/schema";
 import { sendBookingConfirmation } from "@/lib/staff-invitations";
-import { actorNote, DomainError, runUnit, type ActorContext, type Tx, type UnitOptions } from "@/modules/shared/application/actor";
+import { actorNote, assertStaffScope, DomainError, runUnit, type ActorContext, type Tx, type UnitOptions } from "@/modules/shared/application/actor";
 import { servicePricingFor } from "../domain/pricing";
 
 export const normalizePhone = (value?: string | null) => value?.replace(/\D/g, "") || undefined;
@@ -73,6 +73,7 @@ export type BookAppointmentInput = {
 
 /** Crea un appuntamento manuale (dashboard o postazione) con prezzo/durata ripetizione, controllo sovrapposizioni e conferma email. */
 export async function bookAppointment(actor: ActorContext, input: BookAppointmentInput, options?: UnitOptions) {
+  assertStaffScope(actor, input.staffId, "Puoi creare appuntamenti solo nella tua agenda.");
   const [selection] = input.rules.requireAssignment
     ? await db.select({ serviceName: services.name, durationMinutes: services.durationMinutes, price: services.price, repeatPrice: services.repeatPrice, repeatPriceEnabled: services.repeatPriceEnabled, repeatDurationMinutes: services.repeatDurationMinutes, locationId: staffMembers.locationId })
       .from(staffServices).innerJoin(staffMembers, and(eq(staffServices.staffId, staffMembers.id), eq(staffMembers.businessId, actor.businessId)))

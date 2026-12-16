@@ -36,17 +36,18 @@ async function validateMove(tx: Tx, actor: ActorContext, input: { appointmentId:
   return { current, targetStaffId, startsAt, endsAt };
 }
 
-/** Spostamento proposto al cliente (dashboard): crea la richiesta e invia l'email di approvazione. */
-export async function proposeAppointmentReschedule(actor: ActorContext, input: { appointmentId: string; startsAt: Date; staffId?: string; timezone: string; businessName: string }) {
-  const proposal = await db.transaction(async tx => {
+/** Spostamento proposto al cliente (dashboard e postazione): crea la richiesta e invia l'email di approvazione dopo il commit. */
+export async function proposeAppointmentReschedule(actor: ActorContext, input: { appointmentId: string; startsAt: Date; staffId?: string; timezone: string; businessName: string }, options?: UnitOptions) {
+  return runUnit(options, async (tx, defer) => {
     const { current, targetStaffId, startsAt, endsAt } = await validateMove(tx, actor, { ...input, checkHolds: false });
     const [customer] = await tx.select({ email: customerRelations.email }).from(customerRelations).where(and(eq(customerRelations.id, current.customerRelationId), eq(customerRelations.businessId, actor.businessId))).limit(1);
     if (!customer?.email) throw new DomainError("Il cliente non ha un’email: non è possibile richiedere l’approvazione online.");
-    return { customerEmail: customer.email, serviceName: current.serviceName, startsAt, endsAt, staffId: targetStaffId, version: current.version };
+    const request = await createRescheduleRequest({ appointmentId: input.appointmentId, businessId: actor.businessId, staffId: targetStaffId, startsAt, endsAt, version: current.version, proposerType: "STAFF", proposedBy: actor.actorUserId ?? null }, tx)
+      .catch(error => { throw error instanceof DomainError ? error : new DomainError(error instanceof Error ? error.message : "Impossibile proporre lo spostamento."); });
+    const email = customer.email;
+    defer(() => sendRescheduleApprovalEmail({ businessId: actor.businessId, email, businessName: input.businessName, serviceName: current.serviceName, startsAt, timezone: input.timezone, token: request.token! }));
+    return { requestId: request.id, startsAt: startsAt.toISOString(), endsAt: endsAt.toISOString(), staffId: targetStaffId, expiresAt: request.expiresAt.toISOString() };
   });
-  const request = await createRescheduleRequest({ appointmentId: input.appointmentId, businessId: actor.businessId, staffId: proposal.staffId, startsAt: proposal.startsAt, endsAt: proposal.endsAt, version: proposal.version, proposerType: "STAFF", proposedBy: actor.actorUserId as string });
-  await sendRescheduleApprovalEmail({ businessId: actor.businessId, email: proposal.customerEmail, businessName: input.businessName, serviceName: proposal.serviceName, startsAt: proposal.startsAt, timezone: input.timezone, token: request.token! });
-  return { requestId: request.id };
 }
 
 /** Spostamento diretto (postazione, cliente presente o al telefono): stessi controlli, applicato subito. */
