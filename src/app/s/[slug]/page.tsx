@@ -1,3 +1,4 @@
+import type { Metadata } from "next";
 import { and, asc, eq, gte, lt, inArray } from "drizzle-orm";
 import { headers } from "next/headers";
 import Link from "next/link";
@@ -35,6 +36,18 @@ const after = (v: string, n: number) => {
   d.setUTCDate(d.getUTCDate() + n);
   return d.toISOString().slice(0, 10);
 };
+export async function generateMetadata({ params }: { params: Promise<{ slug: string }> }): Promise<Metadata> {
+  const { slug } = await params;
+  const [b] = await db.select({ name: businesses.name, description: businesses.description }).from(businesses).where(eq(businesses.slug, slug)).limit(1);
+  if (!b) return {};
+  return {
+    title: `${b.name} · Prenota online`,
+    description: b.description ?? `Prenota online da ${b.name}`,
+    manifest: `/s/${slug}/manifest.webmanifest`,
+    appleWebApp: { capable: true, title: b.name, statusBarStyle: "default" },
+  };
+}
+
 export default async function Page({
   params,
   searchParams,
@@ -306,7 +319,7 @@ export default async function Page({
           {session ? (
             <LogoutButton redirectTo="/account/login" />
           ) : (
-            <Link className="primary-button link-button" href="/account/login">
+            <Link className="primary-button link-button" href={`/account/login?next=${encodeURIComponent(`/s/${slug}`)}`}>
               Accedi
             </Link>
           )}
