@@ -1,10 +1,42 @@
 import { redirect } from "next/navigation";
-import { AppNavLinks } from "./app-nav-links";
+import { AppNavLinks, type NavGroup } from "./app-nav-links";
 import { requireBusinessContext } from "@/lib/business-context";
+import { terminology } from "@/lib/business-settings";
 
-export async function AppNav({businessName,role,agendaAccess=false,staffAccess=false}:{businessName:string;role:string;agendaAccess?:boolean;staffAccess?:boolean}){
-  const staffOnly=role==="STAFF";
-  if(staffOnly&&!agendaAccess&&!staffAccess) redirect("/app/agenda");
-  const context=await requireBusinessContext();
-  return <header className="app-header"><div className="app-header-identity"><AppNavLinks staffOnly={staffOnly} modules={context.modules} businessType={context.businessType}/><div><p className="eyebrow">{role === "OWNER" ? "Titolare" : "Staff"}</p><strong>{businessName}</strong></div></div></header>;
+export async function AppNav({ businessName, role, agendaAccess = false, staffAccess = false }: { businessName: string; role: string; agendaAccess?: boolean; staffAccess?: boolean }) {
+  const staffOnly = role === "STAFF";
+  if (staffOnly && !agendaAccess && !staffAccess) redirect("/app/agenda");
+  const context = await requireBusinessContext();
+  const words = terminology(context.businessType);
+  const has = (module: string) => context.modules.includes(module as never);
+
+  const groups: NavGroup[] = staffOnly
+    ? [{ title: "Il mio lavoro", items: [{ href: "/app/agenda", icon: "▦", label: "Agenda" }, { href: "/app/staff", icon: "◷", label: "Le mie assenze" }] }]
+    : [
+      { title: "Panoramica", items: [{ href: "/app", icon: "⌂", label: "Home" }] },
+      { title: "Attività", items: [
+        { href: "/app/profile", icon: "◈", label: `${words.profile} e orari` },
+        ...(has("STAFF") ? [{ href: "/app/staff", icon: "♟", label: words.staff }] : []),
+        { href: "/app/services", icon: "✦", label: words.services },
+        { href: "/app/prenotazione-online", icon: "⌘", label: "Prenotazione online" },
+      ] },
+      { title: "Clienti", items: [
+        { href: "/app/customers", icon: "●", label: words.customers },
+        { href: "/app/agenda", icon: "▦", label: "Agenda (consultazione)" },
+        ...(has("FIDELITY") ? [{ href: "/app/fidelity", icon: "★", label: "Fidelity" }, { href: "/app/fidelity#promozioni", icon: "%", label: "Promozioni" }] : []),
+      ] },
+      { title: "Report", items: [
+        ...(has("STATISTICS") ? [{ href: "/app/statistics", icon: "↗", label: "Statistiche" }] : []),
+        { href: "/app/scontrini", icon: "▭", label: "Scontrini fiscali" },
+        ...(has("PAYMENTS") ? [{ href: "/app/sospesi", icon: "€", label: "Incassi e sospesi" }] : []),
+        ...(has("INVENTORY") ? [{ href: "/app/inventory", icon: "▤", label: "Magazzino" }] : []),
+      ] },
+      { title: "Dispositivi", items: [
+        { href: "/app/dispositivi", icon: "▣", label: "Postazioni" },
+        { href: "/app/dispositivi#registratore", icon: "⎙", label: "Registratore fiscale" },
+      ] },
+      { title: "Account", items: [{ href: "/app/settings", icon: "⚙", label: "Account e funzioni" }] },
+    ];
+
+  return <AppNavLinks groups={groups} businessName={businessName} roleLabel={role === "OWNER" ? "Titolare" : "Staff"}/>;
 }
