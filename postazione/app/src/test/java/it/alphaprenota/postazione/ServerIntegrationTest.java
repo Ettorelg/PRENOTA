@@ -70,11 +70,14 @@ public class ServerIntegrationTest {
         Engine.resetForTests();
     }
 
-    String operator(String name, String perms, boolean admin) throws Exception {
+    String operator(String name, String perms, boolean admin) throws Exception { return operator(name, perms, admin, null); }
+
+    String operator(String name, String perms, boolean admin, String staffId) throws Exception {
         byte[] salt = Crypto.random(16);
         String hash = java.util.Base64.getEncoder().encodeToString(Crypto.pbkdf2(PIN, salt, 210000));
-        try (PreparedStatement s = pg.prepareStatement("insert into station_operators(business_id,name,pin_salt,pin_hash,iterations,permissions,admin) values(?::uuid,?,?,?,210000,?,?) returning id")) {
-            s.setString(1, businessId); s.setString(2, name); s.setString(3, java.util.Base64.getEncoder().encodeToString(salt)); s.setString(4, hash); s.setString(5, perms); s.setBoolean(6, admin);
+        pg.createStatement().execute("alter table station_operators add column if not exists staff_member_id uuid references staff_members(id) on delete set null");
+        try (PreparedStatement s = pg.prepareStatement("insert into station_operators(business_id,name,pin_salt,pin_hash,iterations,permissions,admin,staff_member_id) values(?::uuid,?,?,?,210000,?,?,?::uuid) returning id")) {
+            s.setString(1, businessId); s.setString(2, name); s.setString(3, java.util.Base64.getEncoder().encodeToString(salt)); s.setString(4, hash); s.setString(5, perms); s.setBoolean(6, admin); s.setString(7, staffId);
             try (ResultSet r = s.executeQuery()) { r.next(); return r.getString(1); }
         }
     }
@@ -122,7 +125,9 @@ public class ServerIntegrationTest {
 
         // ---- sync v2: tutti i campi
         JSONObject snap = engine.snapshot();
-        assertEquals(2, snap.getInt("apiVersion"));
+        assertEquals(3, snap.getInt("apiVersion"));
+        assertTrue("bookingUrl", snap.getJSONObject("business").getString("bookingUrl").endsWith("/s/demo"));
+        assertEquals(engine.bookingUrl(), snap.getJSONObject("business").getString("bookingUrl"));
         for (String k : new String[]{"services", "serviceCategories", "staff", "staffServices", "workingHours", "absences", "serviceOccurrences", "operators", "customers", "appointments", "rescheduleRequests", "waitlist"})
             assertNotNull("sync." + k, snap.optJSONArray(k));
         assertNotNull(snap.getJSONObject("inventory").optJSONArray("products"));
@@ -256,6 +261,64 @@ public class ServerIntegrationTest {
         JSONArray pm = report.getJSONArray("paymentsByMethod");
         for (int i = 0; i < pm.length(); i++) if ("CASH".equals(pm.getJSONObject(i).getString("method"))) cash = true;
         assertTrue("incasso di oggi nel report", cash);
+
+        // ---- v3: fidelity (admin)
+        String FR = Crypto.uuid(), PR = Crypto.uuid();
+        String f1 = engine.enqueue("fidelity.settings", j("awardMode", "BY_SPEND", "spendEuros", "10.00", "pointsAward", 1, "pointsValidityMonths", 12, "allowRewardStacking", false));
+        String f2 = engine.enqueue("fidelity.rule.create", j("ruleId", FR, "points", 30, "type", "DISCOUNT_PERCENT", "value", "15"));
+        String f3 = engine.enqueue("promotion.create", j("promotionId", PR, "serviceId", S1, "discountPercent", 10, "startsAt", Instant.now().toString(), "endsAt", Instant.now().plusSeconds(86400 * 3).toString()));
+        assertNotNull("anteprima regola", LocalApply.find(engine.fidelity().getJSONArray("rules"), FR));
+        flushOk(f1, f2, f3);
+        JSONObject sent = engine.submitBlocking("promotion.send", j("promotionId", PR));
+        assertTrue("invio promozione: " + sent, sent.optBoolean("ok"));
+        assertTrue(sent.getJSONObject("result").getInt("recipients") >= 1);
+        assertNull(engine.syncBlocking());
+        assertEquals(15, LocalApply.find(engine.fidelity().getJSONArray("rules"), FR).getInt("value"));
+        assertNotNull(LocalApply.find(engine.fidelity().getJSONArray("promotions"), PR));
+        assertTrue(engine.fidelity().getJSONArray("broadcasts").length() > 0);
+        flushOk(engine.enqueue("fidelity.rule.delete", j("ruleId", FR)), engine.enqueue("promotion.delete", j("promotionId", PR)));
+
+        // ---- v3: collegamenti magazzino
+        flushOk(engine.enqueue("inventory.link.product", j("productId", P, "serviceId", S1, "quantity", 2)),
+                engine.enqueue("inventory.link.category", j("inventoryCategoryId", IC, "serviceId", S2)),
+                engine.enqueue("inventory.link.category", j("inventoryCategoryId", IC, "serviceCategoryId", C)));
+        assertNull(engine.syncBlocking());
+        assertEquals(1, engine.inventoryItems("productServices").stream().filter(l -> P.equals(l.optString("productId"))).count());
+        assertTrue(engine.inventoryItems("movements").stream().anyMatch(mv -> P.equals(mv.optString("productId"))));
+
+        // ---- v3: proposta di spostamento al cliente (A1 completato → nuovo appuntamento con email)
+        String A3 = Crypto.uuid();
+        flushOk(engine.enqueue("appointment.create", j("appointmentId", A3, "staffId", T, "serviceId", S1, "startsAt", rome(day.plusDays(1), "10:00"), "customerId", customerId)));
+        JSONObject prop = engine.submitBlocking("appointment.reschedule.propose", j("appointmentId", A3, "startsAt", rome(day.plusDays(1), "12:00")));
+        assertTrue("proposta: " + prop, prop.optBoolean("ok"));
+        assertNull(engine.syncBlocking());
+        boolean pending = false;
+        for (JSONObject r : engine.items("rescheduleRequests")) if (A3.equals(r.optString("appointmentId")) && "STAFF".equals(r.optString("proposerType"))) pending = true;
+        assertTrue("richiesta STAFF pendente", pending);
+
+        // ---- v3: operatore collegato a un membro dello staff (senza agenda.all)
+        String T2 = Crypto.uuid();
+        flushOk(engine.enqueue("staff.create", j("staffId", T2, "name", "IT Collega " + tag)), engine.enqueue("staff.service.assign", j("staffId", T2, "serviceId", S1)));
+        String linkedId = operator("IT Collegato " + tag, "[\"agenda.view\",\"agenda.edit\"]", false, T2);
+        assertNull(engine.syncBlocking());
+        engine.login(engine.find("operators", linkedId));
+        assertEquals(T2, engine.restrictedStaffId());
+        assertFalse(engine.canEditFor(T));
+        engine.takeOperationErrors();
+        engine.enqueue("appointment.status", j("appointmentId", A3, "status", "CONFIRMED"));
+        Outbox.Result scoped = engine.flushBlocking();
+        assertEquals(1, scoped.failed);
+        assertTrue(engine.takeOperationErrors().get(0).contains("non disponibile"));
+        String A4 = Crypto.uuid();
+        flushOk(engine.enqueue("appointment.create", j("appointmentId", A4, "staffId", T2, "serviceId", S1, "startsAt", rome(day.plusDays(1), "15:00"), "customerId", customerId)),
+                engine.enqueue("appointment.status", j("appointmentId", A4, "status", "CONFIRMED")));
+        JSONObject otherAbsence = engine.submitBlocking("staff.absence.add", j("staffId", T, "startsAt", rome(day.plusDays(2), "09:00"), "endsAt", rome(day.plusDays(2), "10:00")));
+        assertFalse(otherAbsence.optBoolean("ok"));
+        assertTrue(otherAbsence.optString("error").contains("tue assenze"));
+        engine.login(engine.find("operators", adminId));
+        flushOk(engine.enqueue("appointment.status", j("appointmentId", A3, "status", "CANCELLED")), engine.enqueue("appointment.status", j("appointmentId", A4, "status", "CANCELLED")),
+                engine.enqueue("staff.delete", j("staffId", T2)));
+        assertNull(engine.syncBlocking());
 
         // ---- permessi verificati dal server
         engine.login(engine.find("operators", limitedId));

@@ -373,6 +373,50 @@ public final class Engine {
 
     public synchronized boolean isAdmin() { return operator != null && operator.optBoolean("admin"); }
 
+    /** Membro dello staff collegato all'operatore (dashboard › Dispositivi), o null. */
+    public synchronized String linkedStaffId() {
+        if (operator == null || !operator.has("staffId") || operator.isNull("staffId")) return null;
+        String s = operator.optString("staffId");
+        return s.isEmpty() ? null : s;
+    }
+
+    /**
+     * Operatore non admin collegato a uno staff e senza "agenda.all": modifica solo i propri appuntamenti/assenze
+     * (come il ruolo STAFF online; il server applica la stessa regola). null = nessuna restrizione.
+     */
+    public synchronized String restrictedStaffId() {
+        if (operator == null || operator.optBoolean("admin")) return null;
+        String s = linkedStaffId();
+        return s == null || can("agenda.all") ? null : s;
+    }
+
+    /** Può modificare (agenda.edit) un appuntamento/assenza di questo collaboratore. */
+    public synchronized boolean canEditFor(String staffId) {
+        if (!can("agenda.edit")) return false;
+        String own = restrictedStaffId();
+        return own == null || own.equals(staffId);
+    }
+
+    /** Collaboratori in cui l'operatore può creare appuntamenti (tutti, o solo il proprio se limitato). */
+    public List<JSONObject> editableStaff() {
+        String own = restrictedStaffId();
+        List<JSONObject> out = new ArrayList<>();
+        for (JSONObject s : activeStaff()) if (own == null || own.equals(s.optString("id"))) out.add(s);
+        return out;
+    }
+
+    /** URL pubblico di prenotazione del salone (sync v3, altrimenti ricostruito dallo slug). */
+    public synchronized String bookingUrl() {
+        JSONObject b = snapshot == null ? null : snapshot.optJSONObject("business");
+        if (b == null) return null;
+        String u = b.optString("bookingUrl");
+        if (!u.isEmpty() && !b.isNull("bookingUrl")) return u;
+        String slug = b.optString("slug");
+        if (slug.isEmpty()) return null;
+        String base = baseUrl();
+        return (base.endsWith("/") ? base.substring(0, base.length() - 1) : base) + "/s/" + slug;
+    }
+
     /** Verifica PIN (PBKDF2, lenta) su thread di lavoro. */
     public void checkPin(JSONObject op, String pin, Callback<Boolean> cb) {
         io.execute(() -> deliver(cb, Crypto.verifyPin(pin, op.optString("pinSalt"), op.optString("pinHash"), op.optInt("iterations")), null));

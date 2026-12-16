@@ -79,5 +79,5 @@ export async function sendPromotionToAllCustomers(actor: ActorContext, input: { 
     });
     return { broadcastId: broadcast.id, recipients: emails.length };
   });
-  return options?.tx ? { ...prepared, queued: true } : { ...prepared, queued: false, sent: outcome.success, failed: outcome.failure };
+  return options?.tx ? { ...prepared, queued: true as const } : { ...prepared, queued: false as const, sent: outcome.success, failed: outcome.failure };
 }

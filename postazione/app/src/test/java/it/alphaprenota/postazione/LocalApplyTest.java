@@ -156,4 +156,48 @@ public class LocalApplyTest {
         assertEquals("20.00", Money.str(m.get("CARD")));
         assertEquals("1.00", Money.str(m.get("OTHER")));
     }
+
+    @Test public void fidelityConfigurationPreview() throws Exception {
+        LocalApply.apply(snap, "fidelity.settings", d("awardMode", "PER_SERVICE", "spendEuros", "12.50", "pointsAward", 2, "pointsValidityMonths", 6, "allowRewardStacking", true), null);
+        JSONObject st = snap.getJSONObject("fidelity").getJSONObject("settings");
+        assertEquals(1250, st.getInt("spendCents"));
+        assertTrue(st.getBoolean("allowRewardStacking"));
+        LocalApply.apply(snap, "fidelity.rule.create", d("ruleId", "r2", "points", 2, "type", "DISCOUNT_EUR", "value", "7.50"), null);
+        LocalApply.apply(snap, "fidelity.rule.create", d("ruleId", "r3", "points", 9, "type", "FREE_SERVICE", "serviceId", "s1"), null);
+        LocalApply.apply(snap, "fidelity.rule.create", d("ruleId", "r2", "points", 2, "type", "DISCOUNT_EUR", "value", "7.50"), null); // stesso id: nessun doppione
+        JSONArray rules = snap.getJSONObject("fidelity").getJSONArray("rules");
+        assertEquals(3, rules.length());
+        assertEquals("r2", rules.getJSONObject(0).getString("id")); // ordinati per punti
+        assertEquals(750, rules.getJSONObject(0).getInt("value"));
+        assertEquals("s1", rules.getJSONObject(2).getString("serviceId"));
+        LocalApply.apply(snap, "fidelity.rule.delete", d("ruleId", "r2"), null);
+        assertEquals(2, rules.length());
+        LocalApply.apply(snap, "promotion.create", d("promotionId", "pr", "serviceId", "s1", "discountPercent", 20, "startsAt", "2026-12-20T00:00:00Z", "endsAt", "2026-12-27T00:00:00Z"), null);
+        assertEquals(1, snap.getJSONObject("fidelity").getJSONArray("promotions").length());
+        LocalApply.apply(snap, "promotion.delete", d("promotionId", "pr"), null);
+        assertEquals(0, snap.getJSONObject("fidelity").getJSONArray("promotions").length());
+        LocalApply.apply(snap, "promotion.send", d("promotionId", "pr"), null); // nessuna anteprima
+    }
+
+    @Test public void inventoryLinksPreview() throws Exception {
+        LocalApply.apply(snap, "inventory.link.product", d("productId", "p1", "serviceId", "s1", "quantity", 2), null);
+        LocalApply.apply(snap, "inventory.link.product", d("productId", "p1", "serviceId", "s1", "quantity", 3), null);
+        JSONArray ps = snap.getJSONObject("inventory").getJSONArray("productServices");
+        assertEquals(1, ps.length());
+        assertEquals(3, ps.getJSONObject(0).getInt("quantity"));
+        LocalApply.apply(snap, "inventory.link.category", d("inventoryCategoryId", "ic", "serviceId", "s1"), null);
+        LocalApply.apply(snap, "inventory.link.category", d("inventoryCategoryId", "ic", "serviceId", "s1"), null);
+        LocalApply.apply(snap, "inventory.link.category", d("inventoryCategoryId", "ic", "serviceCategoryId", "k1"), null);
+        assertEquals(1, snap.getJSONObject("inventory").getJSONArray("categoryServices").length());
+        assertEquals(1, snap.getJSONObject("inventory").getJSONArray("categoryServiceCategories").length());
+    }
+
+    @Test public void bookingQrEncodesUrl() throws Exception {
+        boolean[][] q = BookingQr.matrix("https://prenota.alphasystemsrl.it/s/salone-demo");
+        assertEquals(q.length, q[0].length);
+        assertTrue(q.length >= 21 + 8);
+        // pattern di posizionamento in alto a sinistra (dopo il margine di 4 moduli): angolo scuro, anello chiaro, centro scuro
+        assertTrue(q[4][4]); assertFalse(q[5][5]); assertTrue(q[7][7]);
+        assertFalse(q[0][0]);
+    }
 }

@@ -65,6 +65,8 @@ public class MainActivity extends Activity {
     String screen = "";
     String tab = "home";
     LocalDate day;
+    /** Vista agenda: "day" (colonne per collaboratore), "week" (elenco 7 giorni), "month" (giorni del mese con conteggi). */
+    String agendaView = "day";
     TextView syncChip;
     FrameLayout content;
     Runnable refreshTab;
@@ -312,6 +314,7 @@ public class MainActivity extends Activity {
         if (engine.can("agenda.view") || admin) out.add(new String[]{"staff", "Staff"});
         if (admin) out.add(new String[]{"servizi", "Servizi"});
         if (engine.can("magazzino")) out.add(new String[]{"magazzino", "Magazzino"});
+        if (admin) out.add(new String[]{"fidelity", "Fidelity"});
         if (engine.can("report.view")) out.add(new String[]{"report", "Report"});
         if (engine.can("chiusure")) out.add(new String[]{"chiusura", "Chiusura"});
         if (engine.can("cassa.fiscale") || admin) out.add(new String[]{"fiscale", "Fiscale"});
@@ -369,6 +372,7 @@ public class MainActivity extends Activity {
             case "staff": if (engine.can("agenda.view") || engine.isAdmin()) { StaffScreen.show(this); return; } break;
             case "servizi": if (engine.isAdmin()) { ServicesScreen.show(this); return; } break;
             case "magazzino": if (engine.can("magazzino")) { InventoryScreen.show(this); return; } break;
+            case "fidelity": if (engine.isAdmin()) { FidelityScreen.show(this); return; } break;
             case "report": if (engine.can("report.view")) { ReportScreen.show(this); return; } break;
             case "chiusura": if (engine.can("chiusure")) { ClosingScreen.show(this); return; } break;
             case "fiscale": if (engine.can("cassa.fiscale") || engine.isAdmin()) { fiscaleTab(); return; } break;
@@ -465,8 +469,8 @@ public class MainActivity extends Activity {
         label.setPadding(dp(this, 12), 0, dp(this, 12), 0);
         label.setOnClickListener(v -> track(new DatePickerDialog(this, (dp, y, m, d) -> { day = LocalDate.of(y, m + 1, d); refreshTab.run(); },
                 day.getYear(), day.getMonthValue() - 1, day.getDayOfMonth())).show());
-        prev.setOnClickListener(v -> { day = day.minusDays(1); refreshTab.run(); });
-        next.setOnClickListener(v -> { day = day.plusDays(1); refreshTab.run(); });
+        prev.setOnClickListener(v -> { day = "month".equals(agendaView) ? day.minusMonths(1) : day.minusDays("week".equals(agendaView) ? 7 : 1); refreshTab.run(); });
+        next.setOnClickListener(v -> { day = "month".equals(agendaView) ? day.plusMonths(1) : day.plusDays("week".equals(agendaView) ? 7 : 1); refreshTab.run(); });
         today.setOnClickListener(v -> { day = LocalDate.now(engine.zone()); refreshTab.run(); });
         nav.addView(prev); nav.addView(gap(this, 6)); nav.addView(today); nav.addView(gap(this, 6)); nav.addView(next);
         nav.addView(label, weight(1));
@@ -475,6 +479,11 @@ public class MainActivity extends Activity {
             add.setOnClickListener(v -> newAppointment(null, null));
             nav.addView(add);
         }
+        Button view = secondary(this, "");
+        view.setTag("agenda-view");
+        view.setOnClickListener(v -> { agendaView = "day".equals(agendaView) ? "week" : "week".equals(agendaView) ? "month" : "day"; refreshTab.run(); });
+        nav.addView(gap(this, 6));
+        nav.addView(view);
         Button req = secondary(this, "Richieste");
         req.setOnClickListener(v -> RequestsScreen.show(this));
         nav.addView(gap(this, 6));
@@ -487,19 +496,103 @@ public class MainActivity extends Activity {
         refreshTab = () -> {
             int pend = engine.list("rescheduleRequests").length(), wait = engine.list("waitlist").length();
             req.setText("Richieste " + pend + " · Attesa " + wait);
-            label.setText(capital(day.format(DAY)));
+            view.setText("day".equals(agendaView) ? "Giorno" : "week".equals(agendaView) ? "Settimana" : "Mese");
             View old = gridHolder.getChildCount() > 0 ? gridHolder.getChildAt(0) : null;
-            if (old != null) { scroll[0] = (Integer) old.getTag(); }
+            if (old != null && old.getTag() instanceof Integer) { scroll[0] = (Integer) old.getTag(); }
             gridHolder.removeAllViews();
-            gridHolder.addView(agendaGrid(scroll));
+            if ("week".equals(agendaView)) {
+                LocalDate monday = day.minusDays(day.getDayOfWeek().getValue() - 1);
+                label.setText("Settimana dal " + monday.format(DateTimeFormatter.ofPattern("d MMM", Locale.ITALY)) + " al " + monday.plusDays(6).format(DateTimeFormatter.ofPattern("d MMM yyyy", Locale.ITALY)));
+                gridHolder.addView(agendaWeek(monday));
+            } else if ("month".equals(agendaView)) {
+                label.setText(capital(day.format(DateTimeFormatter.ofPattern("MMMM yyyy", Locale.ITALY))));
+                gridHolder.addView(agendaMonth(day.withDayOfMonth(1)));
+            } else {
+                label.setText(capital(day.format(DAY)));
+                gridHolder.addView(agendaGrid(scroll));
+            }
         };
         refreshTab.run();
     }
 
+    /** Vista settimana: elenco per giorno (come la vista settimana della dashboard). Tocco su un giorno = vista giorno. */
+    View agendaWeek(LocalDate monday) {
+        ScrollView sv = new ScrollView(this);
+        LinearLayout box = vbox(this);
+        box.setPadding(dp(this, 16), dp(this, 4), dp(this, 16), dp(this, 24));
+        sv.addView(box);
+        for (int i = 0; i < 7; i++) {
+            LocalDate d = monday.plusDays(i);
+            List<JSONObject> appts = engine.appointmentsOn(d);
+            appts.sort((x, y) -> x.optString("startsAt").compareTo(y.optString("startsAt")));
+            TextView h = sectionTitle(box, capital(d.format(DateTimeFormatter.ofPattern("EEEE d MMMM", Locale.ITALY))) + " · " + appts.size());
+            h.setOnClickListener(v -> { day = d; agendaView = "day"; refreshTab.run(); });
+            for (JSONObject a : appts) box.addView(apptLine(a), lpm(-1, -2, dp(this, 2)));
+            if (appts.isEmpty()) box.addView(text(this, "Nessun appuntamento", 14, MUTED, false));
+        }
+        return sv;
+    }
+
+    LinearLayout apptLine(JSONObject a) {
+        LinearLayout r = hbox(this);
+        card(this, r);
+        r.addView(text(this, fmtTime(a.optString("startsAt")), 17, BRAND, true), lp(dp(this, 64), -2));
+        JSONObject st = engine.find("staff", a.optString("staffId"));
+        String status = a.optString("status");
+        TextView t = text(this, a.optString("customerName", "Cliente") + " · " + a.optString("serviceName") + (st == null ? "" : " · " + st.optString("name")), 15, TEXT, false);
+        if ("CANCELLED".equals(status)) t.setPaintFlags(t.getPaintFlags() | android.graphics.Paint.STRIKE_THRU_TEXT_FLAG);
+        r.addView(t, weight(1));
+        TextView b = text(this, Labels.status(status), 12, WHITE, true);
+        b.setBackground(round(Labels.statusColor(status), dp(this, 10), 0, 0));
+        b.setPadding(dp(this, 8), dp(this, 3), dp(this, 8), dp(this, 3));
+        r.addView(b);
+        r.setOnClickListener(v -> appointmentSheet(a.optString("id")));
+        return r;
+    }
+
+    /** Vista mese: griglia dei giorni con numero di appuntamenti attivi (dati sincronizzati: da ieri a +30 giorni). */
+    View agendaMonth(LocalDate first) {
+        ScrollView sv = new ScrollView(this);
+        LinearLayout box = vbox(this);
+        box.setPadding(dp(this, 16), dp(this, 4), dp(this, 16), dp(this, 24));
+        sv.addView(box);
+        android.widget.GridLayout g = new android.widget.GridLayout(this);
+        g.setColumnCount(7);
+        int cell = Math.max(dp(this, 44), (contentWidth() - dp(this, 40)) / 7);
+        for (String w : new String[]{"Lun", "Mar", "Mer", "Gio", "Ven", "Sab", "Dom"}) { TextView t = text(this, w, 13, MUTED, true); t.setGravity(Gravity.CENTER); g.addView(t, new android.widget.GridLayout.LayoutParams(new ViewGroup.LayoutParams(cell, dp(this, 28)))); }
+        for (int i = 1; i < first.getDayOfWeek().getValue(); i++) g.addView(new View(this), new android.widget.GridLayout.LayoutParams(new ViewGroup.LayoutParams(cell, dp(this, 64))));
+        LocalDate today = LocalDate.now(engine.zone());
+        for (LocalDate d = first; d.getMonth() == first.getMonth(); d = d.plusDays(1)) {
+            int n = 0;
+            for (JSONObject a : engine.appointmentsOn(d)) if (!"CANCELLED".equals(a.optString("status")) && !"NO_SHOW".equals(a.optString("status"))) n++;
+            LinearLayout c = vbox(this);
+            c.setGravity(Gravity.CENTER);
+            c.setBackground(round(d.equals(today) ? alpha(BRAND, 40) : WHITE, dp(this, 8), dp(this, 1), LINE));
+            c.addView(text(this, String.valueOf(d.getDayOfMonth()), 16, TEXT, true));
+            c.addView(text(this, n == 0 ? "" : n + " app.", 12, BRAND, false));
+            final LocalDate dd = d;
+            c.setOnClickListener(v -> { day = dd; agendaView = "day"; refreshTab.run(); });
+            android.widget.GridLayout.LayoutParams p = new android.widget.GridLayout.LayoutParams(new ViewGroup.LayoutParams(cell - dp(this, 4), dp(this, 60)));
+            p.setMargins(dp(this, 2), dp(this, 2), dp(this, 2), dp(this, 2));
+            g.addView(c, p);
+        }
+        box.addView(g);
+        box.addView(text(this, "La postazione conserva gli appuntamenti da ieri a 30 giorni: per periodi più lontani usa Report o la scheda cliente.", 13, MUTED, false), lpm(-1, -2, dp(this, 6)));
+        return sv;
+    }
+
     static String capital(String s) { return s.isEmpty() ? s : Character.toUpperCase(s.charAt(0)) + s.substring(1); }
 
-    View agendaGrid(int[] scrollMemory) {
+    /** Collaboratori in colonna: il membro dello staff collegato all'operatore per primo. */
+    List<JSONObject> agendaStaff() {
         List<JSONObject> staff = engine.activeStaff();
+        String own = engine.linkedStaffId();
+        if (own != null) for (int i = 0; i < staff.size(); i++) if (own.equals(staff.get(i).optString("id"))) { staff.add(0, staff.remove(i)); break; }
+        return staff;
+    }
+
+    View agendaGrid(int[] scrollMemory) {
+        List<JSONObject> staff = agendaStaff();
         List<JSONObject> appts = engine.appointmentsOn(day);
         java.time.ZoneId z = engine.zone();
         int startHour = 8, endHour = 20;
@@ -557,7 +650,7 @@ public class MainActivity extends Activity {
             final float[] touchY = {0};
             column.setOnTouchListener((v, ev) -> { touchY[0] = ev.getY(); return false; });
             column.setOnClickListener(v -> {
-                if (!engine.can("agenda.edit")) return;
+                if (!engine.canEditFor(s.optString("id"))) return;
                 int minutes = Math.round(touchY[0] / perMin / 15f) * 15;
                 newAppointment(s.optString("id"), LocalTime.of(sh, 0).plusMinutes(Math.min(minutes, (24 - sh) * 60 - 15)));
             });
@@ -655,7 +748,7 @@ public class MainActivity extends Activity {
 
     // ================================================================ nuovo appuntamento
     void newAppointment(String staffId, LocalTime time) {
-        List<JSONObject> staff = engine.activeStaff(), services = engine.activeServices();
+        List<JSONObject> staff = engine.editableStaff(), services = engine.activeServices();
         if (staff.isEmpty() || services.isEmpty()) { alert("Dati mancanti", "Servono almeno un collaboratore e un servizio attivi (configurali in dashboard)."); return; }
         Dialog d = sheet();
         LinearLayout box = vbox(this);

@@ -355,8 +355,53 @@ public final class LocalApply {
             case "appointment.series.cancel":
                 removeById(arr(snap, "serviceOccurrences"), d.getString("occurrenceId"));
                 break;
+            // ---- v3 ----
+            case "fidelity.settings": {
+                JSONObject f = fidelity(snap);
+                f.put("settings", new JSONObject().put("awardMode", d.optString("awardMode")).put("spendCents", Math.round(d.optDouble("spendEuros") * 100))
+                        .put("pointsAward", d.optInt("pointsAward")).put("pointsValidityMonths", d.optInt("pointsValidityMonths")).put("allowRewardStacking", d.optBoolean("allowRewardStacking")));
+                break;
+            }
+            case "fidelity.rule.create": {
+                JSONArray rules = arr(fidelity(snap), "rules");
+                String id = d.has("ruleId") ? d.getString("ruleId") : result != null ? result.optString("ruleId") : Crypto.uuid();
+                if (find(rules, id) != null) return;
+                String t = d.optString("type");
+                long value = "DISCOUNT_EUR".equals(t) ? Math.round(d.optDouble("value", 0) * 100) : "FREE_SERVICE".equals(t) ? 0 : Math.round(d.optDouble("value", 0));
+                JSONObject r = new JSONObject().put("id", id).put("points", d.optInt("points")).put("type", t).put("value", value).put("serviceId", "FREE_SERVICE".equals(t) ? d.optString("serviceId") : JSONObject.NULL);
+                int at = rules.length();
+                for (int i = 0; i < rules.length(); i++) if (rules.optJSONObject(i).optInt("points") > r.optInt("points")) { at = i; break; }
+                insertAt(rules, at, r);
+                break;
+            }
+            case "fidelity.rule.delete":
+                removeById(arr(fidelity(snap), "rules"), d.getString("ruleId"));
+                break;
+            case "promotion.create": {
+                JSONArray ps = arr(fidelity(snap), "promotions");
+                String id = d.has("promotionId") ? d.getString("promotionId") : result != null ? result.optString("promotionId") : Crypto.uuid();
+                if (find(ps, id) == null) ps.put(new JSONObject().put("id", id).put("serviceId", d.optString("serviceId")).put("discountPercent", d.optInt("discountPercent")).put("startsAt", d.optString("startsAt")).put("endsAt", d.optString("endsAt")));
+                break;
+            }
+            case "promotion.delete":
+                removeById(arr(fidelity(snap), "promotions"), d.getString("promotionId"));
+                break;
+            case "inventory.link.product": {
+                JSONArray ls = arr(inventory(snap), "productServices");
+                for (int i = 0; i < ls.length(); i++) { JSONObject l = ls.optJSONObject(i); if (d.optString("productId").equals(l.optString("productId")) && d.optString("serviceId").equals(l.optString("serviceId"))) { l.put("quantity", d.optInt("quantity")); return; } }
+                ls.put(new JSONObject().put("productId", d.optString("productId")).put("serviceId", d.optString("serviceId")).put("quantity", d.optInt("quantity")));
+                break;
+            }
+            case "inventory.link.category": {
+                boolean toService = d.has("serviceId") && !d.isNull("serviceId");
+                String key = toService ? "categoryServices" : "categoryServiceCategories", field = toService ? "serviceId" : "serviceCategoryId";
+                JSONArray ls = arr(inventory(snap), key);
+                for (int i = 0; i < ls.length(); i++) { JSONObject l = ls.optJSONObject(i); if (d.optString("inventoryCategoryId").equals(l.optString("inventoryCategoryId")) && d.optString(field).equals(l.optString(field))) return; }
+                ls.put(new JSONObject().put("inventoryCategoryId", d.optString("inventoryCategoryId")).put(field, d.optString(field)));
+                break;
+            }
             default:
-                break; // customer.merge, series.create, fiscal.receipt: nessuna anteprima locale
+                break; // customer.merge, series.create, fiscal.receipt, reschedule.propose, promotion.send: nessuna anteprima locale
         }
     }
 
@@ -374,6 +419,18 @@ public final class LocalApply {
     }
 
     static JSONObject findProduct(JSONObject snap, String id) throws Exception { return find(arr(inventory(snap), "products"), id); }
+
+    static JSONObject fidelity(JSONObject snap) throws Exception {
+        JSONObject f = snap.optJSONObject("fidelity");
+        if (f == null) { f = new JSONObject().put("settings", JSONObject.NULL).put("rules", new JSONArray()).put("promotions", new JSONArray()); snap.put("fidelity", f); }
+        return f;
+    }
+
+    static void insertAt(JSONArray a, int index, Object value) throws Exception {
+        a.put(value);
+        for (int i = a.length() - 1; i > index; i--) a.put(i, a.get(i - 1));
+        a.put(index, value);
+    }
 
     static JSONArray fidelityRules(JSONObject snap) {
         JSONObject f = snap.optJSONObject("fidelity");

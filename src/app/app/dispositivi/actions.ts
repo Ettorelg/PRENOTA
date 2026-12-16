@@ -33,15 +33,20 @@ const permissionIds = STATION_PERMISSIONS.map(([id]) => id) as [string, ...strin
 
 export async function saveOperator(formData: FormData) {
   const c = await owner();
-  const input = z.object({ id: z.string().uuid().optional().or(z.literal("")), name: z.string().trim().min(2).max(60), pin: z.string().regex(/^\d{6,12}$/, "Il PIN deve avere da 6 a 12 cifre.").optional().or(z.literal("")), admin: z.literal("on").optional() }).parse(Object.fromEntries(formData));
+  const input = z.object({ id: z.string().uuid().optional().or(z.literal("")), name: z.string().trim().min(2).max(60), pin: z.string().regex(/^\d{6,12}$/, "Il PIN deve avere da 6 a 12 cifre.").optional().or(z.literal("")), admin: z.literal("on").optional(), staffMemberId: z.string().uuid().optional().or(z.literal("")) }).parse(Object.fromEntries(formData));
+  const staffMemberId = input.staffMemberId || null;
+  if (staffMemberId) {
+    const valid = await db.execute(sql`select id from staff_members where id=${staffMemberId} and business_id=${c.businessId}`);
+    if (!valid.rows.length) throw new Error("Membro dello staff non valido.");
+  }
   const permissions = formData.getAll("permissions").map(String).filter(p => permissionIds.includes(p));
   if (input.id) {
     const pin = input.pin ? hashPin(input.pin) : null;
-    await db.execute(sql`update station_operators set name=${input.name}, permissions=${JSON.stringify(permissions)}, admin=${Boolean(input.admin)}, updated_at=now() ${pin ? sql`, pin_salt=${pin.salt}, pin_hash=${pin.hash}, iterations=${pin.iterations}` : sql``} where id=${input.id} and business_id=${c.businessId}`);
+    await db.execute(sql`update station_operators set name=${input.name}, permissions=${JSON.stringify(permissions)}, admin=${Boolean(input.admin)}, staff_member_id=${staffMemberId}, updated_at=now() ${pin ? sql`, pin_salt=${pin.salt}, pin_hash=${pin.hash}, iterations=${pin.iterations}` : sql``} where id=${input.id} and business_id=${c.businessId}`);
   } else {
     if (!input.pin) throw new Error("Imposta un PIN di 6-12 cifre.");
     const pin = hashPin(input.pin);
-    await db.execute(sql`insert into station_operators(business_id,name,pin_salt,pin_hash,iterations,permissions,admin) values(${c.businessId},${input.name},${pin.salt},${pin.hash},${pin.iterations},${JSON.stringify(permissions)},${Boolean(input.admin)})`);
+    await db.execute(sql`insert into station_operators(business_id,name,pin_salt,pin_hash,iterations,permissions,admin,staff_member_id) values(${c.businessId},${input.name},${pin.salt},${pin.hash},${pin.iterations},${JSON.stringify(permissions)},${Boolean(input.admin)},${staffMemberId})`);
   }
   revalidatePath("/app/dispositivi");
 }

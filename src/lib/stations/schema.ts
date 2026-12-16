@@ -20,6 +20,7 @@ export function ensureStationSchema() {
       `CREATE TABLE IF NOT EXISTS fiscal_receipts (id uuid PRIMARY KEY, business_id uuid NOT NULL REFERENCES businesses(id) ON DELETE CASCADE, device_id uuid NOT NULL, operator_id uuid, appointment_id uuid REFERENCES appointments(id) ON DELETE SET NULL, amount numeric(10,2) NOT NULL, outcome text NOT NULL, model text, document_number text, document_date text, detail text, created_at timestamptz NOT NULL DEFAULT now())`,
       `CREATE INDEX IF NOT EXISTS fiscal_receipts_business_idx ON fiscal_receipts(business_id, created_at)`,
       `ALTER TABLE station_operations ADD COLUMN IF NOT EXISTS result text`,
+      `ALTER TABLE station_operators ADD COLUMN IF NOT EXISTS staff_member_id uuid REFERENCES staff_members(id) ON DELETE SET NULL`,
     ]) await db.execute(sql.raw(statement));
   })().catch(error => { ready = undefined; throw error; });
   return ready;
@@ -28,6 +29,7 @@ export function ensureStationSchema() {
 export const STATION_PERMISSIONS = [
   ["agenda.view", "Vedere l'agenda"],
   ["agenda.edit", "Creare e modificare appuntamenti"],
+  ["agenda.all", "Agenda di tutto lo staff (senza: solo il proprio membro dello staff collegato)"],
   ["cassa.incassa", "Incassare"],
   ["cassa.fiscale", "Emettere scontrini"],
   ["clienti.view", "Vedere i clienti"],

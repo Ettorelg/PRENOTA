@@ -3,35 +3,51 @@
 Principio (come AlphaMenu): **tutta l'operatività nell'app postazione**; online resta la dashboard del titolare.
 Le funzioni di configurazione sono anche nell'app, riservate agli operatori "amministratore".
 
-Legenda: ✅ v1 (in sviluppo) · 🔜 v2 (prossimo giro) · 🌐 solo online
+Stato con l'app 0.3.0 (API v3): ogni funzione della dashboard `/app` è disponibile nell'app, tranne quelle 🌐 che restano solo online.
+La dashboard può quindi essere ridotta a quelle funzioni (più eventuali viste di consultazione).
+
+Legenda: ✅ nell'app · 🌐 solo online
 
 | Pagina `/app` | Funzione | App postazione |
 |---|---|---|
-| **Dashboard** `/app` | Riepilogo giornata, azioni rapide, QR/link prenotazione | 🔜 Home "Oggi" (appuntamenti, incassato, da incassare, arrivi) |
-| **Agenda** `/app/agenda` | Calendario giorno/colonne per operatore | ✅ |
+| **Dashboard** `/app` | Appuntamenti di oggi, eseguiti, prossimi arrivi | ✅ "Oggi" |
+| | Conteggi clienti / collaboratori / servizi attivi | ✅ "Oggi" |
+| | Azioni rapide (nuova prenotazione, agenda, clienti, fidelity, statistiche) | ✅ "Oggi" + barra laterale |
+| | Link prenotazione + QR, condividi | ✅ "Oggi" › Prenotazioni online (QR ZXing, condivisione Android, copia) |
+| | Accedi come cliente | 🌐 (account cliente) |
+| **Agenda** `/app/agenda` | Vista giorno a colonne per collaboratore | ✅ |
+| | Vista settimana / mese | ✅ (elenco settimanale, griglia mensile; dati da ieri a +30 giorni) |
 | | Nuovo appuntamento (cliente con ricerca/autocompilazione) | ✅ |
 | | Stati: conferma, arrivato, completato, non presentato, annullato | ✅ |
-| | Sposta appuntamento (orario/operatore) | 🔜 `appointment.reschedule` |
-| | Cambia servizio, aggiungi/rimuovi servizio aggiuntivo | 🔜 `appointment.service`, `appointment.extra.add/remove` |
-| | Prodotti usati/venduti (da magazzino o liberi) → scarico | 🔜 `appointment.product.add/remove` |
-| | Modifica prezzo | 🔜 `appointment.price` |
-| | Ricorrenze (serie di appuntamenti), annulla occorrenza | 🔜 `appointment.series.create/cancel` |
-| | Richieste di spostamento dei clienti: approva/rifiuta | 🔜 `reschedule.approve/reject` |
-| | Lista d'attesa | 🔜 sola lettura + rimozione |
+| | Sposta: proposta al cliente via email | ✅ `appointment.reschedule.propose` |
+| | Sposta direttamente (cliente presente/al telefono) | ✅ `appointment.reschedule` (solo app) |
+| | Orari liberi | ✅ `GET /disponibilita` |
+| | Cambia servizio, aggiungi/rimuovi servizio aggiuntivo | ✅ |
+| | Prodotti usati/venduti (da magazzino o liberi) → scarico | ✅ |
+| | Modifica prezzo | ✅ |
+| | Sessioni a capienza (serie), annulla occorrenza | ✅ |
+| | Richieste di spostamento dei clienti: approva/rifiuta | ✅ |
+| | Lista d'attesa (vista + rimozione) | ✅ |
+| | Accesso STAFF: solo i propri appuntamenti | ✅ operatore collegato allo staff senza `agenda.all` |
 | **Incassi e sospesi** `/app/sospesi` | Elenco residui, acconti/saldi con metodo | ✅ + scontrino Axon |
 | **Clienti** `/app/customers` | Ricerca, elenco | ✅ |
-| | Scheda: storico, speso, punti, ultimo servizio | ✅ base · 🔜 storico completo `GET /clienti/{id}` |
-| | Unisci duplicati, riscatta premio Fidelity | 🔜 `customer.merge`, `fidelity.redeem` |
-| **Staff** `/app/staff` | Assenze (operatore: le proprie) | 🔜 `staff.absence.add` (+ avviso conflitti) |
-| | Anagrafica staff, servizi assegnati, orari di lavoro | 🔜 admin: `staff.*`, `hours.*` |
-| | Invito staff via email | 🌐 |
-| **Servizi** `/app/services` | Categorie e servizi (durata, prezzo, ripetizione, online, capienza, lista d'attesa) | 🔜 admin: `service.*`, `category.*` |
-| **Magazzino** `/app/inventory` | Articoli, giacenze, carico/scarico, ultimi movimenti | 🔜 `stock.move`, `product.create` |
-| | Collegamenti articolo↔servizio/categoria | 🔜 admin |
-| **Fidelity** `/app/fidelity` | Regole punti, premi, promozioni | 🔜 admin (sola lettura + riscatto in cassa) |
-| | Invio promozione WhatsApp a tutti | 🌐 |
-| **Statistiche** `/app/statistics` | Incassi, esiti, clienti, per operatore/servizio/giorno/fascia | 🔜 schermata report (dati dal server `GET /report`) |
-| **Profilo attività** `/app/profile` | Dati pubblici, logo, copertina | 🌐 |
-| **Configurazione** `/app/settings` | Tipo attività, moduli, WhatsApp, account | 🌐 |
-| **Dispositivi** `/app/dispositivi` | Codici attivazione, operatori PIN, registratore | 🌐 (+ test registratore in app) |
-| Nuovo (da AlphaMenu) | Chiusura giornaliera / Z, report incassi per metodo, ristampa | 🔜 `chiusure` |
+| | Scheda: storico, speso, esiti, punti, ultimo servizio, premi riscattati | ✅ `GET /clienti/{id}` |
+| | Unisci duplicati, riscatta premio Fidelity | ✅ |
+| **Staff** `/app/staff` | Assenze con avviso conflitti; "Le mie assenze" | ✅ (operatore collegato: solo le proprie) |
+| | Anagrafica staff, servizi abilitati (anche per categoria), orari di lavoro | ✅ admin |
+| | Invito staff via email, profilo staff del titolare (account) | 🌐 |
+| **Servizi** `/app/services` | Categorie e servizi (durata, prezzo, ripetizione, online, capienza, lista d'attesa, aggiuntivi) | ✅ admin |
+| | Lista d'attesa: rimozione | ✅ |
+| **Magazzino** `/app/inventory` | Articoli, giacenze, carico/scarico/vendita/rettifica, nuovi articoli e categorie | ✅ |
+| | Ultimi movimenti | ✅ |
+| | Collegamenti articolo↔servizio, categoria↔servizio, categoria↔categoria servizi | ✅ `inventory.link.*` |
+| **Fidelity** `/app/fidelity` | Assegnazione punti (modalità, soglia, validità, cumulo premi) | ✅ admin `fidelity.settings` |
+| | Premi (obiettivi a punti): crea/elimina | ✅ admin `fidelity.rule.*` |
+| | Promozioni a tempo: crea/elimina | ✅ admin `promotion.*` |
+| | Invio promozione a tutti i clienti (email/WhatsApp) + esito | ✅ admin `promotion.send` |
+| **Statistiche** `/app/statistics` | Incassi, esiti, clienti, per operatore/servizio/categoria/mese/giorno/fascia | ✅ Report (`GET /report`) |
+| **Profilo attività** `/app/profile` | Dati pubblici, logo, copertina, galleria | 🌐 |
+| **Configurazione** `/app/settings` | Tipo attività, moduli, WhatsApp (OAuth, modelli, test), account | 🌐 |
+| **Dispositivi** `/app/dispositivi` | Codici attivazione, revoca, operatori PIN e permessi, collegamento operatore↔staff | 🌐 |
+| | Registratore telematico (modello, indirizzo, verifica), ultimi scontrini | 🌐 (+ test registratore e registro scontrini in app) |
+| Nuovo (da AlphaMenu) | Chiusura giornaliera, incassi per metodo, contatore Z DCR13 | ✅ solo app |

@@ -76,5 +76,5 @@ export async function sendPromotionToAllCustomers(f: FormData) {
   const id = z.string().uuid().parse(f.get("id"));
   const result = await plain(() => sendPromotion(actor, { promotionId: id, businessName: context.businessName, timezone: context.timezone }));
   refresh();
-  redirect(`/app/fidelity?sent=${result.queued ? 0 : result.sent}&failed=${result.queued ? 0 : result.failed}`);
+  redirect(result.queued ? "/app/fidelity" : `/app/fidelity?sent=${result.sent}&failed=${result.failed}`);
 }
