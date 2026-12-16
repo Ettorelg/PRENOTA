@@ -2,6 +2,12 @@
 
 Stato: proposta da approvare. Riferimento: repository `Ettorelg/Ettorelg` (AlphaMenu).
 
+## Principio (come AlphaMenu)
+
+- **Online = solo dashboard del titolare**: configurazione (servizi, staff, orari, fidelity, listini), statistiche, licenze, dispositivi e permessi, report incassi. Niente operatività quotidiana.
+- **App postazione = tutta l'operatività**: agenda, check-in, cassa e scontrini, sospesi, clienti/CRM, magazzino, chiusure, collegamento a stampanti e registratori telematici, funzionamento anche offline.
+- **Prenotazione online** (al posto del menù online di AlphaMenu): i clienti prenotano dalla webapp del salone; le prenotazioni arrivano in tempo reale alla postazione.
+
 ## Le quattro componenti
 
 | Componente | Per chi | Tecnologia | Stato |
@@ -34,8 +40,17 @@ Stato: proposta da approvare. Riferimento: repository `Ettorelg/Ettorelg` (Alpha
 
 ## Fasi
 
-1. Webapp clienti PWA per salone + sessione lunga + link magico.
+1. ✅ Webapp clienti PWA per salone + sessione lunga + accesso con codice email.
 2. Dashboard "Dispositivi e permessi": codici attivazione, lease, operatori e PIN, stampanti/RT.
 3. API postazione `/api/postazioni/*`: attivazione, sync incrementale, esiti fiscali.
 4. App postazione Windows (core Java AlphaMenu) con agenda e cassa.
 5. App postazione Android (stesso core) per tablet e registratori integrati.
+
+## Migrazione delle pagine attuali di `/app`
+
+| Pagina attuale | Destinazione |
+|---|---|
+| Agenda, Clienti, Sospesi, Magazzino (movimenti) | App postazione (online solo in lettura/report) |
+| Servizi, Staff e turni, Fidelity, Profilo, Configurazione | Dashboard online |
+| Statistiche | Dashboard online (dati sincronizzati dalle postazioni) |
+| Nuovo: Dispositivi e permessi, Stampanti e RT, Operatori e PIN | Dashboard online |
