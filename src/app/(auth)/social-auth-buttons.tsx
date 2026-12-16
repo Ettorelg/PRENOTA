@@ -2,6 +2,7 @@
 
 import { useState } from "react";
 import { authClient } from "@/lib/auth-client";
+import { nativeSocialSignIn } from "@/app/native-bridge";
 
 type SocialProvider = "google" | "apple";
 
@@ -31,6 +32,10 @@ export function SocialAuthButtons({ googleEnabled, appleEnabled, callbackURL }: 
     setError(undefined);
 
     try {
+      if (await nativeSocialSignIn(provider)) {
+        setPending(undefined);
+        return;
+      }
       const result = await authClient.signIn.social({ provider, callbackURL });
       if (result.error) {
         setError(`Accesso con ${providerLabels[provider]} non riuscito. Riprova.`);

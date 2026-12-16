@@ -1,0 +1,29 @@
+{
+  "project_info": {
+    "project_number": "26923835715",
+    "project_id": "prenota-1c640",
+    "storage_bucket": "prenota-1c640.firebasestorage.app"
+  },
+  "client": [
+    {
+      "client_info": {
+        "mobilesdk_app_id": "1:26923835715:android:55424b5d4a462d70208ff6",
+        "android_client_info": {
+          "package_name": "it.alphasystemsrl.prenota"
+        }
+      },
+      "oauth_client": [],
+      "api_key": [
+        {
+          "current_key": "AIzaSyCz5zAS5vbOHsu8ESrSxb6476x4Bj5BRMk"
+        }
+      ],
+      "services": {
+        "appinvite_service": {
+          "other_platform_oauth_client": []
+        }
+      }
+    }
+  ],
+  "configuration_version": "1"
+}
