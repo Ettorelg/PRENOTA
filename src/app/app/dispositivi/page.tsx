@@ -40,7 +40,7 @@ export default async function Page() {
   return <main className="dashboard-shell"><AppNav businessName={c.businessName} role={c.role} />
     <div className="page-heading"><div><p className="eyebrow">Titolare</p><h1>Dispositivi e postazioni</h1><p className="muted">Attiva le postazioni Android, gestisci gli operatori con PIN e collega il registratore telematico.</p></div></div>
 
-    <section className="panel"><h2>Attiva una postazione</h2><p className="muted">Installa l'app «Alpha Prenota Postazione» sul tablet o sul registratore Android, poi inserisci il codice.</p><ActivationCodeButton /></section>
+    <section className="panel"><h2>Attiva una postazione</h2><p className="muted">Installa l’app «Alpha Prenota Postazione» sul tablet o sul registratore Android, poi inserisci il codice.</p><ActivationCodeButton /></section>
 
     <section className="panel"><h2>Postazioni</h2>{(devices.rows as Device[]).length ? <div className="data-list">{(devices.rows as Device[]).map(d => <div className="data-row" key={d.id}><div><strong>{d.name}</strong> <span className="muted">· {d.platform} · ultimo contatto {fmt(d.last_seen_at)}</span>{d.revoked_at ? <p className="muted">Revocata il {fmt(d.revoked_at)}</p> : null}</div>{d.revoked_at ? null : <form action={revokeDevice}><input type="hidden" name="id" value={d.id} /><ConfirmSubmitButton className="ghost-button" message={`Revocare la postazione ${d.name}? Dovrà essere riattivata con un nuovo codice.`}>Revoca</ConfirmSubmitButton></form>}</div>)}</div> : <div className="empty-state">Nessuna postazione attivata.</div>}</section>
 
@@ -48,11 +48,11 @@ export default async function Page() {
       {(operators.rows as Operator[]).map(o => <article className="panel" key={o.id}><div className="data-row"><h3>{o.name}{o.admin ? " · amministratore" : ""}</h3><form action={deactivateOperator}><input type="hidden" name="id" value={o.id} /><ConfirmSubmitButton className="ghost-button" message={`Disattivare ${o.name}?`}>Disattiva</ConfirmSubmitButton></form></div><OperatorForm operator={o} /></article>)}
       <h3>Nuovo operatore</h3><OperatorForm /></section>
 
-    <section className="panel"><h2>Registratore telematico</h2><p className="muted">La postazione emette lo scontrino all'incasso. Segna «verificato» solo dopo una prova riuscita in negozio.</p>
+    <section className="panel"><h2>Registratore telematico</h2><p className="muted">La postazione emette lo scontrino all’incasso. Segna «verificato» solo dopo una prova riuscita in negozio.</p>
       <form action={saveFiscalSettings} className="compact-form stacked">
         <select name="model" defaultValue={fiscal?.model ?? ""}><option value="">Nessun registratore</option>{FISCAL_MODELS.map(([id, label]) => <option key={id} value={id}>{label}</option>)}</select>
         <div className="form-row"><input name="host" defaultValue={fiscal?.host ?? ""} placeholder="Indirizzo IP (es. 192.168.1.50)" /><input name="port" type="number" defaultValue={fiscal?.port ?? 80} placeholder="Porta" /><input name="vatCode" defaultValue={fiscal?.vat_code ?? "1"} placeholder="Reparto IVA" /></div>
-        <label className="checkbox-label"><input type="checkbox" name="verified" defaultChecked={fiscal?.verified} /> Configurazione verificata (abilita l'emissione)</label>
+        <label className="checkbox-label"><input type="checkbox" name="verified" defaultChecked={fiscal?.verified} /> Configurazione verificata (abilita l’emissione)</label>
         <button className="primary-button">Salva registratore</button>
       </form>
       <h3>Ultimi scontrini</h3>{(receipts.rows as Receipt[]).length ? <div className="data-list">{(receipts.rows as Receipt[]).map((r, i) => <div className="data-row" key={i}><span>{fmt(r.created_at)} · {r.device}</span><span>€ {Number(r.amount).toFixed(2)} · {outcomeLabel[r.outcome] ?? r.outcome}{r.document_number ? ` · n. ${r.document_number}` : ""}</span></div>)}</div> : <div className="empty-state">Nessuno scontrino ancora.</div>}
