@@ -1,0 +1,1040 @@
+package it.alphaprenota.postazione;
+
+import android.app.Activity;
+import android.app.AlertDialog;
+import android.app.DatePickerDialog;
+import android.app.Dialog;
+import android.app.ProgressDialog;
+import android.content.Intent;
+import android.graphics.Typeface;
+import android.net.Uri;
+import android.os.Bundle;
+import android.os.Handler;
+import android.os.Looper;
+import android.text.Editable;
+import android.text.InputType;
+import android.text.TextWatcher;
+import android.view.Gravity;
+import android.view.View;
+import android.view.ViewGroup;
+import android.view.Window;
+import android.view.WindowManager;
+import android.widget.ArrayAdapter;
+import android.widget.Button;
+import android.widget.CheckBox;
+import android.widget.EditText;
+import android.widget.FrameLayout;
+import android.widget.GridLayout;
+import android.widget.HorizontalScrollView;
+import android.widget.LinearLayout;
+import android.widget.RadioButton;
+import android.widget.RadioGroup;
+import android.widget.ScrollView;
+import android.widget.Spinner;
+import android.widget.TextView;
+import android.widget.Toast;
+
+import org.json.JSONArray;
+import org.json.JSONObject;
+
+import java.math.BigDecimal;
+import java.time.Instant;
+import java.time.LocalDate;
+import java.time.LocalTime;
+import java.time.ZonedDateTime;
+import java.time.format.DateTimeFormatter;
+import java.util.ArrayList;
+import java.util.List;
+import java.util.Locale;
+
+import static it.alphaprenota.postazione.Ui.*;
+
+/** Unica Activity: attivazione, blocco operatore, area di lavoro a schede. Viste costruite da codice. */
+public class MainActivity extends Activity {
+    static final long AUTO_LOCK_MS = 5 * 60_000L;
+    static final DateTimeFormatter HM = DateTimeFormatter.ofPattern("HH:mm", Locale.ITALY);
+    static final DateTimeFormatter DAY = DateTimeFormatter.ofPattern("EEEE d MMMM yyyy", Locale.ITALY);
+
+    Engine engine;
+    FrameLayout root;
+    final Handler handler = new Handler(Looper.getMainLooper());
+    final Runnable autoLock = () -> { if (engine.operator() != null) { closeDialogs(); engine.lock(); } };
+    final Runnable onChange = this::onEngineChanged;
+    final List<Dialog> dialogs = new ArrayList<>();
+
+    String screen = "";
+    String tab = "home";
+    LocalDate day;
+    TextView syncChip;
+    FrameLayout content;
+    Runnable refreshTab;
+
+    @Override
+    protected void onCreate(Bundle b) {
+        super.onCreate(b);
+        engine = Engine.get(this);
+        getWindow().setStatusBarColor(BRAND);
+        root = new FrameLayout(this);
+        root.setBackgroundColor(BG);
+        setContentView(root);
+        engine.addListener(onChange);
+        render();
+    }
+
+    @Override protected void onDestroy() { engine.removeListener(onChange); handler.removeCallbacksAndMessages(null); super.onDestroy(); }
+    @Override protected void onResume() { super.onResume(); engine.startLoop(); resetLock(); engine.syncAsync(null); }
+    @Override public void onUserInteraction() { super.onUserInteraction(); resetLock(); }
+
+    void resetLock() { handler.removeCallbacks(autoLock); handler.postDelayed(autoLock, AUTO_LOCK_MS); }
+
+    String wantedScreen() {
+        if (!engine.activated()) return "activation";
+        if (engine.operator() == null) return "lock";
+        return "main";
+    }
+
+    String renderedOperator = "";
+
+    String operatorKey() { JSONObject o = engine.operator(); return o == null ? "" : o.optString("id") + "|" + o.optString("permissions") + "|" + o.optBoolean("admin"); }
+
+    void render() {
+        screen = wantedScreen();
+        renderedOperator = operatorKey();
+        root.removeAllViews();
+        refreshTab = null; syncChip = null;
+        if (screen.equals("activation")) root.addView(activationView());
+        else if (screen.equals("lock")) root.addView(lockView());
+        else root.addView(mainView());
+    }
+
+    void onEngineChanged() {
+        if (!screen.equals(wantedScreen())) { closeDialogs(); render(); return; }
+        if (screen.equals("lock")) { render(); return; }
+        if (screen.equals("main") && !renderedOperator.equals(operatorKey())) { closeDialogs(); render(); return; } // operatore o permessi cambiati
+        if (screen.equals("main")) {
+            updateChip();
+            if (refreshTab != null) refreshTab.run();
+            List<String> errors = engine.takeOperationErrors();
+            if (!errors.isEmpty()) {
+                boolean conflict = false;
+                for (String x : errors) if (x.contains("modificato") || x.contains("in conflitto")) conflict = true;
+                alert(conflict ? "Dati cambiati su un'altra postazione" : "Operazioni rifiutate dal server",
+                        String.join("\n", errors) + (conflict ? "\n\nL'agenda è stata aggiornata con i dati attuali: ricontrolla e ripeti la modifica se serve." : ""));
+            }
+        }
+    }
+
+    void closeDialogs() { for (Dialog d : new ArrayList<>(dialogs)) try { d.dismiss(); } catch (Exception ignored) {} dialogs.clear(); }
+
+    Dialog track(Dialog d) { dialogs.add(d); d.setOnDismissListener(x -> dialogs.remove(d)); return d; }
+
+    void toast(String s) { Toast.makeText(this, s, Toast.LENGTH_LONG).show(); }
+
+    void alert(String title, String msg) { track(new AlertDialog.Builder(this).setTitle(title).setMessage(msg).setPositiveButton("OK", null).show()); }
+
+    void confirm(String title, String msg, String yes, Runnable action) {
+        track(new AlertDialog.Builder(this).setTitle(title).setMessage(msg).setNegativeButton("Indietro", null).setPositiveButton(yes, (d, w) -> action.run()).show());
+    }
+
+    // ================================================================ attivazione
+    View activationView() {
+        ScrollView sv = new ScrollView(this);
+        LinearLayout box = vbox(this);
+        int pad = dp(this, 24);
+        box.setPadding(pad, pad, pad, pad);
+        box.setGravity(Gravity.CENTER_HORIZONTAL);
+        LinearLayout form = vbox(this);
+        card(this, form);
+        form.addView(text(this, "Alpha Prenota · Postazione", 26, BRAND, true));
+        form.addView(text(this, "Inserisci il codice generato dal titolare in dashboard › Dispositivi (valido 10 minuti).", 15, MUTED, false));
+        form.addView(gap(this, 16));
+        EditText code = input(this, "Codice di attivazione (es. ABCD-1234)", InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_FLAG_CAP_CHARACTERS);
+        EditText name = input(this, "Nome postazione (es. Cassa reception)", InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_FLAG_CAP_SENTENCES);
+        String saved = engine.db.get("device_name");
+        name.setText(saved == null ? android.os.Build.MODEL : saved);
+        EditText url = input(this, "Indirizzo server", InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_VARIATION_URI);
+        url.setText(engine.baseUrl());
+        url.setVisibility(View.GONE);
+        TextView advanced = text(this, "Avanzate", 14, MUTED, false);
+        advanced.setPadding(0, dp(this, 12), 0, dp(this, 12));
+        advanced.setOnClickListener(v -> url.setVisibility(url.getVisibility() == View.VISIBLE ? View.GONE : View.VISIBLE));
+        TextView error = text(this, "", 15, DANGER, false);
+        Button go = primary(this, "Attiva postazione");
+        form.addView(code, lpm(-1, -2, dp(this, 4)));
+        form.addView(name, lpm(-1, -2, dp(this, 4)));
+        form.addView(advanced);
+        form.addView(url, lpm(-1, -2, dp(this, 4)));
+        form.addView(error);
+        form.addView(go, lpm(-1, -2, dp(this, 4)));
+        if (engine.leaseError != null && engine.leaseError.contains("revocata")) error.setText("Questa postazione è stata revocata: richiedi un nuovo codice.");
+        go.setOnClickListener(v -> {
+            String c = code.getText().toString().trim(), n = name.getText().toString().trim();
+            if (c.isEmpty() || n.isEmpty()) { error.setText("Inserisci codice e nome postazione"); return; }
+            go.setEnabled(false); error.setText(""); go.setText("Attivazione in corso…");
+            engine.activate(url.getText().toString(), c, n, (x, e) -> {
+                go.setEnabled(true); go.setText("Attiva postazione");
+                if (e != null) error.setText(e instanceof java.io.IOException ? "Server non raggiungibile: controlla la connessione e riprova" : e.getMessage());
+                else render();
+            });
+        });
+        box.addView(form, new LinearLayout.LayoutParams(Math.min(dp(this, 520), getResources().getDisplayMetrics().widthPixels - 2 * pad), -2));
+        sv.addView(box);
+        return sv;
+    }
+
+    // ================================================================ blocco / login operatore
+    View lockView() {
+        LinearLayout box = vbox(this);
+        box.addView(topBar(false));
+        ScrollView sv = new ScrollView(this);
+        LinearLayout body = vbox(this);
+        int pad = dp(this, 24);
+        body.setPadding(pad, pad, pad, pad);
+        sv.addView(body);
+        box.addView(sv, new LinearLayout.LayoutParams(-1, 0, 1));
+        body.addView(text(this, "Chi sta lavorando?", 24, TEXT, true));
+        if (!engine.leaseValid()) {
+            body.addView(text(this, engine.leaseError == null ? "Licenza non valida" : engine.leaseError, 16, DANGER, false));
+        }
+        JSONArray ops = engine.list("operators");
+        if (!engine.hasSnapshot()) {
+            body.addView(text(this, engine.syncing ? "Prima sincronizzazione in corso…" : "Dati non ancora scaricati. " + (engine.lastSyncError == null ? "" : engine.lastSyncError), 16, MUTED, false));
+            Button retry = secondary(this, "Sincronizza ora");
+            retry.setOnClickListener(v -> engine.syncAsync(null));
+            body.addView(retry, lpm(-2, -2, dp(this, 8)));
+            return box;
+        }
+        if (ops.length() == 0) body.addView(text(this, "Nessun operatore: crealo in dashboard › Operatori.", 16, MUTED, false));
+        GridLayout grid = new GridLayout(this);
+        int cols = Math.max(2, getResources().getDisplayMetrics().widthPixels / dp(this, 200));
+        grid.setColumnCount(cols);
+        for (int i = 0; i < ops.length(); i++) {
+            JSONObject op = ops.optJSONObject(i);
+            Button b = button(this, op.optString("name") + (op.optBoolean("admin") ? "\nTitolare" : ""), WHITE, TEXT);
+            b.setTextSize(18);
+            b.setMinHeight(dp(this, 96));
+            GridLayout.LayoutParams p = new GridLayout.LayoutParams(GridLayout.spec(GridLayout.UNDEFINED), GridLayout.spec(GridLayout.UNDEFINED, 1f));
+            p.width = 0; p.setMargins(dp(this, 6), dp(this, 6), dp(this, 6), dp(this, 6));
+            b.setOnClickListener(v -> pinPad(op));
+            grid.addView(b, p);
+        }
+        body.addView(grid, lp(-1, -2));
+        return box;
+    }
+
+    void pinPad(JSONObject op) {
+        if (!engine.leaseValid()) { alert("Licenza", engine.leaseError + "\n\nCollega la postazione a Internet per rinnovarla."); return; }
+        Dialog d = track(new Dialog(this));
+        d.requestWindowFeature(Window.FEATURE_NO_TITLE);
+        LinearLayout box = vbox(this);
+        card(this, box);
+        box.setGravity(Gravity.CENTER_HORIZONTAL);
+        box.addView(text(this, op.optString("name"), 22, TEXT, true));
+        TextView dots = text(this, "", 32, BRAND, true);
+        dots.setGravity(Gravity.CENTER);
+        TextView msg = text(this, "Inserisci il PIN", 15, MUTED, false);
+        box.addView(dots, lp(-1, dp(this, 56)));
+        box.addView(msg);
+        StringBuilder pin = new StringBuilder();
+        GridLayout g = new GridLayout(this);
+        g.setColumnCount(3);
+        String[] keys = {"1", "2", "3", "4", "5", "6", "7", "8", "9", "C", "0", "OK"};
+        Runnable show = () -> { StringBuilder s = new StringBuilder(); for (int i = 0; i < pin.length(); i++) s.append("● "); dots.setText(s.toString().trim()); };
+        for (String k : keys) {
+            Button b = k.equals("OK") ? primary(this, k) : secondary(this, k);
+            b.setTextSize(24);
+            GridLayout.LayoutParams p = new GridLayout.LayoutParams();
+            p.width = dp(this, 88); p.height = dp(this, 72);
+            p.setMargins(dp(this, 5), dp(this, 5), dp(this, 5), dp(this, 5));
+            b.setOnClickListener(v -> {
+                if (k.equals("C")) { pin.setLength(0); show.run(); return; }
+                if (!k.equals("OK")) { if (pin.length() < 12) pin.append(k); show.run(); return; }
+                if (pin.length() == 0) return;
+                msg.setText("Verifica…");
+                b.setEnabled(false);
+                engine.checkPin(op, pin.toString(), (ok, e) -> {
+                    b.setEnabled(true);
+                    if (Boolean.TRUE.equals(ok)) { d.dismiss(); engine.login(op); }
+                    else { pin.setLength(0); show.run(); msg.setText("PIN errato"); msg.setTextColor(DANGER); }
+                });
+            });
+            g.addView(b, p);
+        }
+        box.addView(g);
+        d.setContentView(box);
+        d.show();
+    }
+
+    // ================================================================ area di lavoro
+    View topBar(boolean withLock) {
+        LinearLayout bar = hbox(this);
+        bar.setBackgroundColor(BRAND);
+        bar.setPadding(dp(this, 16), dp(this, 8), dp(this, 8), dp(this, 8));
+        TextView biz = text(this, engine.businessName().isEmpty() ? "Alpha Prenota" : engine.businessName(), 20, WHITE, true);
+        biz.setSingleLine(true);
+        bar.addView(biz, weight(1));
+        JSONObject op = engine.operator();
+        if (op != null) {
+            TextView who = text(this, op.optString("name"), 16, WHITE, false);
+            who.setPadding(dp(this, 8), 0, dp(this, 8), 0);
+            bar.addView(who);
+        }
+        syncChip = text(this, "", 14, WHITE, false);
+        syncChip.setPadding(dp(this, 12), dp(this, 8), dp(this, 12), dp(this, 8));
+        syncChip.setBackground(round(0x33FFFFFF, dp(this, 16), 0, 0));
+        syncChip.setOnClickListener(v -> { engine.syncAsync((x, e) -> { if (e != null) toast("Sincronizzazione non riuscita: " + e.getMessage()); }); });
+        bar.addView(syncChip);
+        updateChip();
+        if (withLock) {
+            Button lock = button(this, "Blocca", 0x33FFFFFF, WHITE);
+            lock.setOnClickListener(v -> engine.lock());
+            LinearLayout.LayoutParams p = lp(-2, -2); p.leftMargin = dp(this, 8);
+            bar.addView(lock, p);
+        }
+        return bar;
+    }
+
+    void updateChip() {
+        if (syncChip == null) return;
+        int pending = engine.pendingOps();
+        String state = engine.syncing ? "Sincronizzo…" : engine.online ? "● Online" : "● Offline";
+        syncChip.setText(state + (pending > 0 ? " · " + pending + " in coda" : ""));
+        syncChip.setTextColor(engine.online || engine.syncing ? WHITE : 0xFFFFCDD2);
+    }
+
+    /** Sezioni della barra laterale: id, etichetta, visibile per l'operatore corrente. */
+    List<String[]> sections() {
+        List<String[]> out = new ArrayList<>();
+        boolean admin = engine.isAdmin();
+        if (engine.can("agenda.view")) { out.add(new String[]{"home", "Oggi"}); out.add(new String[]{"agenda", "Agenda"}); }
+        if (engine.can("cassa.incassa")) out.add(new String[]{"sospesi", "Sospesi"});
+        if (engine.can("clienti.view")) out.add(new String[]{"clienti", "Clienti"});
+        if (engine.can("agenda.view") || admin) out.add(new String[]{"staff", "Staff"});
+        if (admin) out.add(new String[]{"servizi", "Servizi"});
+        if (engine.can("magazzino")) out.add(new String[]{"magazzino", "Magazzino"});
+        if (engine.can("report.view")) out.add(new String[]{"report", "Report"});
+        if (engine.can("chiusure")) out.add(new String[]{"chiusura", "Chiusura"});
+        if (engine.can("cassa.fiscale") || admin) out.add(new String[]{"fiscale", "Fiscale"});
+        return out;
+    }
+
+    View mainView() {
+        if (day == null) day = LocalDate.now(engine.zone());
+        List<String[]> secs = sections();
+        boolean found = false;
+        for (String[] x : secs) if (x[0].equals(tab)) found = true;
+        if (!found && !secs.isEmpty()) tab = secs.get(0)[0];
+        LinearLayout box = vbox(this);
+        box.addView(topBar(true));
+        LinearLayout body = hbox(this);
+        body.setGravity(Gravity.TOP);
+        ScrollView railScroll = new ScrollView(this);
+        LinearLayout rail = vbox(this);
+        rail.setBackgroundColor(WHITE);
+        rail.setPadding(dp(this, 6), dp(this, 8), dp(this, 6), dp(this, 8));
+        railScroll.addView(rail);
+        railScroll.setBackgroundColor(WHITE);
+        for (String[] x : secs) {
+            boolean on = x[0].equals(tab);
+            TextView t = text(this, x[1], tablet(this) ? 17 : 14, on ? WHITE : TEXT, on);
+            t.setTag("nav:" + x[0]);
+            t.setPadding(dp(this, 14), dp(this, 14), dp(this, 10), dp(this, 14));
+            t.setBackground(on ? round(BRAND, dp(this, 10), 0, 0) : null);
+            t.setOnClickListener(v -> { tab = x[0]; render(); });
+            rail.addView(t, lpm(-1, -2, dp(this, 2)));
+        }
+        body.addView(railScroll, new LinearLayout.LayoutParams(dp(this, tablet(this) ? 168 : 104), -1));
+        View sep = new View(this); sep.setBackgroundColor(LINE);
+        body.addView(sep, new LinearLayout.LayoutParams(1, -1));
+        content = new FrameLayout(this);
+        body.addView(content, new LinearLayout.LayoutParams(0, -1, 1));
+        box.addView(body, new LinearLayout.LayoutParams(-1, 0, 1));
+        showTab();
+        return box;
+    }
+
+    /** Larghezza utile dell'area contenuti (schermo meno barra laterale). */
+    int contentWidth() { return getResources().getDisplayMetrics().widthPixels - dp(this, tablet(this) ? 169 : 105); }
+
+    void go(String section) { tab = section; render(); }
+
+    void showTab() {
+        content.removeAllViews();
+        refreshTab = null;
+        switch (tab) {
+            case "home": if (engine.can("agenda.view")) { HomeScreen.show(this); return; } break;
+            case "agenda": if (engine.can("agenda.view")) { agendaTab(); return; } break;
+            case "sospesi": if (engine.can("cassa.incassa")) { sospesiTab(); return; } break;
+            case "clienti": if (engine.can("clienti.view")) { clientiTab(); return; } break;
+            case "staff": if (engine.can("agenda.view") || engine.isAdmin()) { StaffScreen.show(this); return; } break;
+            case "servizi": if (engine.isAdmin()) { ServicesScreen.show(this); return; } break;
+            case "magazzino": if (engine.can("magazzino")) { InventoryScreen.show(this); return; } break;
+            case "report": if (engine.can("report.view")) { ReportScreen.show(this); return; } break;
+            case "chiusura": if (engine.can("chiusure")) { ClosingScreen.show(this); return; } break;
+            case "fiscale": if (engine.can("cassa.fiscale") || engine.isAdmin()) { fiscaleTab(); return; } break;
+        }
+        TextView t = text(this, "Non hai i permessi per questa sezione.", 18, MUTED, false);
+        t.setPadding(dp(this, 24), dp(this, 24), dp(this, 24), dp(this, 24));
+        content.addView(t);
+    }
+
+    // ---------------------------------------------------------------- helper condivisi dalle schermate
+    static final class Sheet { Dialog dialog; LinearLayout box; }
+
+    /** Finestra a scheda con contenuto scorrevole; chiamare sh.dialog.show() dopo averla riempita. */
+    Sheet newSheet(String title) {
+        Sheet sh = new Sheet();
+        sh.dialog = sheet();
+        sh.box = vbox(this);
+        card(this, sh.box);
+        if (title != null) sh.box.addView(text(this, title, 20, TEXT, true));
+        ScrollView sv = new ScrollView(this);
+        sv.addView(sh.box);
+        sh.dialog.setContentView(sv);
+        return sh;
+    }
+
+    void closeButton(Sheet sh) {
+        Button close = secondary(this, "Chiudi");
+        close.setOnClickListener(v -> sh.dialog.dismiss());
+        sh.box.addView(close, lpm(-1, -2, dp(this, 4)));
+    }
+
+    EditText field(LinearLayout parent, String labelText, String value, int type) {
+        parent.addView(label(labelText));
+        EditText e = input(this, labelText, type);
+        if (value != null) e.setText(value);
+        parent.addView(e, lp(-1, -2));
+        return e;
+    }
+
+    static final int T_TEXT = InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_FLAG_CAP_SENTENCES;
+    static final int T_MONEY = InputType.TYPE_CLASS_NUMBER | InputType.TYPE_NUMBER_FLAG_DECIMAL;
+    static final int T_INT = InputType.TYPE_CLASS_NUMBER;
+
+    /** Importo digitato ("12,50") → BigDecimal; null se non valido. */
+    static BigDecimal parseMoney(String s) {
+        try { BigDecimal v = new BigDecimal(s.trim().replace(',', '.')); return v.scale() > 2 ? null : v.setScale(2); } catch (Exception e) { return null; }
+    }
+
+    static String moneyInput(String s) { return Money.str(Money.of(s)).replace('.', ','); }
+
+    /** Accoda un'operazione con aggiornamento locale immediato. */
+    boolean enqueue(String type, JSONObject data, String done) {
+        try { engine.enqueue(type, data); if (done != null) toast(done); return true; }
+        catch (Exception e) { toast(e.getMessage()); return false; }
+    }
+
+    TextView sectionTitle(LinearLayout parent, String s) {
+        TextView t = text(this, s, 20, TEXT, true);
+        t.setPadding(0, dp(this, 12), 0, dp(this, 6));
+        parent.addView(t);
+        return t;
+    }
+
+    /** Contenitore scorrevole standard per una sezione. */
+    LinearLayout scrollPage() {
+        ScrollView sv = new ScrollView(this);
+        LinearLayout box = vbox(this);
+        box.setPadding(dp(this, 16), dp(this, 8), dp(this, 16), dp(this, 24));
+        sv.addView(box);
+        content.addView(sv);
+        return box;
+    }
+
+    String fmtTime(String iso) { try { return Instant.parse(iso).atZone(engine.zone()).format(HM); } catch (Exception e) { return ""; } }
+    String fmtDayTime(String iso) { try { return Instant.parse(iso).atZone(engine.zone()).format(DateTimeFormatter.ofPattern("EEE d MMM HH:mm", Locale.ITALY)); } catch (Exception e) { return iso == null ? "" : iso; } }
+
+    void pickDate(LocalDate initial, java.util.function.Consumer<LocalDate> cb) {
+        track(new DatePickerDialog(this, (dp, y, m, d) -> cb.accept(LocalDate.of(y, m + 1, d)), initial.getYear(), initial.getMonthValue() - 1, initial.getDayOfMonth())).show();
+    }
+
+    /** Errore leggibile per l'operatore (rete, conflitti di versione). */
+    static String friendly(Exception e) {
+        if (e instanceof java.io.IOException) return "Server non raggiungibile: serve la connessione Internet.";
+        return e.getMessage();
+    }
+
+    // ================================================================ agenda
+    void agendaTab() {
+        LinearLayout box = vbox(this);
+        LinearLayout nav = hbox(this);
+        nav.setPadding(dp(this, 12), dp(this, 8), dp(this, 12), dp(this, 8));
+        Button prev = secondary(this, "◀"), today = secondary(this, "Oggi"), next = secondary(this, "▶");
+        TextView label = text(this, "", 18, TEXT, true);
+        label.setPadding(dp(this, 12), 0, dp(this, 12), 0);
+        label.setOnClickListener(v -> track(new DatePickerDialog(this, (dp, y, m, d) -> { day = LocalDate.of(y, m + 1, d); refreshTab.run(); },
+                day.getYear(), day.getMonthValue() - 1, day.getDayOfMonth())).show());
+        prev.setOnClickListener(v -> { day = day.minusDays(1); refreshTab.run(); });
+        next.setOnClickListener(v -> { day = day.plusDays(1); refreshTab.run(); });
+        today.setOnClickListener(v -> { day = LocalDate.now(engine.zone()); refreshTab.run(); });
+        nav.addView(prev); nav.addView(gap(this, 6)); nav.addView(today); nav.addView(gap(this, 6)); nav.addView(next);
+        nav.addView(label, weight(1));
+        if (engine.can("agenda.edit")) {
+            Button add = primary(this, "+ Appuntamento");
+            add.setOnClickListener(v -> newAppointment(null, null));
+            nav.addView(add);
+        }
+        Button req = secondary(this, "Richieste");
+        req.setOnClickListener(v -> RequestsScreen.show(this));
+        nav.addView(gap(this, 6));
+        nav.addView(req);
+        box.addView(nav);
+        FrameLayout gridHolder = new FrameLayout(this);
+        box.addView(gridHolder, new LinearLayout.LayoutParams(-1, 0, 1));
+        content.addView(box);
+        final int[] scroll = {-1, 0};
+        refreshTab = () -> {
+            int pend = engine.list("rescheduleRequests").length(), wait = engine.list("waitlist").length();
+            req.setText("Richieste " + pend + " · Attesa " + wait);
+            label.setText(capital(day.format(DAY)));
+            View old = gridHolder.getChildCount() > 0 ? gridHolder.getChildAt(0) : null;
+            if (old != null) { scroll[0] = (Integer) old.getTag(); }
+            gridHolder.removeAllViews();
+            gridHolder.addView(agendaGrid(scroll));
+        };
+        refreshTab.run();
+    }
+
+    static String capital(String s) { return s.isEmpty() ? s : Character.toUpperCase(s.charAt(0)) + s.substring(1); }
+
+    View agendaGrid(int[] scrollMemory) {
+        List<JSONObject> staff = engine.activeStaff();
+        List<JSONObject> appts = engine.appointmentsOn(day);
+        java.time.ZoneId z = engine.zone();
+        int startHour = 8, endHour = 20;
+        for (JSONObject a : appts) {
+            try {
+                ZonedDateTime s = Instant.parse(a.getString("startsAt")).atZone(z), e = Instant.parse(a.getString("endsAt")).atZone(z);
+                startHour = Math.min(startHour, s.getHour());
+                endHour = Math.max(endHour, e.getHour() + (e.getMinute() > 0 ? 1 : 0));
+            } catch (Exception ignored) {}
+        }
+        endHour = Math.min(24, endHour);
+        final float perMin = dp(this, 1.6f);
+        int timeCol = dp(this, 56), header = dp(this, 44);
+        int width = contentWidth() - timeCol - dp(this, 8);
+        int colW = Math.max(dp(this, tablet(this) ? 180 : 150), staff.isEmpty() ? width : width / staff.size());
+        int height = Math.round((endHour - startHour) * 60 * perMin);
+
+        HorizontalScrollView hs = new HorizontalScrollView(this);
+        hs.setFillViewport(true);
+        LinearLayout col = vbox(this);
+        hs.addView(col, new FrameLayout.LayoutParams(-2, -1));
+        LinearLayout head = hbox(this);
+        head.setBackgroundColor(WHITE);
+        head.addView(new View(this), lp(timeCol, header));
+        for (JSONObject s : staff) {
+            TextView t = text(this, s.optString("name"), 16, TEXT, true);
+            t.setGravity(Gravity.CENTER);
+            t.setSingleLine(true);
+            head.addView(t, lp(colW, header));
+        }
+        col.addView(head);
+        ScrollView vs = new ScrollView(this);
+        col.addView(vs, new LinearLayout.LayoutParams(-2, 0, 1));
+        FrameLayout grid = new FrameLayout(this);
+        vs.addView(grid, new FrameLayout.LayoutParams(timeCol + colW * Math.max(1, staff.size()), height + dp(this, 16)));
+        if (staff.isEmpty()) {
+            TextView t = text(this, "Nessun collaboratore attivo: aggiungili in dashboard.", 16, MUTED, false);
+            t.setPadding(dp(this, 16), dp(this, 16), 0, 0);
+            grid.addView(t);
+        }
+        for (int h = startHour; h <= endHour; h++) {
+            int y = Math.round((h - startHour) * 60 * perMin);
+            View line = new View(this); line.setBackgroundColor(LINE);
+            FrameLayout.LayoutParams p = new FrameLayout.LayoutParams(-1, 1); p.topMargin = y; grid.addView(line, p);
+            TextView t = text(this, String.format(Locale.ROOT, "%02d:00", h), 12, MUTED, false);
+            FrameLayout.LayoutParams tp = new FrameLayout.LayoutParams(timeCol, -2); tp.topMargin = y + 2; tp.leftMargin = dp(this, 6);
+            grid.addView(t, tp);
+        }
+        final int sh = startHour;
+        for (int i = 0; i < staff.size(); i++) {
+            final JSONObject s = staff.get(i);
+            View column = new View(this);
+            column.setBackgroundColor(i % 2 == 0 ? 0x08000000 : 0x00000000);
+            FrameLayout.LayoutParams cp = new FrameLayout.LayoutParams(colW, height); cp.leftMargin = timeCol + i * colW;
+            final float[] touchY = {0};
+            column.setOnTouchListener((v, ev) -> { touchY[0] = ev.getY(); return false; });
+            column.setOnClickListener(v -> {
+                if (!engine.can("agenda.edit")) return;
+                int minutes = Math.round(touchY[0] / perMin / 15f) * 15;
+                newAppointment(s.optString("id"), LocalTime.of(sh, 0).plusMinutes(Math.min(minutes, (24 - sh) * 60 - 15)));
+            });
+            grid.addView(column, cp);
+        }
+        // assenze: fasce grigie non prenotabili
+        for (JSONObject ab : engine.items("absences")) {
+            int idx = -1;
+            for (int i = 0; i < staff.size(); i++) if (staff.get(i).optString("id").equals(ab.optString("staffId"))) idx = i;
+            if (idx < 0) continue;
+            try {
+                ZonedDateTime dayStart = day.atTime(startHour, 0).atZone(z), dayEnd = day.atTime(LocalTime.MIDNIGHT).plusHours(endHour).atZone(z);
+                ZonedDateTime s0 = Instant.parse(ab.getString("startsAt")).atZone(z), e0 = Instant.parse(ab.getString("endsAt")).atZone(z);
+                if (!e0.isAfter(dayStart) || !s0.isBefore(dayEnd)) continue;
+                if (s0.isBefore(dayStart)) s0 = dayStart;
+                if (e0.isAfter(dayEnd)) e0 = dayEnd;
+                int top = Math.round(java.time.Duration.between(dayStart, s0).toMinutes() * perMin);
+                int h = Math.max(dp(this, 20), Math.round(java.time.Duration.between(s0, e0).toMinutes() * perMin));
+                TextView blk = text(this, "Assenza" + (ab.optString("reason").isEmpty() ? "" : " · " + ab.optString("reason")), 12, MUTED, false);
+                blk.setPadding(dp(this, 6), dp(this, 4), dp(this, 6), 0);
+                blk.setBackgroundColor(0x22000000);
+                FrameLayout.LayoutParams bp = new FrameLayout.LayoutParams(colW, h);
+                bp.leftMargin = timeCol + idx * colW; bp.topMargin = top;
+                grid.addView(blk, bp);
+            } catch (Exception ignored) {}
+        }
+        for (JSONObject a : appts) {
+            int idx = -1;
+            for (int i = 0; i < staff.size(); i++) if (staff.get(i).optString("id").equals(a.optString("staffId"))) idx = i;
+            if (idx < 0) continue;
+            ZonedDateTime s, e;
+            try { s = Instant.parse(a.getString("startsAt")).atZone(z); e = Instant.parse(a.getString("endsAt")).atZone(z); } catch (Exception ex) { continue; }
+            int top = Math.round(((s.getHour() - startHour) * 60 + s.getMinute()) * perMin);
+            int h = Math.max(dp(this, 28), Math.round(java.time.Duration.between(s, e).toMinutes() * perMin) - 2);
+            String status = a.optString("status");
+            int color = Labels.statusColor(status);
+            LinearLayout block = vbox(this);
+            block.setBackground(round("CANCELLED".equals(status) || "NO_SHOW".equals(status) ? 0xFFEDEEF0 : alpha(color, 40), dp(this, 8), dp(this, 2), color));
+            block.setPadding(dp(this, 8), dp(this, 4), dp(this, 6), dp(this, 4));
+            TextView t1 = text(this, s.format(HM) + "  " + a.optString("customerName", "Cliente"), 14, TEXT, true);
+            t1.setSingleLine(true);
+            TextView t2 = text(this, a.optString("serviceName") + " · " + Labels.status(status), 13, MUTED, false);
+            t2.setSingleLine(true);
+            block.addView(t1); block.addView(t2);
+            if ("CANCELLED".equals(status)) t1.setPaintFlags(t1.getPaintFlags() | android.graphics.Paint.STRIKE_THRU_TEXT_FLAG);
+            block.setOnClickListener(v -> appointmentSheet(a.optString("id")));
+            FrameLayout.LayoutParams bp = new FrameLayout.LayoutParams(colW - dp(this, 6), h);
+            bp.leftMargin = timeCol + idx * colW + dp(this, 3); bp.topMargin = top + 1;
+            grid.addView(block, bp);
+        }
+        hs.setTag(0);
+        // memoria posizione di scorrimento tra un aggiornamento e l'altro
+        int restore = scrollMemory[0] >= 0 ? scrollMemory[0] : Math.max(0, Math.round(((LocalTime.now(z).getHour() - startHour) * 60 - 30) * perMin));
+        vs.post(() -> vs.scrollTo(0, day.equals(LocalDate.now(z)) || scrollMemory[0] >= 0 ? restore : 0));
+        vs.getViewTreeObserver().addOnScrollChangedListener(() -> hs.setTag(vs.getScrollY()));
+        return hs;
+    }
+
+    // ================================================================ dettaglio appuntamento
+    void appointmentSheet(String id) { ApptSheet.show(this, id); }
+
+    LinearLayout.LayoutParams weightOrFull() {
+        LinearLayout.LayoutParams p = tablet(this) ? new LinearLayout.LayoutParams(0, -2, 1) : lp(-1, -2);
+        p.setMargins(dp(this, 3), dp(this, 6), dp(this, 3), 0);
+        return p;
+    }
+
+    Button action(String label, int color, Runnable r) { Button b = button(this, label, color, WHITE); b.setOnClickListener(v -> r.run()); return b; }
+
+    View row(String k, String v) {
+        LinearLayout r = hbox(this);
+        r.setPadding(0, dp(this, 6), 0, dp(this, 6));
+        TextView kt = text(this, k, 15, MUTED, false);
+        r.addView(kt, lp(dp(this, 130), -2));
+        TextView vt = text(this, v, 16, TEXT, false);
+        r.addView(vt, weight(1));
+        return r;
+    }
+
+    Dialog sheet() {
+        Dialog d = track(new Dialog(this));
+        d.requestWindowFeature(Window.FEATURE_NO_TITLE);
+        Window w = d.getWindow();
+        if (w != null) {
+            w.setBackgroundDrawable(new android.graphics.drawable.ColorDrawable(0));
+            d.setOnShowListener(x -> w.setLayout(Math.min(dp(this, 640), getResources().getDisplayMetrics().widthPixels), WindowManager.LayoutParams.WRAP_CONTENT));
+        }
+        return d;
+    }
+
+    void setStatus(JSONObject a, String status) {
+        try { engine.enqueue("appointment.status", new JSONObject().put("appointmentId", a.getString("id")).put("status", status)); toast(Labels.status(status)); }
+        catch (Exception e) { toast(e.getMessage()); }
+    }
+
+    // ================================================================ nuovo appuntamento
+    void newAppointment(String staffId, LocalTime time) {
+        List<JSONObject> staff = engine.activeStaff(), services = engine.activeServices();
+        if (staff.isEmpty() || services.isEmpty()) { alert("Dati mancanti", "Servono almeno un collaboratore e un servizio attivi (configurali in dashboard)."); return; }
+        Dialog d = sheet();
+        LinearLayout box = vbox(this);
+        card(this, box);
+        box.addView(text(this, "Nuovo appuntamento · " + day.format(DateTimeFormatter.ofPattern("d MMM", Locale.ITALY)), 20, TEXT, true));
+        Spinner staffSp = spinner(names(staff)), svcSp = spinner(serviceLabels(services));
+        for (int i = 0; i < staff.size(); i++) if (staff.get(i).optString("id").equals(staffId)) staffSp.setSelection(i);
+        List<String> slots = new ArrayList<>();
+        for (int m = 6 * 60; m < 23 * 60; m += 15) slots.add(String.format(Locale.ROOT, "%02d:%02d", m / 60, m % 60));
+        Spinner timeSp = spinner(slots);
+        LocalTime t0 = time != null ? time : LocalTime.of(Math.max(6, Math.min(22, LocalTime.now(engine.zone()).getHour() + 1)), 0);
+        timeSp.setSelection(Math.max(0, Math.min(slots.size() - 1, (t0.getHour() * 60 + t0.getMinute() - 360) / 15)));
+        box.addView(label("Collaboratore")); box.addView(staffSp, lp(-1, dp(this, 52)));
+        box.addView(label("Servizio")); box.addView(svcSp, lp(-1, dp(this, 52)));
+        box.addView(label("Ora di inizio")); box.addView(timeSp, lp(-1, dp(this, 52)));
+        box.addView(label("Cliente"));
+        EditText search = input(this, "Cerca cliente (nome o telefono)", InputType.TYPE_CLASS_TEXT);
+        box.addView(search, lpm(-1, -2, dp(this, 2)));
+        LinearLayout results = vbox(this);
+        box.addView(results);
+        final JSONObject[] chosen = {null};
+        TextView chosenLabel = text(this, "", 16, BRAND, true);
+        box.addView(chosenLabel);
+        CheckBox isNew = new CheckBox(this); isNew.setText("Nuovo cliente"); isNew.setTextSize(16);
+        box.addView(isNew);
+        LinearLayout newBox = vbox(this);
+        EditText nName = input(this, "Nome e cognome", InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_FLAG_CAP_WORDS);
+        EditText nPhone = input(this, "Telefono", InputType.TYPE_CLASS_PHONE);
+        EditText nEmail = input(this, "Email (facoltativa)", InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_VARIATION_EMAIL_ADDRESS);
+        newBox.addView(nName, lpm(-1, -2, dp(this, 2))); newBox.addView(nPhone, lpm(-1, -2, dp(this, 2))); newBox.addView(nEmail, lpm(-1, -2, dp(this, 2)));
+        newBox.setVisibility(View.GONE);
+        box.addView(newBox);
+        isNew.setOnCheckedChangeListener((b, c) -> { newBox.setVisibility(c ? View.VISIBLE : View.GONE); search.setEnabled(!c); if (c) { chosen[0] = null; chosenLabel.setText(""); results.removeAllViews(); } });
+        EditText notes = input(this, "Note (facoltative)", InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_FLAG_CAP_SENTENCES);
+        box.addView(notes, lpm(-1, -2, dp(this, 2)));
+        search.addTextChangedListener(watcher(q -> {
+            results.removeAllViews();
+            if (q.trim().length() < 2) return;
+            for (JSONObject c : searchCustomers(q, 6)) {
+                TextView r = text(this, c.optString("name") + "  " + c.optString("phone"), 16, TEXT, false);
+                r.setPadding(dp(this, 10), dp(this, 12), dp(this, 10), dp(this, 12));
+                r.setOnClickListener(v -> { chosen[0] = c; chosenLabel.setText("✓ " + c.optString("name")); results.removeAllViews(); });
+                results.addView(r);
+            }
+        }));
+        TextView err = text(this, "", 15, DANGER, false);
+        box.addView(err);
+        LinearLayout buttons = hbox(this);
+        Button cancel = secondary(this, "Annulla"), save = primary(this, "Salva appuntamento");
+        buttons.addView(cancel, weight(1)); buttons.addView(gap(this, 8)); buttons.addView(save, weight(2));
+        box.addView(buttons, lpm(-1, -2, dp(this, 4)));
+        cancel.setOnClickListener(v -> d.dismiss());
+        save.setOnClickListener(v -> {
+            try {
+                JSONObject st = staff.get(staffSp.getSelectedItemPosition()), svc = services.get(svcSp.getSelectedItemPosition());
+                LocalTime lt = LocalTime.parse(slots.get(timeSp.getSelectedItemPosition()));
+                Instant start = day.atTime(lt).atZone(engine.zone()).toInstant();
+                Instant end = start.plusSeconds(svc.optInt("durationMinutes", 30) * 60L);
+                JSONObject data = new JSONObject().put("appointmentId", Crypto.uuid()).put("staffId", st.getString("id")).put("serviceId", svc.getString("id")).put("startsAt", start.toString());
+                if (isNew.isChecked()) {
+                    if (nName.getText().toString().trim().isEmpty() || nPhone.getText().toString().trim().isEmpty()) { err.setText("Nome e telefono obbligatori per il nuovo cliente"); return; }
+                    JSONObject c = new JSONObject().put("name", nName.getText().toString().trim()).put("phone", nPhone.getText().toString().trim());
+                    if (!nEmail.getText().toString().trim().isEmpty()) c.put("email", nEmail.getText().toString().trim());
+                    data.put("customer", c);
+                } else if (chosen[0] != null) data.put("customerId", chosen[0].getString("id"));
+                else { err.setText("Scegli un cliente o inserisci un nuovo cliente"); return; }
+                if (!notes.getText().toString().trim().isEmpty()) data.put("notes", notes.getText().toString().trim());
+                Overlap.Slot clash = Overlap.find(slotsOf(engine.appointmentsOn(day)), st.getString("id"), start.toEpochMilli(), end.toEpochMilli(), null);
+                Runnable commit = () -> { engine.enqueue("appointment.create", data); d.dismiss(); toast("Appuntamento salvato"); };
+                if (clash != null) {
+                    JSONObject other = engine.find("appointments", clash.id);
+                    confirm("Sovrapposizione", st.optString("name") + " ha già un appuntamento in quell'orario" + (other == null ? "" : " (" + other.optString("customerName") + ")") + ". Salvare comunque?", "Salva comunque", commit);
+                } else commit.run();
+            } catch (Exception e) { err.setText(e.getMessage()); }
+        });
+        ScrollView sv = new ScrollView(this);
+        sv.addView(box);
+        d.setContentView(sv);
+        d.show();
+    }
+
+    static List<Overlap.Slot> slotsOf(List<JSONObject> appts) {
+        List<Overlap.Slot> out = new ArrayList<>();
+        for (JSONObject a : appts) {
+            try { out.add(new Overlap.Slot(a.getString("id"), a.optString("staffId"), Instant.parse(a.getString("startsAt")).toEpochMilli(), Instant.parse(a.getString("endsAt")).toEpochMilli(), a.optString("status"))); }
+            catch (Exception ignored) {}
+        }
+        return out;
+    }
+
+    List<JSONObject> searchCustomers(String q, int limit) {
+        List<JSONObject> out = new ArrayList<>();
+        String needle = q.trim().toLowerCase(Locale.ITALY), digits = q.replaceAll("[^0-9]", "");
+        JSONArray all = engine.list("customers");
+        for (int i = 0; i < all.length() && out.size() < limit; i++) {
+            JSONObject c = all.optJSONObject(i);
+            if (c == null) continue;
+            if (needle.isEmpty() || c.optString("name").toLowerCase(Locale.ITALY).contains(needle) || c.optString("email").toLowerCase(Locale.ITALY).contains(needle)
+                    || (digits.length() >= 3 && c.optString("phone").replaceAll("[^0-9]", "").contains(digits))) out.add(c);
+        }
+        return out;
+    }
+
+    TextView label(String s) { TextView t = text(this, s, 14, MUTED, false); t.setPadding(0, dp(this, 10), 0, dp(this, 2)); return t; }
+
+    Spinner spinner(List<String> items) {
+        Spinner s = new Spinner(this);
+        ArrayAdapter<String> a = new ArrayAdapter<>(this, android.R.layout.simple_spinner_item, items);
+        a.setDropDownViewResource(android.R.layout.simple_spinner_dropdown_item);
+        s.setAdapter(a);
+        s.setBackground(round(WHITE, dp(this, 10), dp(this, 1), LINE));
+        return s;
+    }
+
+    static List<String> names(List<JSONObject> l) { List<String> o = new ArrayList<>(); for (JSONObject j : l) o.add(j.optString("name")); return o; }
+
+    static List<String> serviceLabels(List<JSONObject> l) {
+        List<String> o = new ArrayList<>();
+        for (JSONObject j : l) o.add(j.optString("name") + " · " + j.optInt("durationMinutes") + " min · " + Money.fmt(j.optString("price")));
+        return o;
+    }
+
+    interface Text { void changed(String s); }
+
+    static TextWatcher watcher(Text t) {
+        return new TextWatcher() {
+            public void beforeTextChanged(CharSequence s, int a, int b, int c) {}
+            public void onTextChanged(CharSequence s, int a, int b, int c) {}
+            public void afterTextChanged(Editable e) { t.changed(e.toString()); }
+        };
+    }
+
+    // ================================================================ cassa
+    void incassa(String appointmentId) {
+        JSONObject a = engine.find("appointments", appointmentId);
+        if (a == null || !engine.can("cassa.incassa")) return;
+        BigDecimal residual = Money.of(a.optString("total")).subtract(Money.of(a.optString("amountPaid")));
+        Dialog d = sheet();
+        LinearLayout box = vbox(this);
+        card(this, box);
+        box.addView(text(this, "Incassa · " + a.optString("customerName"), 20, TEXT, true));
+        box.addView(text(this, a.optString("serviceName") + " · residuo " + Money.fmt(residual), 15, MUTED, false));
+        box.addView(label("Importo (€)"));
+        EditText amount = input(this, "0,00", InputType.TYPE_CLASS_NUMBER | InputType.TYPE_NUMBER_FLAG_DECIMAL);
+        amount.setText(Money.str(residual).replace('.', ','));
+        amount.setTextSize(26);
+        box.addView(amount, lp(-1, -2));
+        box.addView(label("Metodo"));
+        RadioGroup methods = new RadioGroup(this);
+        methods.setOrientation(LinearLayout.HORIZONTAL);
+        String[] codes = {"CASH", "CARD", "TRANSFER", "OTHER"};
+        for (int i = 0; i < codes.length; i++) {
+            RadioButton r = new RadioButton(this); r.setText(Labels.method(codes[i])); r.setTextSize(17); r.setId(1000 + i);
+            r.setPadding(0, dp(this, 10), dp(this, 18), dp(this, 10));
+            methods.addView(r);
+        }
+        methods.check(1000);
+        box.addView(methods);
+        CheckBox fiscal = new CheckBox(this);
+        fiscal.setTextSize(16);
+        String unavailable = engine.fiscalUnavailableReason();
+        boolean fiscalAllowed = engine.can("cassa.fiscale") && unavailable == null;
+        fiscal.setText(fiscalAllowed ? "Emetti scontrino (" + engine.fiscalModel().replace("AXON_", "Axon ") + ")" : "Scontrino non disponibile: " + (unavailable != null ? unavailable : "permesso cassa.fiscale mancante"));
+        fiscal.setChecked(fiscalAllowed);
+        fiscal.setEnabled(fiscalAllowed);
+        methods.setOnCheckedChangeListener((g, id) -> { boolean ok = fiscalAllowed && (id == 1000 || id == 1001); fiscal.setEnabled(ok); fiscal.setChecked(ok); });
+        box.addView(fiscal);
+        TextView err = text(this, "", 15, DANGER, false);
+        box.addView(err);
+        LinearLayout buttons = hbox(this);
+        Button cancel = secondary(this, "Annulla"), ok = primary(this, "Registra incasso");
+        buttons.addView(cancel, weight(1)); buttons.addView(gap(this, 8)); buttons.addView(ok, weight(2));
+        box.addView(buttons, lpm(-1, -2, dp(this, 4)));
+        cancel.setOnClickListener(v -> d.dismiss());
+        ok.setOnClickListener(v -> {
+            BigDecimal value;
+            try { value = new BigDecimal(amount.getText().toString().trim().replace(',', '.')).setScale(2, java.math.RoundingMode.UNNECESSARY); }
+            catch (Exception e) { err.setText("Importo non valido"); return; }
+            if (value.signum() <= 0) { err.setText("Importo non valido"); return; }
+            String method = codes[methods.getCheckedRadioButtonId() - 1000];
+            boolean emit = fiscal.isChecked() && fiscal.isEnabled();
+            Runnable record = () -> {
+                try {
+                    engine.enqueue("payment.record", new JSONObject().put("appointmentId", appointmentId).put("amount", Money.str(value)).put("method", method));
+                } catch (Exception e) { toast(e.getMessage()); return; }
+                d.dismiss();
+                if (emit) emitReceipt(appointmentId, a.optString("serviceName"), value, method);
+                else toast("Incasso registrato: " + Money.fmt(value));
+            };
+            if (value.compareTo(residual) > 0) confirm("Importo superiore al residuo", "Registrare " + Money.fmt(value) + " (residuo " + Money.fmt(residual) + ")?", "Registra", record);
+            else record.run();
+        });
+        ScrollView sv = new ScrollView(this);
+        sv.addView(box);
+        d.setContentView(sv);
+        d.show();
+    }
+
+    @SuppressWarnings("deprecation")
+    void emitReceipt(String appointmentId, String description, BigDecimal amount, String method) {
+        ProgressDialog p = new ProgressDialog(this);
+        p.setMessage("Emissione scontrino in corso… non spegnere il registratore");
+        p.setCancelable(false);
+        track(p).show();
+        engine.emitReceipt(appointmentId, description, amount, method, (e, error) -> {
+            p.dismiss();
+            if (error != null) { alert("Scontrino non emesso", error.getMessage() + "\n\nL'incasso è stato registrato."); return; }
+            switch (e.state) {
+                case FiscalJournal.EMITTED: toast("Scontrino emesso n. " + e.documentNumber); break;
+                case FiscalJournal.NOT_SENT: alert("Scontrino non emesso", e.detail + "\n\nNessun comando di vendita è stato inviato: puoi riprovare da Cassa / Fiscale dopo aver risolto. L'incasso è stato registrato."); break;
+                default: alert("ESITO INCERTO", "Lo scontrino potrebbe essere stato emesso.\n\n" + e.detail + "\n\nNON RIPETERE l'operazione: controlla il registratore e indica l'esito in Cassa / Fiscale › Registro.");
+            }
+        });
+    }
+
+    void sospesiTab() {
+        ScrollView sv = new ScrollView(this);
+        LinearLayout list = vbox(this);
+        list.setPadding(dp(this, 16), dp(this, 12), dp(this, 16), dp(this, 12));
+        sv.addView(list);
+        content.addView(sv);
+        refreshTab = () -> {
+            list.removeAllViews();
+            list.addView(text(this, "Sospesi (completati non saldati)", 20, TEXT, true));
+            JSONArray all = engine.list("appointments");
+            java.time.ZoneId z = engine.zone();
+            int n = 0;
+            for (int i = 0; i < all.length(); i++) {
+                JSONObject a = all.optJSONObject(i);
+                if (a == null || !"COMPLETED".equals(a.optString("status"))) continue;
+                BigDecimal residual = Money.of(a.optString("total")).subtract(Money.of(a.optString("amountPaid")));
+                if (residual.signum() <= 0) continue;
+                n++;
+                LinearLayout r = hbox(this);
+                card(this, r);
+                LinearLayout info = vbox(this);
+                String when = "";
+                try { when = Instant.parse(a.getString("startsAt")).atZone(z).format(DateTimeFormatter.ofPattern("d MMM HH:mm", Locale.ITALY)); } catch (Exception ignored) {}
+                info.addView(text(this, a.optString("customerName"), 17, TEXT, true));
+                info.addView(text(this, when + " · " + a.optString("serviceName") + " · pagato " + Money.fmt(a.optString("amountPaid")) + " su " + Money.fmt(a.optString("total")), 14, MUTED, false));
+                r.addView(info, weight(1));
+                Button b = primary(this, "Incassa " + Money.fmt(residual));
+                b.setOnClickListener(v -> incassa(a.optString("id")));
+                r.addView(b);
+                list.addView(r, lpm(-1, -2, dp(this, 4)));
+            }
+            if (n == 0) list.addView(text(this, "Nessun sospeso.", 16, MUTED, false));
+        };
+        refreshTab.run();
+    }
+
+    // ================================================================ clienti
+    void clientiTab() {
+        LinearLayout box = vbox(this);
+        box.setPadding(dp(this, 16), dp(this, 12), dp(this, 16), 0);
+        EditText search = input(this, "Cerca per nome, telefono o email", InputType.TYPE_CLASS_TEXT);
+        box.addView(search, lp(-1, -2));
+        ScrollView sv = new ScrollView(this);
+        LinearLayout list = vbox(this);
+        sv.addView(list);
+        box.addView(sv, new LinearLayout.LayoutParams(-1, 0, 1));
+        content.addView(box);
+        refreshTab = () -> {
+            list.removeAllViews();
+            List<JSONObject> found = searchCustomers(search.getText().toString(), 200);
+            for (JSONObject c : found) {
+                LinearLayout r = hbox(this);
+                card(this, r);
+                LinearLayout info = vbox(this);
+                info.addView(text(this, c.optString("name"), 17, TEXT, true));
+                info.addView(text(this, c.optString("phone") + (c.optString("email").isEmpty() ? "" : " · " + c.optString("email")), 14, MUTED, false));
+                r.addView(info, weight(1));
+                r.addView(text(this, c.optInt("points") + " pt", 15, BRAND, true));
+                r.setOnClickListener(v -> customerSheet(c));
+                list.addView(r, lpm(-1, -2, dp(this, 4)));
+            }
+            if (found.isEmpty()) list.addView(text(this, "Nessun cliente trovato.", 16, MUTED, false));
+        };
+        search.addTextChangedListener(watcher(q -> refreshTab.run()));
+        refreshTab.run();
+    }
+
+    void customerSheet(JSONObject c) { CustomerScreens.detail(this, c.optString("id")); }
+
+    // ================================================================ fiscale
+    void fiscaleTab() {
+        ScrollView sv = new ScrollView(this);
+        LinearLayout box = vbox(this);
+        box.setPadding(dp(this, 16), dp(this, 12), dp(this, 16), dp(this, 24));
+        sv.addView(box);
+        content.addView(sv);
+        refreshTab = () -> {
+            // non ricostruire mentre l'amministratore sta modificando le impostazioni
+            if (box.findFocus() instanceof EditText) return;
+            box.removeAllViews();
+            box.addView(text(this, "Registratore telematico", 20, TEXT, true));
+            LinearLayout info = vbox(this);
+            card(this, info);
+            JSONObject f = engine.fiscalConfig();
+            String model = engine.fiscalModel();
+            info.addView(row("Modello", model == null ? "Non configurato" : model.equals("AXON_DADO") ? "Axon Dado RT (G100, rete)" : model.equals("AXON_DCR13") ? "Axon DCR13/C80 integrata" : model));
+            if ("AXON_DADO".equals(model)) info.addView(row("Indirizzo", f.optString("host") + ":" + f.optInt("port", 80)));
+            info.addView(row("Reparto IVA", String.valueOf(engine.department()) + " (vatCode " + (f == null ? "" : f.optString("vatCode")) + ")"));
+            info.addView(row("Verificato", f != null && f.optBoolean("verified") ? "Sì" : "No"));
+            String reason = engine.fiscalUnavailableReason();
+            if (reason != null) info.addView(text(this, reason, 15, DANGER, false));
+            box.addView(info, lpm(-1, -2, dp(this, 4)));
+            if (engine.isAdmin()) {
+                LinearLayout local = vbox(this);
+                card(this, local);
+                local.addView(text(this, "Impostazioni locali di questa postazione", 16, TEXT, true));
+                EditText cash = numberField(local, "Totalizzatore contanti (1-20)", engine.localInt("fiscal_cash_index", 1));
+                EditText card = numberField(local, "Totalizzatore carta/POS (1-20)", engine.localInt("fiscal_card_index", 2));
+                EditText dept = numberField(local, "Reparto (0 = usa vatCode della dashboard)", engine.localInt("fiscal_department", 0));
+                Button save = secondary(this, "Salva impostazioni");
+                save.setOnClickListener(v -> {
+                    try {
+                        int c1 = Integer.parseInt(cash.getText().toString()), c2 = Integer.parseInt(card.getText().toString()), dp = Integer.parseInt(dept.getText().toString());
+                        if (c1 < 1 || c1 > 20 || c2 < 1 || c2 > 20 || dp < 0 || dp > 99) throw new Exception();
+                        engine.setLocalInt("fiscal_cash_index", c1); engine.setLocalInt("fiscal_card_index", c2); engine.setLocalInt("fiscal_department", dp);
+                        toast("Impostazioni salvate");
+                    } catch (Exception e) { toast("Valori non validi"); }
+                });
+                local.addView(save, lpm(-1, -2, dp(this, 4)));
+                Button test = primary(this, "Test connessione");
+                test.setOnClickListener(v -> {
+                    test.setEnabled(false); test.setText("Verifica in corso…");
+                    engine.testFiscal((r, e) -> { test.setEnabled(true); test.setText("Test connessione"); alert("Test registratore", e != null ? "Non raggiungibile: " + e.getMessage() : r); });
+                });
+                local.addView(test, lpm(-1, -2, dp(this, 4)));
+                box.addView(local, lpm(-1, -2, dp(this, 4)));
+            }
+            box.addView(text(this, "Registro scontrini di questa postazione", 18, TEXT, true));
+            List<FiscalJournal.Entry> entries = engine.db.all();
+            if (entries.isEmpty()) box.addView(text(this, "Nessuna emissione.", 15, MUTED, false));
+            DateTimeFormatter fmt = DateTimeFormatter.ofPattern("d MMM HH:mm", Locale.ITALY);
+            for (FiscalJournal.Entry e : entries.subList(0, Math.min(100, entries.size()))) {
+                LinearLayout r = vbox(this);
+                card(this, r);
+                boolean review = FiscalJournal.needsReview(e);
+                if (review) r.setBackground(round(0xFFFFF3E0, dp(this, 12), dp(this, 2), 0xFFE65100));
+                r.addView(text(this, Instant.ofEpochMilli(e.createdAt).atZone(engine.zone()).format(fmt) + " · " + Money.fmt(e.amount) + " · " + Labels.method(e.method == null ? "" : e.method), 16, TEXT, true));
+                r.addView(text(this, Labels.fiscalState(e.state) + (e.documentNumber == null ? "" : " · n. " + e.documentNumber), 15, review ? 0xFFE65100 : MUTED, review));
+                if (e.detail != null && !e.detail.isEmpty()) r.addView(text(this, e.detail, 13, MUTED, false));
+                if (review && engine.can("cassa.fiscale")) {
+                    LinearLayout bs = hbox(this);
+                    Button yes = secondary(this, "È stato emesso"), no = secondary(this, "Non è stato emesso");
+                    yes.setOnClickListener(v -> {
+                        EditText num = input(this, "Numero documento (es. 0012-0034)", InputType.TYPE_CLASS_TEXT);
+                        track(new AlertDialog.Builder(this).setTitle("Scontrino emesso").setMessage("Verificato sul registratore (giornale elettronico) che lo scontrino è stato emesso?")
+                                .setView(num).setNegativeButton("Indietro", null)
+                                .setPositiveButton("Confermo", (dd, w) -> engine.reviewFiscal(e.id, true, num.getText().toString().trim(), (x, err) -> { if (err != null) toast(err.getMessage()); refreshTab.run(); })).show());
+                    });
+                    no.setOnClickListener(v -> confirm("Scontrino non emesso", "Verificato sul registratore che lo scontrino NON è stato emesso? Potrai emetterne uno nuovo.", "Confermo",
+                            () -> engine.reviewFiscal(e.id, false, null, (x, err) -> { if (err != null) toast(err.getMessage()); refreshTab.run(); })));
+                    bs.addView(yes, weight(1)); bs.addView(gap(this, 8)); bs.addView(no, weight(1));
+                    r.addView(bs, lpm(-1, -2, dp(this, 2)));
+                }
+                if (FiscalJournal.NOT_SENT.equals(e.state) || FiscalJournal.VERIFIED_NOT_EMITTED.equals(e.state)) {
+                    JSONObject a = e.appointmentId == null ? null : engine.find("appointments", e.appointmentId);
+                    if (a != null && engine.can("cassa.fiscale") && engine.fiscalUnavailableReason() == null) {
+                        Button retry = secondary(this, "Emetti di nuovo");
+                        retry.setOnClickListener(v -> confirm("Nuova emissione", "Emettere uno scontrino di " + Money.fmt(e.amount) + "?", "Emetti",
+                                () -> emitReceipt(e.appointmentId, a.optString("serviceName"), Money.of(e.amount), e.method)));
+                        r.addView(retry, lpm(-1, -2, dp(this, 2)));
+                    }
+                }
+                box.addView(r, lpm(-1, -2, dp(this, 4)));
+            }
+            box.addView(text(this, "Postazione: " + engine.db.get("device_name") + " · " + engine.deviceId() + " · v" + BuildConfig.VERSION_NAME, 12, MUTED, false));
+        };
+        refreshTab.run();
+    }
+
+    EditText numberField(LinearLayout parent, String label, int value) {
+        parent.addView(label(label));
+        EditText e = input(this, label, InputType.TYPE_CLASS_NUMBER);
+        e.setText(String.valueOf(value));
+        parent.addView(e, lp(-1, -2));
+        return e;
+    }
+}

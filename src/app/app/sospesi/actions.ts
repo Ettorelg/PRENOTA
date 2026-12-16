@@ -1,4 +1,17 @@
 "use server";
-import { and, eq, sql } from "drizzle-orm"; import { revalidatePath } from "next/cache"; import { z } from "zod";
-import { db } from "@/db/client"; import { appointmentAdditionalServices, appointmentEvents, appointmentPayments, appointmentProducts, appointments } from "@/db/schema"; import { requireBusinessContext } from "@/lib/business-context"; import { ensureAdditionalServicesSchema } from "@/lib/ensure-additional-services-schema"; import { ensureInventorySchema } from "@/lib/ensure-inventory-schema"; import { ensurePaymentSchema } from "@/lib/ensure-payment-schema";
-export async function recordPayment(formData:FormData){const c=await requireBusinessContext();if(c.role!=="OWNER")throw Error("Operazione riservata al titolare.");const i=z.object({id:z.string().uuid(),amount:z.coerce.number().positive(),method:z.enum(["CASH","CARD","TRANSFER","OTHER"]),note:z.string().trim().max(300).optional()}).parse(Object.fromEntries(formData));await Promise.all([ensurePaymentSchema(),ensureInventorySchema(),ensureAdditionalServicesSchema()]);await db.transaction(async tx=>{const[a]=await tx.select({price:appointments.price,amountPaid:appointments.amountPaid}).from(appointments).where(and(eq(appointments.id,i.id),eq(appointments.businessId,c.businessId),eq(appointments.status,"COMPLETED"))).limit(1);if(!a)throw Error("Prenotazione non disponibile.");const[e]=await tx.select({total:sql<string>`coalesce(sum(${appointmentAdditionalServices.price}::numeric),0)`}).from(appointmentAdditionalServices).where(eq(appointmentAdditionalServices.appointmentId,i.id));const[p]=await tx.select({total:sql<string>`coalesce(sum(${appointmentProducts.quantity}*${appointmentProducts.unitPrice}),0)`}).from(appointmentProducts).where(eq(appointmentProducts.appointmentId,i.id));const total=Number(a.price)+Number(e?.total||0)+Number(p?.total||0),paid=Number(a.amountPaid||0),balance=Math.max(0,total-paid);if(i.amount>balance+.001)throw Error(`L’importo supera il residuo di € ${balance.toFixed(2)}.`);const next=paid+i.amount,status=next+.001>=total?"PAID":"PARTIALLY_PAID";await tx.insert(appointmentPayments).values({businessId:c.businessId,appointmentId:i.id,amount:i.amount.toFixed(2),method:i.method,note:i.note||null,actorId:c.user.id});await tx.update(appointments).set({amountPaid:next.toFixed(2),paymentStatus:status,paidAt:status==="PAID"?new Date():null,updatedAt:new Date()}).where(eq(appointments.id,i.id));await tx.insert(appointmentEvents).values({appointmentId:i.id,businessId:c.businessId,type:status==="PAID"?"PAYMENT_SETTLED":"PAYMENT_RECORDED",actorId:c.user.id,note:`Incasso € ${i.amount.toFixed(2)} · ${i.method}${i.note?` · ${i.note}`:""}`});});revalidatePath("/app/sospesi");revalidatePath("/app/agenda");revalidatePath("/app/customers");}
+import { revalidatePath } from "next/cache";
+import { z } from "zod";
+import { dashboardActor } from "@/lib/dashboard-actor";
+import { ensureAdditionalServicesSchema } from "@/lib/ensure-additional-services-schema";
+import { ensureInventorySchema } from "@/lib/ensure-inventory-schema";
+import { ensurePaymentSchema } from "@/lib/ensure-payment-schema";
+import { recordAppointmentPayment } from "@/modules/appointments/application/status";
+
+export async function recordPayment(formData: FormData) {
+  const { context, actor } = await dashboardActor();
+  if (context.role !== "OWNER") throw Error("Operazione riservata al titolare.");
+  const i = z.object({ id: z.string().uuid(), amount: z.coerce.number().positive(), method: z.enum(["CASH", "CARD", "TRANSFER", "OTHER"]), note: z.string().trim().max(300).optional() }).parse(Object.fromEntries(formData));
+  await Promise.all([ensurePaymentSchema(), ensureInventorySchema(), ensureAdditionalServicesSchema()]);
+  await recordAppointmentPayment(actor, { appointmentId: i.id, amount: i.amount, method: i.method, note: i.note || null });
+  revalidatePath("/app/sospesi"); revalidatePath("/app/agenda"); revalidatePath("/app/customers");
+}

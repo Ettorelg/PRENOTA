@@ -1,0 +1,289 @@
+package it.alphaprenota.postazione;
+
+import android.app.Application;
+
+import org.json.JSONArray;
+import org.json.JSONObject;
+import org.junit.After;
+import org.junit.Assume;
+import org.junit.Before;
+import org.junit.Test;
+import org.junit.runner.RunWith;
+import org.robolectric.RobolectricTestRunner;
+import org.robolectric.RuntimeEnvironment;
+import org.robolectric.annotation.Config;
+
+import java.security.MessageDigest;
+import java.sql.Connection;
+import java.sql.DriverManager;
+import java.sql.PreparedStatement;
+import java.sql.ResultSet;
+import java.time.Instant;
+import java.time.LocalDate;
+import java.time.ZoneId;
+import java.util.List;
+
+import static org.junit.Assert.*;
+
+/**
+ * Integrazione reale Engine/Db/Api contro il server locale (opt-in):
+ * POSTAZIONE_IT_URL=http://localhost:3178 ./gradlew testDebugUnitTest
+ * Prepara codice di attivazione e operatori direttamente in Postgres (POSTAZIONE_IT_DB).
+ */
+@RunWith(RobolectricTestRunner.class)
+@Config(sdk = 34)
+public class ServerIntegrationTest {
+    static final String PIN = "246810";
+    String url;
+    Connection pg;
+    String businessId, adminId, limitedId, tag;
+    Engine engine;
+    FakeSealer sealer;
+
+    static String prop(String k) { String v = System.getProperty(k); return v == null || v.isEmpty() ? System.getenv(k) : v; }
+
+    @Before public void setUp() throws Exception {
+        url = prop("POSTAZIONE_IT_URL");
+        Assume.assumeTrue("POSTAZIONE_IT_URL non impostato: test di integrazione saltato", url != null && !url.isEmpty());
+        String dbUrl = prop("POSTAZIONE_IT_DB");
+        if (dbUrl == null || dbUrl.isEmpty()) dbUrl = "postgresql://beauty@localhost:5432/beauty";
+        // postgresql://user@host:port/db → jdbc
+        java.net.URI u = new java.net.URI(dbUrl);
+        String user = u.getUserInfo() == null ? "beauty" : u.getUserInfo().split(":")[0];
+        pg = DriverManager.getConnection("jdbc:postgresql://" + u.getHost() + ":" + (u.getPort() < 0 ? 5432 : u.getPort()) + u.getPath(), user, "");
+        try (ResultSet r = pg.createStatement().executeQuery("select id from businesses where slug='demo'")) { assertTrue("business demo", r.next()); businessId = r.getString(1); }
+        tag = Long.toHexString(System.nanoTime()).substring(4);
+        adminId = operator("IT Admin " + tag, "[]", true);
+        limitedId = operator("IT Limitato " + tag, "[\"agenda.view\",\"agenda.edit\"]", false);
+        sealer = new FakeSealer();
+        SecureStore.impl = sealer;
+        Engine.resetForTests();
+        engine = Engine.get((Application) RuntimeEnvironment.getApplication());
+        engine.autoFlush = false;
+    }
+
+    @After public void tearDown() throws Exception {
+        if (pg != null) {
+            try (PreparedStatement s = pg.prepareStatement("update station_operators set active=false where name like ?")) { s.setString(1, "IT % " + tag); s.executeUpdate(); }
+            pg.close();
+        }
+        Engine.resetForTests();
+    }
+
+    String operator(String name, String perms, boolean admin) throws Exception {
+        byte[] salt = Crypto.random(16);
+        String hash = java.util.Base64.getEncoder().encodeToString(Crypto.pbkdf2(PIN, salt, 210000));
+        try (PreparedStatement s = pg.prepareStatement("insert into station_operators(business_id,name,pin_salt,pin_hash,iterations,permissions,admin) values(?::uuid,?,?,?,210000,?,?) returning id")) {
+            s.setString(1, businessId); s.setString(2, name); s.setString(3, java.util.Base64.getEncoder().encodeToString(salt)); s.setString(4, hash); s.setString(5, perms); s.setBoolean(6, admin);
+            try (ResultSet r = s.executeQuery()) { r.next(); return r.getString(1); }
+        }
+    }
+
+    String activationCode() throws Exception {
+        String code = "IT" + tag.toUpperCase(java.util.Locale.ROOT).substring(0, 4) + "-" + Long.toString(System.nanoTime() % 10000);
+        String normalized = code.replace("-", "").toUpperCase(java.util.Locale.ROOT);
+        String hash = Crypto.hex(MessageDigest.getInstance("SHA-256").digest(normalized.getBytes("UTF-8")));
+        try (PreparedStatement s = pg.prepareStatement("insert into station_activation_codes(business_id,code_hash,expires_at) values(?::uuid,?,now()+interval '10 minutes')")) {
+            s.setString(1, businessId); s.setString(2, hash); s.executeUpdate();
+        }
+        return code;
+    }
+
+    JSONObject j(Object... kv) throws Exception { JSONObject o = new JSONObject(); for (int i = 0; i < kv.length; i += 2) o.put((String) kv[i], kv[i + 1]); return o; }
+
+    void activateAndLogin(String operatorId) throws Exception {
+        engine.activateBlocking(url, activationCode(), "Robolectric IT " + tag);
+        assertTrue(engine.activated());
+        assertTrue("lease verificato", engine.leaseValid());
+        assertNull("sync", engine.syncBlocking());
+        JSONObject op = engine.find("operators", operatorId);
+        assertNotNull("operatore sincronizzato", op);
+        assertEquals(210000, op.getInt("iterations"));
+        assertFalse("PIN errato", Crypto.verifyPin("000000", op.getString("pinSalt"), op.getString("pinHash"), op.getInt("iterations")));
+        assertTrue("PIN corretto", Crypto.verifyPin(PIN, op.getString("pinSalt"), op.getString("pinHash"), op.getInt("iterations")));
+        engine.login(op);
+    }
+
+    /** Invia la coda e verifica che ogni operazione indicata sia stata accettata. */
+    void flushOk(String... ids) throws Exception {
+        Outbox.Result r = engine.flushBlocking();
+        for (String id : ids) {
+            JSONObject x = engine.opResult(id);
+            assertNotNull("esito per " + id, x);
+            assertTrue("operazione rifiutata: " + x, x.optBoolean("ok"));
+        }
+        assertEquals("errori: " + r.errors, 0, r.failed);
+    }
+
+    String rome(LocalDate d, String hhmm) { return d.atTime(java.time.LocalTime.parse(hhmm)).atZone(engine.zone()).toInstant().toString(); }
+
+    @Test public void fullStationFlow() throws Exception {
+        activateAndLogin(adminId);
+
+        // ---- sync v2: tutti i campi
+        JSONObject snap = engine.snapshot();
+        assertEquals(2, snap.getInt("apiVersion"));
+        for (String k : new String[]{"services", "serviceCategories", "staff", "staffServices", "workingHours", "absences", "serviceOccurrences", "operators", "customers", "appointments", "rescheduleRequests", "waitlist"})
+            assertNotNull("sync." + k, snap.optJSONArray(k));
+        assertNotNull(snap.getJSONObject("inventory").optJSONArray("products"));
+        assertNotNull(snap.getJSONObject("fidelity").optJSONArray("rules"));
+        assertTrue(snap.has("fiscal"));
+        assertNotNull(snap.getJSONObject("business").getString("timezone"));
+        assertTrue(engine.can("magazzino") && engine.can("report.view") && engine.can("chiusure") && engine.can("clienti.edit"));
+
+        // ---- admin: catalogo, staff, turni, magazzino (accodati offline-first, poi inviati in ordine)
+        String C = Crypto.uuid(), S1 = Crypto.uuid(), S2 = Crypto.uuid(), T = Crypto.uuid(), IC = Crypto.uuid(), P = Crypto.uuid();
+        String[] ids = {
+                engine.enqueue("category.create", j("categoryId", C, "name", "IT " + tag)),
+                engine.enqueue("service.create", j("serviceId", S1, "categoryId", C, "name", "IT Piega " + tag, "durationMinutes", 30, "price", "20.00")),
+                engine.enqueue("service.create", j("serviceId", S2, "categoryId", C, "name", "IT Maschera " + tag, "durationMinutes", 15, "price", "10.00")),
+                engine.enqueue("staff.create", j("staffId", T, "name", "IT Operatore " + tag, "title", "Stilista")),
+                engine.enqueue("staff.service.assign", j("staffId", T, "serviceId", S1)),
+                engine.enqueue("staff.service.assign", j("staffId", T, "serviceId", S2)),
+                engine.enqueue("product.category.create", j("categoryId", IC, "name", "IT Cat " + tag)),
+                engine.enqueue("product.create", j("productId", P, "categoryId", IC, "name", "IT Shampoo " + tag, "sku", "IT-" + tag, "price", "12.50", "stock", 5, "minimum", 1)),
+        };
+        String[] hoursIds = new String[7];
+        for (int wd = 0; wd < 7; wd++) hoursIds[wd] = engine.enqueue("hours.set", j("staffId", T, "weekday", wd, "shifts", new JSONArray().put(j("start", "08:00", "end", "13:00")).put(j("start", "13:00", "end", "20:00"))));
+        assertEquals(15, engine.pendingOps());
+        assertNotNull("anteprima locale staff", engine.find("staff", T));
+        assertTrue(engine.staffDoes(T, S1));
+        flushOk(ids);
+        flushOk(hoursIds);
+        assertEquals(0, engine.pendingOps());
+        assertNull(engine.syncBlocking());
+        assertEquals("IT Piega " + tag, engine.find("services", S1).getString("name"));
+        assertEquals(14, countHours(T));
+
+        // ---- appuntamento + aggiuntivo + articoli
+        LocalDate day = LocalDate.now(engine.zone()).plusDays(8);
+        String A1 = Crypto.uuid(), phone = "39" + (100000000 + (long) (Math.random() * 899999999));
+        String create = engine.enqueue("appointment.create", j("appointmentId", A1, "staffId", T, "serviceId", S1, "startsAt", rome(day, "10:00"),
+                "customer", j("name", "IT Cliente " + tag, "phone", phone, "email", "it-" + tag + "@example.test")));
+        assertTrue("anteprima locale", engine.find("appointments", A1).optBoolean("local"));
+        flushOk(create);
+        String customerId = engine.opResult(create).getJSONObject("result").getString("customerId");
+        String X = Crypto.uuid(), L1 = Crypto.uuid();
+        String e1 = engine.enqueue("appointment.extra.add", j("appointmentId", A1, "extraId", X, "serviceId", S2, "durationMinutes", 15, "price", "10.00"));
+        String p1 = engine.enqueue("appointment.product.add", j("appointmentId", A1, "lineId", L1, "productId", P, "quantity", 2));
+        String p2 = engine.enqueue("appointment.product.add", j("appointmentId", A1, "lineId", Crypto.uuid(), "description", "Fiala", "quantity", 1, "unitPrice", "3.50"));
+        assertEquals("totale locale", "58.50", engine.find("appointments", A1).getString("total"));
+        flushOk(e1, p1, p2);
+        assertNull(engine.syncBlocking());
+        JSONObject a1 = engine.find("appointments", A1);
+        assertEquals("totale server = prezzo+aggiuntivi+articoli", "58.50", Money.str(Money.of(a1.getString("total"))));
+        assertEquals(1, a1.getJSONArray("extras").length());
+        assertEquals(2, a1.getJSONArray("products").length());
+        assertEquals(45, a1.getInt("durationMinutes"));
+        assertFalse(a1.optBoolean("local"));
+        assertEquals(3, LocalApply.findProduct(engine.snapshot(), P).getInt("stock"));
+
+        // ---- disponibilità + spostamento con expectedVersion + conflitto di versione
+        JSONObject avail = engine.getBlocking("/api/postazioni/disponibilita?serviceId=" + S1 + "&date=" + day + "&staffId=" + T + "&durationMinutes=45");
+        assertTrue("orari liberi", avail.getJSONArray("slots").length() > 0);
+        String r1 = engine.enqueue("appointment.reschedule", j("appointmentId", A1, "startsAt", rome(day, "11:00"), "staffId", T, "expectedVersion", a1.getInt("version")));
+        flushOk(r1);
+        assertNull(engine.syncBlocking());
+        assertEquals(Instant.parse(rome(day, "11:00")), Instant.parse(engine.find("appointments", A1).getString("startsAt")));
+        engine.takeOperationErrors();
+        engine.enqueue("appointment.price", j("appointmentId", A1, "price", "25", "expectedVersion", 0));
+        Outbox.Result conflict = engine.flushBlocking();
+        assertEquals(1, conflict.failed);
+        List<String> errors = engine.takeOperationErrors();
+        assertTrue("errore versione: " + errors, errors.get(0).contains("modificato"));
+
+        // ---- incasso (completa) e stati
+        String pay = engine.enqueue("payment.record", j("appointmentId", A1, "amount", "20.00", "method", "CASH"));
+        flushOk(pay);
+        JSONObject payRes = engine.opResult(pay).getJSONObject("result");
+        assertEquals("PARTIALLY_PAID", payRes.getString("paymentStatus"));
+        String A2 = Crypto.uuid();
+        String c2 = engine.enqueue("appointment.create", j("appointmentId", A2, "staffId", T, "serviceId", S1, "startsAt", rome(day, "14:00"), "customerId", customerId));
+        String st = engine.enqueue("appointment.status", j("appointmentId", A2, "status", "ARRIVED"));
+        flushOk(c2, st);
+        assertNull(engine.syncBlocking());
+        assertEquals("COMPLETED", engine.find("appointments", A1).getString("status"));
+        assertEquals("20.00", Money.str(Money.of(engine.find("appointments", A1).getString("amountPaid"))));
+        assertEquals("ARRIVED", engine.find("appointments", A2).getString("status"));
+        long from = LocalDate.now(engine.zone()).atStartOfDay(engine.zone()).toInstant().toEpochMilli();
+        assertEquals("incasso nel registro della postazione", 1, engine.db.payments(from, from + 86_400_000L).size());
+
+        // ---- assenza con conflitti → conferma → nuovo invio con force:true (nuovo id operazione)
+        JSONObject abs = j("absenceId", Crypto.uuid(), "staffId", T, "startsAt", rome(day, "13:30"), "endsAt", rome(day, "16:00"), "force", false, "reason", "IT");
+        JSONObject res = engine.submitBlocking("staff.absence.add", abs);
+        assertFalse(res.optBoolean("ok"));
+        assertFalse(res.optBoolean("retry"));
+        JSONArray conflicts = res.getJSONObject("result").getJSONArray("conflicts");
+        assertEquals(A2, conflicts.getJSONObject(0).getString("appointmentId"));
+        JSONObject forced = engine.submitBlocking("staff.absence.add", new JSONObject(abs.toString()).put("force", true));
+        assertTrue("assenza forzata: " + forced, forced.optBoolean("ok"));
+        assertNull(engine.syncBlocking());
+        assertNotNull(engine.find("absences", abs.getString("absenceId")));
+
+        // ---- magazzino
+        String m1 = engine.enqueue("stock.move", j("productId", P, "reason", "CARICO", "quantity", 4));
+        String m2 = engine.enqueue("stock.move", j("productId", P, "reason", "RETTIFICA", "quantity", 2, "note", "inventario IT"));
+        flushOk(m1, m2);
+        assertEquals(7, engine.opResult(m1).getJSONObject("result").getInt("stock"));
+        assertEquals(2, engine.opResult(m2).getJSONObject("result").getInt("stock"));
+
+        // ---- offline: la coda resta ordinata e si svuota al ritorno della rete
+        String good = engine.baseUrl();
+        engine.db.put("base_url", "http://127.0.0.1:9");
+        String u1 = engine.enqueue("customer.update", j("customerId", customerId, "name", "IT Cliente Rinominato " + tag));
+        String u2 = engine.enqueue("customer.update", j("customerId", customerId, "notes", "nota IT"));
+        Outbox.Result offline = engine.flushBlocking();
+        assertTrue(offline.stopped);
+        assertEquals(2, engine.pendingOps());
+        assertEquals("IT Cliente Rinominato " + tag, engine.find("customers", customerId).getString("name"));
+        assertNotNull("sync offline segnala errore", engine.syncBlocking());
+        assertFalse(engine.online);
+        engine.db.put("base_url", good);
+        assertNull(engine.syncBlocking()); // invia la coda prima di scaricare
+        assertNotNull(engine.opResult(u1)); assertNotNull(engine.opResult(u2));
+        assertEquals(0, engine.pendingOps());
+        JSONObject cust = engine.find("customers", customerId);
+        assertEquals("IT Cliente Rinominato " + tag, cust.getString("name"));
+        assertEquals("nota IT", cust.getString("notes"));
+
+        // ---- letture v2
+        JSONObject detail = engine.getBlocking("/api/postazioni/clienti/" + customerId);
+        assertEquals(2, detail.getJSONObject("summary").getInt("appointments"));
+        assertEquals(1, detail.getJSONArray("payments").length());
+        String today = LocalDate.now(engine.zone()).toString();
+        JSONObject report = engine.getBlocking("/api/postazioni/report?from=" + today + "&to=" + today);
+        boolean cash = false;
+        JSONArray pm = report.getJSONArray("paymentsByMethod");
+        for (int i = 0; i < pm.length(); i++) if ("CASH".equals(pm.getJSONObject(i).getString("method"))) cash = true;
+        assertTrue("incasso di oggi nel report", cash);
+
+        // ---- permessi verificati dal server
+        engine.login(engine.find("operators", limitedId));
+        assertFalse(engine.can("magazzino"));
+        engine.enqueue("stock.move", j("productId", P, "reason", "CARICO", "quantity", 1));
+        Outbox.Result denied = engine.flushBlocking();
+        assertEquals(1, denied.failed);
+        assertTrue(engine.takeOperationErrors().get(0).contains("Permesso negato"));
+
+        // ---- pulizia agenda di prova
+        engine.login(engine.find("operators", adminId));
+        flushOk(engine.enqueue("appointment.status", j("appointmentId", A2, "status", "CANCELLED")),
+                engine.enqueue("staff.delete", j("staffId", T)), engine.enqueue("service.delete", j("serviceId", S1)), engine.enqueue("service.delete", j("serviceId", S2)));
+
+        // ---- revoca → cancellazione dati locali
+        String device = engine.deviceId();
+        try (PreparedStatement s = pg.prepareStatement("update station_devices set revoked_at=now() where id=?::uuid")) { s.setString(1, device); assertEquals(1, s.executeUpdate()); }
+        Exception err = engine.syncBlocking();
+        assertTrue("revocata: " + err, err instanceof Api.HttpError && ((Api.HttpError) err).revoked());
+        assertFalse(engine.activated());
+        assertNull(engine.snapshot());
+        assertNull(engine.operator());
+        assertTrue(sealer.destroyed);
+    }
+
+    int countHours(String staffId) {
+        int n = 0;
+        for (JSONObject w : engine.items("workingHours")) if (staffId.equals(w.optString("staffId"))) n++;
+        return n;
+    }
+}

@@ -1,12 +1,14 @@
 "use server";
 
-import { and, eq, sql } from "drizzle-orm";
+import { and, eq } from "drizzle-orm";
 import { revalidatePath } from "next/cache";
 import { z } from "zod";
 import { db } from "@/db/client";
-import { appointments, businessMemberships, customerRelations, serviceCategories, services, staffAbsences, staffInvitations, staffMembers, staffServices, workingHours } from "@/db/schema";
+import { serviceCategories, services, staffMembers, staffServices, workingHours } from "@/db/schema";
 import { requireBusinessContext } from "@/lib/business-context";
-import { issueStaffInvitation, sendAbsenceConflictNotification } from "@/lib/staff-invitations";
+import { issueStaffInvitation } from "@/lib/staff-invitations";
+import { addStaffAbsence, assignServiceToStaff, createStaffMember as createStaff, deleteStaffMember as deleteStaff, removeServiceFromStaff, saveWorkingDay as saveDay, updateStaffMember as updateStaff } from "@/modules/staff/application/staff";
+import type { ActorContext } from "@/modules/shared/application/actor";
 import { parseTimeToMinutes } from "@/modules/availability/domain/time-slots";
 import { validateDailyShifts } from "@/modules/availability/domain/staff-shifts";
 import { zonedLocalToUtc } from "@/modules/availability/domain/timezone";
@@ -16,6 +18,8 @@ const weekdayValues = [1, 2, 3, 4, 5, 6, 0];
 function ownerOnly(role: string) {
   if (role !== "OWNER") throw new Error("Operazione riservata al titolare.");
 }
+
+const actorOf = (context: { businessId: string; user: { id: string; name?: string | null; email: string } }): ActorContext => ({ businessId: context.businessId, actorUserId: context.user.id, actorLabel: context.user.name || context.user.email });
 
 function refreshStaffPages() {
   revalidatePath("/app/staff");
@@ -29,9 +33,8 @@ export async function createStaffMember(formData: FormData) {
     title: z.string().trim().max(80).optional(),
     email: z.string().trim().email().optional(),
   }).parse({ name: formData.get("name"), title: formData.get("title") || undefined, email: formData.get("email") || undefined });
-  const [created] = await db.insert(staffMembers).values({ businessId: context.businessId, locationId: context.locationId, name: input.name, title: input.title })
-    .returning({ id: staffMembers.id });
-  if (input.email) await issueStaffInvitation({ businessId: context.businessId, businessName: context.businessName, staffId: created.id, email: input.email, createdBy: context.user.id });
+  const { staffId } = await createStaff(actorOf(context), { name: input.name, title: input.title, locationId: context.locationId });
+  if (input.email) await issueStaffInvitation({ businessId: context.businessId, businessName: context.businessName, staffId, email: input.email, createdBy: context.user.id });
   refreshStaffPages();
 }
 
@@ -64,34 +67,14 @@ export async function updateStaffMember(formData: FormData) {
   const context = await requireBusinessContext(); ownerOnly(context.role);
   const input = z.object({ id: z.string().uuid(), name: z.string().trim().min(2).max(100), title: z.string().trim().max(80).optional() })
     .parse({ id: formData.get("id"), name: formData.get("name"), title: formData.get("title") || undefined });
-  await db.update(staffMembers).set({ name: input.name, title: input.title ?? null, updatedAt: new Date() })
-    .where(and(eq(staffMembers.id, input.id), eq(staffMembers.businessId, context.businessId)));
+  await updateStaff(actorOf(context), { staffId: input.id, name: input.name, title: input.title });
   refreshStaffPages();
 }
 
 export async function deleteStaffMember(formData: FormData) {
   const context = await requireBusinessContext(); ownerOnly(context.role);
   const id = z.string().uuid().parse(formData.get("id"));
-  await db.transaction(async (tx) => {
-    const [member] = await tx.select({ userId: staffMembers.userId }).from(staffMembers)
-      .where(and(eq(staffMembers.id, id), eq(staffMembers.businessId, context.businessId))).limit(1);
-    const [linkedAppointment] = await tx.select({ id: appointments.id }).from(appointments)
-      .where(and(eq(appointments.staffId, id), eq(appointments.businessId, context.businessId))).limit(1);
-    await tx.delete(staffServices).where(and(eq(staffServices.staffId, id), eq(staffServices.businessId, context.businessId)));
-    await tx.delete(workingHours).where(and(eq(workingHours.staffId, id), eq(workingHours.businessId, context.businessId)));
-    await tx.delete(staffAbsences).where(and(eq(staffAbsences.staffId, id), eq(staffAbsences.businessId, context.businessId)));
-    if (member?.userId) await tx.delete(businessMemberships).where(and(
-      eq(businessMemberships.businessId, context.businessId),
-      eq(businessMemberships.userId, member.userId),
-      eq(businessMemberships.role, "STAFF"),
-    ));
-    if (linkedAppointment) {
-      await tx.update(staffMembers).set({ active: false, updatedAt: new Date() })
-        .where(and(eq(staffMembers.id, id), eq(staffMembers.businessId, context.businessId)));
-    } else {
-      await tx.delete(staffMembers).where(and(eq(staffMembers.id, id), eq(staffMembers.businessId, context.businessId)));
-    }
-  });
+  await deleteStaff(actorOf(context), { staffId: id });
   refreshStaffPages();
 }
 
@@ -99,10 +82,7 @@ export async function assignService(formData: FormData) {
   const context = await requireBusinessContext(); ownerOnly(context.role);
   const input = z.object({ staffId: z.string().uuid(), serviceId: z.string().uuid() })
     .parse({ staffId: formData.get("staffId"), serviceId: formData.get("serviceId") });
-  const [staff] = await db.select({ id: staffMembers.id }).from(staffMembers).where(and(eq(staffMembers.id, input.staffId), eq(staffMembers.businessId, context.businessId), eq(staffMembers.active, true))).limit(1);
-  const [service] = await db.select({ id: services.id }).from(services).where(and(eq(services.id, input.serviceId), eq(services.businessId, context.businessId), eq(services.active, true))).limit(1);
-  if (!staff || !service) throw new Error("Operatore o servizio non valido.");
-  await db.insert(staffServices).values({ ...input, businessId: context.businessId }).onConflictDoNothing();
+  await assignServiceToStaff(actorOf(context), input);
   refreshStaffPages();
 }
 
@@ -110,7 +90,7 @@ export async function removeAssignedService(formData: FormData) {
   const context = await requireBusinessContext(); ownerOnly(context.role);
   const input = z.object({ staffId: z.string().uuid(), serviceId: z.string().uuid() })
     .parse({ staffId: formData.get("staffId"), serviceId: formData.get("serviceId") });
-  await db.delete(staffServices).where(and(eq(staffServices.staffId, input.staffId), eq(staffServices.serviceId, input.serviceId), eq(staffServices.businessId, context.businessId)));
+  await removeServiceFromStaff(actorOf(context), input);
   refreshStaffPages();
 }
 
@@ -150,18 +130,10 @@ export async function saveWorkingDay(formData: FormData) {
     staffId: formData.get("staffId"), weekday: formData.get("weekday"), firstStart: formData.get("firstStart"), firstEnd: formData.get("firstEnd"), secondStart: formData.get("secondStart") || undefined, secondEnd: formData.get("secondEnd") || undefined,
   });
   if (Boolean(input.secondStart) !== Boolean(input.secondEnd)) throw new Error("Completa sia inizio sia fine del secondo turno.");
-  const weekday = weekdayValues[input.weekday];
-  const shifts = validateDailyShifts([
+  await saveDay(actorOf(context), { staffId: input.staffId, weekday: weekdayValues[input.weekday], shifts: [
     { startMinutes: parseTimeToMinutes(input.firstStart), endMinutes: parseTimeToMinutes(input.firstEnd) },
     ...(input.secondStart && input.secondEnd ? [{ startMinutes: parseTimeToMinutes(input.secondStart), endMinutes: parseTimeToMinutes(input.secondEnd) }] : []),
-  ]);
-  const [staff] = await db.select({ id: staffMembers.id }).from(staffMembers).where(and(eq(staffMembers.id, input.staffId), eq(staffMembers.businessId, context.businessId), eq(staffMembers.active, true))).limit(1);
-  if (!staff) throw new Error("Operatore non valido.");
-  await db.transaction(async (tx) => {
-    await tx.execute(sql`select pg_advisory_xact_lock(hashtext(${`${input.staffId}:${weekday}`}))`);
-    await tx.delete(workingHours).where(and(eq(workingHours.businessId, context.businessId), eq(workingHours.staffId, input.staffId), eq(workingHours.weekday, weekday)));
-    await tx.insert(workingHours).values(shifts.map((shift) => ({ businessId: context.businessId, staffId: input.staffId, weekday, ...shift })));
-  });
+  ] });
   refreshStaffPages();
 }
 
@@ -217,21 +189,7 @@ export async function addAbsence(formData: FormData) {
   else throw new Error("Seleziona un operatore.");
   const [staff] = await db.select({ id: staffMembers.id }).from(staffMembers).where(and(...conditions)).limit(1);
   if (!staff) throw new Error("Profilo operatore non collegato.");
-  const conflicts = await db.transaction(async (tx) => {
-    await tx.execute(sql`select pg_advisory_xact_lock(hashtext(${staff.id}))`);
-    const rows = await tx.select({ id: appointments.id, email: customerRelations.email, serviceName: appointments.serviceName, startsAt: appointments.startsAt })
-      .from(appointments).leftJoin(customerRelations, eq(customerRelations.id, appointments.customerRelationId)).where(and(
-        eq(appointments.businessId, context.businessId), eq(appointments.staffId, staff.id),
-        sql`${appointments.status} in ('BOOKED', 'CONFIRMED', 'ARRIVED')`,
-        sql`${appointments.startsAt} < ${endsAt}`, sql`${appointments.endsAt} > ${startsAt}`,
-      ));
-    if (rows.length && input.force !== "1") throw new Error("Sono presenti appuntamenti sovrapposti. Spostali oppure conferma esplicitamente l’assenza.");
-    await tx.insert(staffAbsences).values({ businessId: context.businessId, staffId: staff.id, startsAt, endsAt, reason: input.reason });
-    return rows;
-  });
-  if (input.force === "1") await Promise.allSettled(conflicts.filter(item => item.email).map(item => sendAbsenceConflictNotification({
-    businessId: context.businessId, email: item.email!, businessName: context.businessName, serviceName: item.serviceName, startsAt: item.startsAt, timezone: context.timezone, appointmentId: item.id,
-  })));
+  await addStaffAbsence(actorOf(context), { staffId: staff.id, startsAt, endsAt, reason: input.reason, force: input.force === "1", timezone: context.timezone, businessName: context.businessName });
   refreshStaffPages();
   revalidatePath("/app/agenda");
 }

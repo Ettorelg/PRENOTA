@@ -1,0 +1,398 @@
+package it.alphaprenota.postazione;
+
+import android.app.Dialog;
+import android.content.Intent;
+import android.net.Uri;
+import android.view.View;
+import android.widget.Button;
+import android.widget.EditText;
+import android.widget.LinearLayout;
+import android.widget.Spinner;
+import android.widget.TextView;
+
+import org.json.JSONArray;
+import org.json.JSONObject;
+
+import java.math.BigDecimal;
+import java.time.Instant;
+import java.time.LocalDate;
+import java.time.LocalTime;
+import java.time.ZonedDateTime;
+import java.util.ArrayList;
+import java.util.List;
+import java.util.Locale;
+
+import static it.alphaprenota.postazione.Ui.*;
+
+/** Scheda appuntamento: stati, spostamento, servizio, aggiuntivi, articoli, prezzo, incasso. */
+final class ApptSheet {
+    private ApptSheet() {}
+
+    static boolean active(String st) { return !"CANCELLED".equals(st) && !"NO_SHOW".equals(st) && !"COMPLETED".equals(st); }
+
+    static void show(MainActivity m, String id) {
+        Engine e = m.engine;
+        JSONObject a = e.find("appointments", id);
+        if (a == null) return;
+        MainActivity.Sheet sh = m.newSheet(null);
+        Dialog d = sh.dialog;
+        LinearLayout box = sh.box;
+        java.time.ZoneId z = e.zone();
+        String when = "";
+        try {
+            ZonedDateTime s = Instant.parse(a.getString("startsAt")).atZone(z), en = Instant.parse(a.getString("endsAt")).atZone(z);
+            when = MainActivity.capital(s.format(MainActivity.DAY)) + " · " + s.format(MainActivity.HM) + "–" + en.format(MainActivity.HM);
+        } catch (Exception ignored) {}
+        String status = a.optString("status");
+        boolean edit = e.can("agenda.edit"), cash = e.can("cassa.incassa");
+        box.addView(text(m, a.optString("customerName", "Cliente"), 22, TEXT, true));
+        LinearLayout badges = hbox(m);
+        badges.addView(badge(m, Labels.status(status), Labels.statusColor(status)));
+        badges.addView(gap(m, 6));
+        badges.addView(badge(m, Labels.paymentStatus(a.optString("paymentStatus")), "PAID".equals(a.optString("paymentStatus")) ? 0xFF2E7D32 : 0xFF9AA0A6));
+        if (a.optBoolean("local")) { badges.addView(gap(m, 6)); badges.addView(badge(m, "Da sincronizzare", 0xFFE0A100)); }
+        LinearLayout.LayoutParams bp = lp(-2, -2); bp.topMargin = dp(m, 6);
+        box.addView(badges, bp);
+        box.addView(m.row("Servizio", a.optString("serviceName")));
+        JSONObject staff = e.find("staff", a.optString("staffId"));
+        box.addView(m.row("Collaboratore", staff == null ? "" : staff.optString("name")));
+        box.addView(m.row("Quando", when));
+        box.addView(m.row("Prezzo servizio", Money.fmt(a.optString("price"))));
+        boolean act = active(status);
+
+        JSONArray extras = a.optJSONArray("extras");
+        if (extras != null) for (int i = 0; i < extras.length(); i++) {
+            JSONObject x = extras.optJSONObject(i);
+            String lbl = "+ " + x.optString("serviceName") + (x.optInt("durationMinutes") > 0 ? " · " + x.optInt("durationMinutes") + " min" : " · in parallelo") + " · " + Money.fmt(x.optString("price"));
+            box.addView(lineRow(m, lbl, edit && act, () -> m.confirm("Rimuovi aggiuntivo", "Rimuovere " + x.optString("serviceName") + "?", "Rimuovi", () -> {
+                try { m.enqueue("appointment.extra.remove", new JSONObject().put("extraId", x.getString("id")), "Aggiuntivo rimosso"); d.dismiss(); show(m, id); } catch (Exception ex) { m.toast(ex.getMessage()); }
+            })));
+        }
+        JSONArray products = a.optJSONArray("products");
+        boolean productsEditable = !"CANCELLED".equals(status) && !"NO_SHOW".equals(status);
+        if (products != null) for (int i = 0; i < products.length(); i++) {
+            JSONObject p = products.optJSONObject(i);
+            String lbl = "▪ " + p.optInt("quantity", 1) + " × " + p.optString("description") + " · " + Money.fmt(p.optString("unitPrice"));
+            box.addView(lineRow(m, lbl, edit && act, () -> m.confirm("Rimuovi articolo", "Rimuovere " + p.optString("description") + "?" + (p.isNull("productId") ? "" : " La giacenza verrà ricaricata."), "Rimuovi", () -> {
+                try { m.enqueue("appointment.product.remove", new JSONObject().put("lineId", p.getString("id")), "Articolo rimosso"); d.dismiss(); show(m, id); } catch (Exception ex) { m.toast(ex.getMessage()); }
+            })));
+        }
+        box.addView(m.row("Totale", Money.fmt(a.optString("total"))));
+        box.addView(m.row("Pagato", Money.fmt(a.optString("amountPaid"))));
+        if (!a.optString("notes").isEmpty()) box.addView(m.row("Note", a.optString("notes")));
+        if (!a.optString("source").isEmpty()) box.addView(m.row("Origine", a.optString("source")));
+        String phone = a.optString("customerPhone");
+        LinearLayout tools = hbox(m);
+        if (!phone.isEmpty()) {
+            Button call = secondary(m, "📞  " + phone);
+            call.setOnClickListener(v -> { try { m.startActivity(new Intent(Intent.ACTION_DIAL, Uri.parse("tel:" + phone))); } catch (Exception ex) { m.toast("Nessuna app telefono"); } });
+            tools.addView(call, weight(1));
+        }
+        if (e.can("clienti.view") && !a.optString("customerId").isEmpty()) {
+            Button cust = secondary(m, "Scheda cliente");
+            cust.setOnClickListener(v -> { d.dismiss(); CustomerScreens.detail(m, a.optString("customerId")); });
+            tools.addView(gap(m, 6));
+            tools.addView(cust, weight(1));
+        }
+        box.addView(tools, lpm(-1, -2, dp(m, 2)));
+
+        // ---- stati
+        LinearLayout actions = new LinearLayout(m);
+        actions.setOrientation(tablet(m) ? LinearLayout.HORIZONTAL : LinearLayout.VERTICAL);
+        boolean booked = "BOOKED".equals(status) || "PENDING".equals(status);
+        if (edit && booked) actions.addView(m.action("Conferma", BRAND, () -> { m.setStatus(a, "CONFIRMED"); d.dismiss(); }), m.weightOrFull());
+        if (edit && (booked || "CONFIRMED".equals(status))) actions.addView(m.action("Arrivato", 0xFF1E88E5, () -> { m.setStatus(a, "ARRIVED"); d.dismiss(); }), m.weightOrFull());
+        if (edit && (booked || "CONFIRMED".equals(status) || "ARRIVED".equals(status))) actions.addView(m.action("Completa", 0xFF2E7D32, () -> { m.setStatus(a, "COMPLETED"); d.dismiss(); }), m.weightOrFull());
+        BigDecimal residual = Money.of(a.optString("total")).subtract(Money.of(a.optString("amountPaid")));
+        if (cash && !"CANCELLED".equals(status) && !"NO_SHOW".equals(status) && residual.signum() > 0)
+            actions.addView(m.action("Incassa " + Money.fmt(residual), BRAND, () -> { d.dismiss(); m.incassa(a.optString("id")); }), m.weightOrFull());
+        box.addView(actions, lp(-1, -2));
+
+        // ---- modifiche
+        LinearLayout mods = new LinearLayout(m);
+        mods.setOrientation(LinearLayout.VERTICAL);
+        List<Button> buttons = new ArrayList<>();
+        if (edit && ("BOOKED".equals(status) || "CONFIRMED".equals(status))) buttons.add(btn(m, "Sposta", () -> { d.dismiss(); reschedule(m, id); }));
+        if (edit && act) buttons.add(btn(m, "Cambia servizio", () -> { d.dismiss(); changeService(m, id); }));
+        if (edit && act) buttons.add(btn(m, "+ Aggiuntivo", () -> { d.dismiss(); addExtra(m, id); }));
+        if (edit && productsEditable && e.inventory().optBoolean("enabled")) buttons.add(btn(m, "+ Articolo", () -> { d.dismiss(); addProduct(m, id); }));
+        if (cash && !"CANCELLED".equals(status)) buttons.add(btn(m, "Modifica prezzo", () -> { d.dismiss(); editPrice(m, id); }));
+        if (cash && !a.optString("customerId").isEmpty() && LocalApply.fidelityRules(e.snapshot()).length() > 0)
+            buttons.add(btn(m, "Riscatta premio", () -> { d.dismiss(); CustomerScreens.redeem(m, a.optString("customerId"), id); }));
+        LinearLayout rowBox = null;
+        int perRow = tablet(m) ? 3 : 2;
+        for (int i = 0; i < buttons.size(); i++) {
+            if (i % perRow == 0) { rowBox = hbox(m); mods.addView(rowBox, lp(-1, -2)); }
+            LinearLayout.LayoutParams p = weight(1); p.setMargins(dp(m, 3), dp(m, 6), dp(m, 3), 0);
+            rowBox.addView(buttons.get(i), p);
+        }
+        if (rowBox != null) for (int i = buttons.size() % perRow; i > 0 && i < perRow; i++) rowBox.addView(new View(m), weight(1));
+        box.addView(mods, lp(-1, -2));
+
+        LinearLayout danger = hbox(m);
+        if (edit && (booked || "CONFIRMED".equals(status))) {
+            Button ns = secondary(m, "Non presentato");
+            ns.setOnClickListener(v -> m.confirm("Non presentato", "Segnare " + a.optString("customerName") + " come non presentato?", "Conferma", () -> { m.setStatus(a, "NO_SHOW"); d.dismiss(); }));
+            danger.addView(ns, weight(1));
+        }
+        if (edit && act) {
+            Button cancel = button(m, "Annulla appuntamento", WHITE, DANGER);
+            cancel.setOnClickListener(v -> m.confirm("Annulla appuntamento", "Annullare l'appuntamento di " + a.optString("customerName") + "? Lo slot sarà offerto alla lista d'attesa.", "Annulla appuntamento", () -> { m.setStatus(a, "CANCELLED"); d.dismiss(); }));
+            danger.addView(gap(m, 6));
+            danger.addView(cancel, weight(1));
+        }
+        box.addView(danger, lpm(-1, -2, dp(m, 3)));
+        m.closeButton(sh);
+        d.show();
+    }
+
+    static TextView badge(MainActivity m, String s, int color) {
+        TextView st = text(m, s, 13, WHITE, true);
+        st.setBackground(round(color, dp(m, 12), 0, 0));
+        st.setPadding(dp(m, 10), dp(m, 4), dp(m, 10), dp(m, 4));
+        return st;
+    }
+
+    static Button btn(MainActivity m, String label, Runnable r) { Button b = secondary(m, label); b.setOnClickListener(v -> r.run()); return b; }
+
+    static View lineRow(MainActivity m, String label, boolean removable, Runnable remove) {
+        LinearLayout r = hbox(m);
+        r.setPadding(dp(m, 8), dp(m, 2), 0, dp(m, 2));
+        r.addView(text(m, label, 15, TEXT, false), weight(1));
+        if (removable) {
+            TextView x = text(m, "Rimuovi", 14, DANGER, true);
+            x.setPadding(dp(m, 12), dp(m, 10), dp(m, 4), dp(m, 10));
+            x.setOnClickListener(v -> remove.run());
+            r.addView(x);
+        }
+        return r;
+    }
+
+    static List<String> quarterSlots() {
+        List<String> slots = new ArrayList<>();
+        for (int mm = 6 * 60; mm < 23 * 60; mm += 15) slots.add(String.format(Locale.ROOT, "%02d:%02d", mm / 60, mm % 60));
+        return slots;
+    }
+
+    // ------------------------------------------------------------------ spostamento
+    static void reschedule(MainActivity m, String id) {
+        Engine e = m.engine;
+        JSONObject a = e.find("appointments", id);
+        if (a == null) return;
+        MainActivity.Sheet sh = m.newSheet("Sposta · " + a.optString("customerName"));
+        LinearLayout box = sh.box;
+        ZonedDateTime start;
+        try { start = Instant.parse(a.getString("startsAt")).atZone(e.zone()); } catch (Exception ex) { return; }
+        final LocalDate[] date = {start.toLocalDate()};
+        Button dateBtn = secondary(m, "");
+        Runnable showDate = () -> dateBtn.setText("Data: " + MainActivity.capital(date[0].format(MainActivity.DAY)));
+        showDate.run();
+        box.addView(m.label("Giorno"));
+        box.addView(dateBtn, lp(-1, -2));
+        List<JSONObject> staff = new ArrayList<>();
+        for (JSONObject s : e.activeStaff()) if (e.staffDoes(s.optString("id"), a.optString("serviceId")) || s.optString("id").equals(a.optString("staffId"))) staff.add(s);
+        Spinner staffSp = m.spinner(MainActivity.names(staff));
+        for (int i = 0; i < staff.size(); i++) if (staff.get(i).optString("id").equals(a.optString("staffId"))) staffSp.setSelection(i);
+        box.addView(m.label("Collaboratore"));
+        box.addView(staffSp, lp(-1, dp(m, 52)));
+        List<String> slots = quarterSlots();
+        Spinner timeSp = m.spinner(slots);
+        String cur = start.format(MainActivity.HM);
+        if (slots.contains(cur)) timeSp.setSelection(slots.indexOf(cur));
+        box.addView(m.label("Ora"));
+        box.addView(timeSp, lp(-1, dp(m, 52)));
+        final String[] exactStart = {null}; // startsAt scelto da "orari liberi" (minuti non multipli di 15)
+        Button free = secondary(m, "Mostra orari liberi");
+        LinearLayout freeBox = vbox(m);
+        box.addView(free, lpm(-1, -2, dp(m, 4)));
+        box.addView(freeBox);
+        int minutes = LocalApply.duration(a);
+        free.setOnClickListener(v -> {
+            freeBox.removeAllViews();
+            freeBox.addView(text(m, "Caricamento…", 14, MUTED, false));
+            String sid = staff.isEmpty() ? "" : staff.get(staffSp.getSelectedItemPosition()).optString("id");
+            e.read("/api/postazioni/disponibilita?serviceId=" + Engine.q(a.optString("serviceId")) + "&date=" + date[0] + "&durationMinutes=" + Math.max(5, Math.min(480, minutes))
+                    + (sid.isEmpty() ? "" : "&staffId=" + Engine.q(sid)), (r, err) -> {
+                freeBox.removeAllViews();
+                if (err != null) { freeBox.addView(text(m, MainActivity.friendly(err), 14, DANGER, false)); return; }
+                JSONArray ss = r.optJSONArray("slots");
+                if (ss == null || ss.length() == 0) { freeBox.addView(text(m, "Nessun orario libero in questo giorno.", 14, MUTED, false)); return; }
+                android.widget.GridLayout g = new android.widget.GridLayout(m);
+                g.setColumnCount(tablet(m) ? 6 : 4);
+                for (int i = 0; i < ss.length(); i++) {
+                    JSONObject slot = ss.optJSONObject(i);
+                    Button b = secondary(m, slot.optString("label") + (sid.isEmpty() ? "\n" + slot.optString("staffName") : ""));
+                    b.setTextSize(14);
+                    b.setOnClickListener(x -> {
+                        exactStart[0] = slot.optString("startsAt");
+                        for (int k = 0; k < staff.size(); k++) if (staff.get(k).optString("id").equals(slot.optString("staffId"))) staffSp.setSelection(k);
+                        if (slots.contains(slot.optString("label"))) timeSp.setSelection(slots.indexOf(slot.optString("label")));
+                        m.toast("Scelto " + slot.optString("label") + " · " + slot.optString("staffName"));
+                    });
+                    android.widget.GridLayout.LayoutParams p = new android.widget.GridLayout.LayoutParams();
+                    p.setMargins(dp(m, 3), dp(m, 3), dp(m, 3), dp(m, 3));
+                    g.addView(b, p);
+                }
+                freeBox.addView(g);
+            });
+        });
+        dateBtn.setOnClickListener(v -> m.pickDate(date[0], nd -> { date[0] = nd; exactStart[0] = null; showDate.run(); freeBox.removeAllViews(); }));
+        TextView err = text(m, "", 15, DANGER, false);
+        box.addView(err);
+        Button save = primary(m, "Sposta appuntamento");
+        save.setOnClickListener(v -> {
+            try {
+                JSONObject st = staff.get(staffSp.getSelectedItemPosition());
+                String chosen = slots.get(timeSp.getSelectedItemPosition());
+                Instant ns = date[0].atTime(LocalTime.parse(chosen)).atZone(e.zone()).toInstant();
+                if (exactStart[0] != null && Instant.parse(exactStart[0]).atZone(e.zone()).format(MainActivity.HM).equals(chosen)) ns = Instant.parse(exactStart[0]);
+                if (ns.isBefore(Instant.now())) { err.setText("Non si può spostare nel passato"); return; }
+                JSONObject data = new JSONObject().put("appointmentId", id).put("startsAt", ns.toString()).put("staffId", st.getString("id"));
+                if (a.has("version") && !a.optBoolean("local")) data.put("expectedVersion", a.optInt("version"));
+                Instant fns = ns;
+                Overlap.Slot clash = Overlap.find(MainActivity.slotsOf(e.appointmentsOn(date[0])), st.getString("id"), ns.toEpochMilli(), ns.plusSeconds(minutes * 60L).toEpochMilli(), id);
+                Runnable commit = () -> { if (m.enqueue("appointment.reschedule", data, "Appuntamento spostato")) { sh.dialog.dismiss(); m.day = fns.atZone(e.zone()).toLocalDate(); if (m.refreshTab != null) m.refreshTab.run(); } };
+                if (clash != null) m.confirm("Sovrapposizione", "C'è già un appuntamento in quell'orario: il server rifiuterà lo spostamento. Inviare comunque?", "Invia", commit);
+                else commit.run();
+            } catch (Exception ex) { err.setText(ex.getMessage()); }
+        });
+        box.addView(save, lpm(-1, -2, dp(m, 4)));
+        m.closeButton(sh);
+        sh.dialog.show();
+    }
+
+    // ------------------------------------------------------------------ servizio
+    static void changeService(MainActivity m, String id) {
+        Engine e = m.engine;
+        JSONObject a = e.find("appointments", id);
+        if (a == null) return;
+        List<JSONObject> services = e.activeServices();
+        MainActivity.Sheet sh = m.newSheet("Cambia servizio");
+        Spinner sp = m.spinner(MainActivity.serviceLabels(services));
+        for (int i = 0; i < services.size(); i++) if (services.get(i).optString("id").equals(a.optString("serviceId"))) sp.setSelection(i);
+        sh.box.addView(m.label("Servizio"));
+        sh.box.addView(sp, lp(-1, dp(m, 52)));
+        EditText dur = m.field(sh.box, "Durata in minuti (vuoto = durata del servizio)", "", MainActivity.T_INT);
+        sh.box.addView(text(m, "Il prezzo viene ricalcolato dal server (anche prezzo ripetizione).", 13, MUTED, false));
+        Button save = primary(m, "Salva");
+        save.setOnClickListener(v -> {
+            try {
+                JSONObject data = new JSONObject().put("appointmentId", id).put("serviceId", services.get(sp.getSelectedItemPosition()).getString("id"));
+                String ds = dur.getText().toString().trim();
+                if (!ds.isEmpty()) { int n = Integer.parseInt(ds); if (n < 5 || n > 480) { m.toast("Durata 5–480 minuti"); return; } data.put("durationMinutes", n); }
+                if (m.enqueue("appointment.service", data, "Servizio cambiato")) sh.dialog.dismiss();
+            } catch (Exception ex) { m.toast(ex.getMessage()); }
+        });
+        sh.box.addView(save, lpm(-1, -2, dp(m, 4)));
+        m.closeButton(sh);
+        sh.dialog.show();
+    }
+
+    // ------------------------------------------------------------------ aggiuntivi
+    static void addExtra(MainActivity m, String id) {
+        Engine e = m.engine;
+        JSONObject a = e.find("appointments", id);
+        if (a == null) return;
+        List<JSONObject> all = e.compatibleExtras(a.optString("serviceId")), services = new ArrayList<>();
+        for (JSONObject s : all) if (e.staffDoes(a.optString("staffId"), s.optString("id"))) services.add(s);
+        if (services.isEmpty()) { m.alert("Servizio aggiuntivo", "Nessun servizio aggiuntivo compatibile e abilitato per questo collaboratore."); return; }
+        MainActivity.Sheet sh = m.newSheet("Servizio aggiuntivo");
+        Spinner sp = m.spinner(MainActivity.serviceLabels(services));
+        sh.box.addView(m.label("Servizio"));
+        sh.box.addView(sp, lp(-1, dp(m, 52)));
+        EditText dur = m.field(sh.box, "Minuti aggiunti (0 = in parallelo)", "", MainActivity.T_INT);
+        EditText price = m.field(sh.box, "Prezzo (€)", "", MainActivity.T_MONEY);
+        sp.setOnItemSelectedListener(new android.widget.AdapterView.OnItemSelectedListener() {
+            public void onItemSelected(android.widget.AdapterView<?> p, View v, int pos, long l) {
+                JSONObject s = services.get(pos);
+                dur.setText(String.valueOf(s.optBoolean("addsDuration", true) ? s.optInt("durationMinutes") : 0));
+                price.setText(MainActivity.moneyInput(s.optString("price")));
+            }
+            public void onNothingSelected(android.widget.AdapterView<?> p) {}
+        });
+        JSONObject s0 = services.get(0);
+        dur.setText(String.valueOf(s0.optBoolean("addsDuration", true) ? s0.optInt("durationMinutes") : 0));
+        price.setText(MainActivity.moneyInput(s0.optString("price")));
+        Button save = primary(m, "Aggiungi");
+        save.setOnClickListener(v -> {
+            try {
+                int n = Integer.parseInt(dur.getText().toString().trim());
+                BigDecimal p = MainActivity.parseMoney(price.getText().toString());
+                if (n < 0 || n > 480 || p == null || p.signum() < 0) { m.toast("Valori non validi"); return; }
+                JSONObject data = new JSONObject().put("appointmentId", id).put("extraId", Crypto.uuid())
+                        .put("serviceId", services.get(sp.getSelectedItemPosition()).getString("id")).put("durationMinutes", n).put("price", Money.str(p));
+                if (m.enqueue("appointment.extra.add", data, "Aggiuntivo inserito")) { sh.dialog.dismiss(); show(m, id); }
+            } catch (Exception ex) { m.toast("Valori non validi"); }
+        });
+        sh.box.addView(save, lpm(-1, -2, dp(m, 4)));
+        m.closeButton(sh);
+        sh.dialog.show();
+    }
+
+    // ------------------------------------------------------------------ articoli
+    static void addProduct(MainActivity m, String id) {
+        Engine e = m.engine;
+        List<JSONObject> products = e.inventoryItems("products");
+        MainActivity.Sheet sh = m.newSheet("Aggiungi articolo");
+        List<String> labels = new ArrayList<>();
+        labels.add("Riga libera (senza magazzino)");
+        for (JSONObject p : products) labels.add(p.optString("name") + " · " + Money.fmt(p.optString("salePrice")) + " · giac. " + p.optInt("stock"));
+        Spinner sp = m.spinner(labels);
+        sh.box.addView(m.label("Articolo"));
+        sh.box.addView(sp, lp(-1, dp(m, 52)));
+        EditText qty = m.field(sh.box, "Quantità", "1", MainActivity.T_INT);
+        LinearLayout free = vbox(m);
+        EditText desc = m.field(free, "Descrizione", "", MainActivity.T_TEXT);
+        EditText price = m.field(free, "Prezzo unitario (€)", "", MainActivity.T_MONEY);
+        sh.box.addView(free);
+        sp.setOnItemSelectedListener(new android.widget.AdapterView.OnItemSelectedListener() {
+            public void onItemSelected(android.widget.AdapterView<?> p, View v, int pos, long l) { free.setVisibility(pos == 0 ? View.VISIBLE : View.GONE); }
+            public void onNothingSelected(android.widget.AdapterView<?> p) {}
+        });
+        Button save = primary(m, "Aggiungi");
+        save.setOnClickListener(v -> {
+            try {
+                int q = Integer.parseInt(qty.getText().toString().trim());
+                if (q <= 0) { m.toast("Quantità non valida"); return; }
+                JSONObject data = new JSONObject().put("appointmentId", id).put("lineId", Crypto.uuid()).put("quantity", q);
+                int pos = sp.getSelectedItemPosition();
+                if (pos == 0) {
+                    BigDecimal p = MainActivity.parseMoney(price.getText().toString());
+                    if (desc.getText().toString().trim().isEmpty() || p == null || p.signum() < 0) { m.toast("Descrizione e prezzo obbligatori"); return; }
+                    data.put("description", desc.getText().toString().trim()).put("unitPrice", Money.str(p));
+                } else {
+                    JSONObject p = products.get(pos - 1);
+                    if (p.optInt("stock") < q) { m.toast("Giacenza insufficiente (" + p.optInt("stock") + ")"); return; }
+                    data.put("productId", p.getString("id"));
+                }
+                if (m.enqueue("appointment.product.add", data, "Articolo aggiunto")) { sh.dialog.dismiss(); show(m, id); }
+            } catch (Exception ex) { m.toast("Valori non validi"); }
+        });
+        sh.box.addView(save, lpm(-1, -2, dp(m, 4)));
+        m.closeButton(sh);
+        sh.dialog.show();
+    }
+
+    // ------------------------------------------------------------------ prezzo
+    static void editPrice(MainActivity m, String id) {
+        Engine e = m.engine;
+        JSONObject a = e.find("appointments", id);
+        if (a == null) return;
+        MainActivity.Sheet sh = m.newSheet("Prezzo servizio · " + a.optString("serviceName"));
+        EditText price = m.field(sh.box, "Prezzo (€) — aggiuntivi e articoli esclusi", MainActivity.moneyInput(a.optString("price")), MainActivity.T_MONEY);
+        price.setTextSize(24);
+        Button save = primary(m, "Salva prezzo");
+        save.setOnClickListener(v -> {
+            BigDecimal p = MainActivity.parseMoney(price.getText().toString());
+            if (p == null || p.signum() < 0) { m.toast("Prezzo non valido"); return; }
+            try {
+                JSONObject data = new JSONObject().put("appointmentId", id).put("price", Money.str(p));
+                if (a.has("version") && !a.optBoolean("local")) data.put("expectedVersion", a.optInt("version"));
+                if (m.enqueue("appointment.price", data, "Prezzo aggiornato")) { sh.dialog.dismiss(); show(m, id); }
+            } catch (Exception ex) { m.toast(ex.getMessage()); }
+        });
+        sh.box.addView(save, lpm(-1, -2, dp(m, 4)));
+        m.closeButton(sh);
+        sh.dialog.show();
+    }
+}

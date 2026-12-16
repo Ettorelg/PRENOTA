@@ -1,0 +1,9 @@
+pluginManagement { repositories { google(); mavenCentral(); gradlePluginPortal() } }
+dependencyResolutionManagement { repositoriesMode.set(RepositoriesMode.FAIL_ON_PROJECT_REPOS); repositories {
+    google()
+    // mirror di Maven Central (repo.maven.apache.org risponde 429 dalla rete di build)
+    maven { url 'https://maven-central.storage-download.googleapis.com/maven2' }
+    mavenCentral()
+} }
+rootProject.name = "AlphaPrenotaPostazione"
+include ':app'

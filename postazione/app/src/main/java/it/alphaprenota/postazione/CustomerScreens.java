@@ -1,0 +1,207 @@
+package it.alphaprenota.postazione;
+
+import android.content.Intent;
+import android.net.Uri;
+import android.widget.Button;
+import android.widget.EditText;
+import android.widget.LinearLayout;
+import android.widget.Spinner;
+import android.widget.TextView;
+
+import org.json.JSONArray;
+import org.json.JSONObject;
+
+import java.time.Instant;
+import java.util.ArrayList;
+import java.util.List;
+
+import static it.alphaprenota.postazione.Ui.*;
+
+/** Scheda cliente (storico completo da GET /clienti/{id}), modifica, unione duplicati, riscatto premi. */
+final class CustomerScreens {
+    private CustomerScreens() {}
+
+    static void detail(MainActivity m, String customerId) {
+        Engine e = m.engine;
+        if (!e.can("clienti.view")) { m.toast("Permesso clienti.view mancante"); return; }
+        JSONObject c = e.find("customers", customerId);
+        MainActivity.Sheet sh = m.newSheet(c == null ? "Cliente" : c.optString("name"));
+        LinearLayout box = sh.box;
+        if (c != null) {
+            box.addView(m.row("Telefono", c.optString("phone")));
+            box.addView(m.row("Email", c.optString("email")));
+            box.addView(m.row("Punti", String.valueOf(c.optInt("points"))));
+            if (!c.optString("notes").isEmpty()) box.addView(m.row("Note", c.optString("notes")));
+        }
+        LinearLayout actions = hbox(m);
+        if (c != null && !c.optString("phone").isEmpty()) actions.addView(ApptSheet.btn(m, "📞 Chiama", () -> {
+            try { m.startActivity(new Intent(Intent.ACTION_DIAL, Uri.parse("tel:" + c.optString("phone")))); } catch (Exception ex) { m.toast("Nessuna app telefono"); }
+        }), weight(1));
+        if (c != null && e.can("clienti.edit")) {
+            actions.addView(gap(m, 6));
+            actions.addView(ApptSheet.btn(m, "Modifica", () -> { sh.dialog.dismiss(); edit(m, customerId); }), weight(1));
+            actions.addView(gap(m, 6));
+            actions.addView(ApptSheet.btn(m, "Unisci duplicati", () -> merge(m, c, sh)), weight(1));
+        }
+        if (c != null && e.can("cassa.incassa") && LocalApply.fidelityRules(e.snapshot()).length() > 0) {
+            actions.addView(gap(m, 6));
+            actions.addView(ApptSheet.btn(m, "Riscatta premio", () -> { sh.dialog.dismiss(); redeem(m, customerId, null); }), weight(1));
+        }
+        box.addView(actions, lpm(-1, -2, dp(m, 2)));
+
+        m.sectionTitle(box, "Prossimi appuntamenti");
+        Instant now = Instant.now();
+        List<JSONObject> next = new ArrayList<>();
+        for (JSONObject a : e.items("appointments")) {
+            if (!customerId.equals(a.optString("customerId")) || "CANCELLED".equals(a.optString("status"))) continue;
+            try { if (Instant.parse(a.getString("endsAt")).isAfter(now)) next.add(a); } catch (Exception ignored) {}
+        }
+        next.sort((x, y) -> x.optString("startsAt").compareTo(y.optString("startsAt")));
+        for (JSONObject a : next) {
+            TextView t = text(m, m.fmtDayTime(a.optString("startsAt")) + " · " + a.optString("serviceName") + " · " + Labels.status(a.optString("status")), 15, TEXT, false);
+            t.setPadding(0, dp(m, 8), 0, dp(m, 8));
+            t.setOnClickListener(v -> { sh.dialog.dismiss(); m.appointmentSheet(a.optString("id")); });
+            box.addView(t);
+        }
+        if (next.isEmpty()) box.addView(text(m, "Nessuno", 15, MUTED, false));
+
+        LinearLayout history = vbox(m);
+        box.addView(history);
+        history.addView(text(m, "Caricamento storico dal server…", 14, MUTED, false));
+        e.read("/api/postazioni/clienti/" + Engine.q(customerId), (r, err) -> {
+            history.removeAllViews();
+            if (err != null) { history.addView(text(m, "Storico non disponibile: " + MainActivity.friendly(err), 14, MUTED, false)); return; }
+            fillHistory(m, history, r);
+        });
+        m.closeButton(sh);
+        sh.dialog.show();
+    }
+
+    static void fillHistory(MainActivity m, LinearLayout box, JSONObject r) {
+        JSONObject s = r.optJSONObject("summary"), f = r.optJSONObject("fidelity"), cu = r.optJSONObject("customer");
+        m.sectionTitle(box, "Riepilogo");
+        if (s != null) {
+            box.addView(m.row("Appuntamenti", s.optInt("appointments") + " (completati " + s.optInt("completed") + ", non presentato " + s.optInt("noShow") + ", annullati " + s.optInt("cancelled") + ")"));
+            box.addView(m.row("Speso", Money.fmt(s.optString("spent"))));
+            box.addView(m.row("Pagato", Money.fmt(s.optString("paid"))));
+            box.addView(m.row("Da saldare", Money.fmt(s.optString("outstanding"))));
+            if (!s.isNull("lastVisit") && !s.optString("lastVisit").isEmpty()) box.addView(m.row("Ultima visita", m.fmtDayTime(s.optString("lastVisit")) + " · " + s.optString("lastService")));
+        }
+        if (f != null) {
+            box.addView(m.row("Fidelity", f.optInt("points") + " punti" + (f.isNull("cardNumber") ? "" : " · tessera " + f.optString("cardNumber"))
+                    + (f.isNull("pointsExpiresAt") ? "" : " · scadenza " + m.fmtDayTime(f.optString("pointsExpiresAt")))));
+        }
+        if (cu != null) box.addView(m.row("Account online", cu.optBoolean("hasAccount") ? "Sì" : "No"));
+        m.sectionTitle(box, "Storico appuntamenti");
+        JSONArray ap = r.optJSONArray("appointments");
+        int n = ap == null ? 0 : Math.min(ap.length(), 50);
+        for (int i = 0; i < n; i++) {
+            JSONObject a = ap.optJSONObject(i);
+            box.addView(text(m, m.fmtDayTime(a.optString("startsAt")) + " · " + a.optString("serviceName") + " · " + a.optString("staffName") + " · "
+                    + Labels.status(a.optString("status")) + " · " + Money.fmt(a.optString("total")) + " (" + Labels.paymentStatus(a.optString("paymentStatus")) + ")", 14, TEXT, false));
+        }
+        if (n == 0) box.addView(text(m, "Nessun appuntamento.", 14, MUTED, false));
+        m.sectionTitle(box, "Pagamenti");
+        JSONArray pa = r.optJSONArray("payments");
+        int np = pa == null ? 0 : Math.min(pa.length(), 50);
+        for (int i = 0; i < np; i++) {
+            JSONObject p = pa.optJSONObject(i);
+            box.addView(text(m, m.fmtDayTime(p.optString("paidAt")) + " · " + Money.fmt(p.optString("amount")) + " · " + Labels.method(p.optString("method")) + (p.optString("note").isEmpty() || p.isNull("note") ? "" : " · " + p.optString("note")), 14, TEXT, false));
+        }
+        if (np == 0) box.addView(text(m, "Nessun pagamento.", 14, MUTED, false));
+        m.sectionTitle(box, "Premi riscattati");
+        JSONArray rd = r.optJSONArray("redemptions");
+        int nr = rd == null ? 0 : rd.length();
+        for (int i = 0; i < nr; i++) {
+            JSONObject x = rd.optJSONObject(i);
+            box.addView(text(m, m.fmtDayTime(x.optString("createdAt")) + " · " + Labels.reward(x.optString("rewardType"), x.optString("rewardValue")) + " · " + x.optInt("pointsSpent") + " pt" + (x.optBoolean("reversed") ? " · stornato" : ""), 14, TEXT, false));
+        }
+        if (nr == 0) box.addView(text(m, "Nessun premio.", 14, MUTED, false));
+    }
+
+    static void edit(MainActivity m, String customerId) {
+        Engine e = m.engine;
+        JSONObject c = e.find("customers", customerId);
+        if (c == null) return;
+        MainActivity.Sheet sh = m.newSheet("Modifica cliente");
+        EditText name = m.field(sh.box, "Nome e cognome", c.optString("name"), MainActivity.T_TEXT | android.text.InputType.TYPE_TEXT_FLAG_CAP_WORDS);
+        EditText phone = m.field(sh.box, "Telefono", c.optString("phone"), android.text.InputType.TYPE_CLASS_PHONE);
+        EditText email = m.field(sh.box, "Email", c.optString("email"), android.text.InputType.TYPE_CLASS_TEXT | android.text.InputType.TYPE_TEXT_VARIATION_EMAIL_ADDRESS);
+        EditText notes = m.field(sh.box, "Note", c.optString("notes"), MainActivity.T_TEXT);
+        Button save = primary(m, "Salva");
+        save.setOnClickListener(v -> {
+            try {
+                String n = name.getText().toString().trim();
+                if (n.isEmpty()) { m.toast("Il nome è obbligatorio"); return; }
+                JSONObject data = new JSONObject().put("customerId", customerId).put("name", n);
+                // solo i campi cambiati; vuoto = svuota
+                putChanged(data, "phone", c.optString("phone"), phone.getText().toString().trim());
+                putChanged(data, "email", c.optString("email"), email.getText().toString().trim());
+                putChanged(data, "notes", c.optString("notes"), notes.getText().toString().trim());
+                if (m.enqueue("customer.update", data, "Cliente aggiornato")) { sh.dialog.dismiss(); detail(m, customerId); }
+            } catch (Exception ex) { m.toast(ex.getMessage()); }
+        });
+        sh.box.addView(save, lpm(-1, -2, dp(m, 4)));
+        m.closeButton(sh);
+        sh.dialog.show();
+    }
+
+    static void putChanged(JSONObject d, String k, String before, String after) throws Exception {
+        if (after.equals(before)) return;
+        d.put(k, after.isEmpty() ? JSONObject.NULL : after);
+    }
+
+    static void merge(MainActivity m, JSONObject c, MainActivity.Sheet parent) {
+        if (c.optString("email").isEmpty() && c.optString("phone").isEmpty()) { m.alert("Unisci duplicati", "Serve un'email o un telefono per trovare i duplicati."); return; }
+        m.confirm("Unisci duplicati", "Unire in " + c.optString("name") + " tutti i clienti con la stessa email o lo stesso telefono? Appuntamenti, premi e punti verranno spostati. Operazione non reversibile.", "Unisci", () ->
+                m.engine.submit("customer.merge", json("customerId", c.optString("id")), (r, err) -> {
+                    if (err != null) {
+                        // offline: accodiamo, sarà eseguita alla prossima connessione
+                        try { m.engine.enqueue("customer.merge", json("customerId", c.optString("id"))); m.toast("Offline: unione accodata"); } catch (Exception ex) { m.toast(ex.getMessage()); }
+                        return;
+                    }
+                    if (!r.optBoolean("ok")) { m.alert("Unione non eseguita", r.optString("error")); return; }
+                    JSONArray merged = r.optJSONObject("result") == null ? null : r.optJSONObject("result").optJSONArray("merged");
+                    m.alert("Unione completata", merged == null || merged.length() == 0 ? "Nessun duplicato trovato." : "Uniti " + merged.length() + " clienti duplicati.");
+                    parent.dialog.dismiss();
+                    m.engine.syncAsync(null);
+                }));
+    }
+
+    static JSONObject json(String k, String v) { try { return new JSONObject().put(k, v); } catch (Exception e) { throw new RuntimeException(e); } }
+
+    /** Riscatto premio Fidelity: scelta regola dalle regole sincronizzate. */
+    static void redeem(MainActivity m, String customerId, String appointmentId) {
+        Engine e = m.engine;
+        JSONObject c = e.find("customers", customerId);
+        JSONArray rules = LocalApply.fidelityRules(e.snapshot());
+        if (c == null || rules.length() == 0) { m.alert("Fidelity", "Nessuna regola premio configurata."); return; }
+        MainActivity.Sheet sh = m.newSheet("Riscatta premio · " + c.optString("name"));
+        sh.box.addView(text(m, "Punti disponibili: " + c.optInt("points"), 17, BRAND, true));
+        List<JSONObject> rl = new ArrayList<>();
+        List<String> labels = new ArrayList<>();
+        for (int i = 0; i < rules.length(); i++) {
+            JSONObject r = rules.optJSONObject(i);
+            rl.add(r);
+            JSONObject svc = r.isNull("serviceId") ? null : e.find("services", r.optString("serviceId"));
+            labels.add(r.optInt("points") + " pt · " + Labels.reward(r.optString("type"), r.optString("value")) + (svc == null ? "" : " · " + svc.optString("name")));
+        }
+        Spinner sp = m.spinner(labels);
+        sh.box.addView(m.label("Premio"));
+        sh.box.addView(sp, lp(-1, dp(m, 52)));
+        if (appointmentId != null) sh.box.addView(text(m, "Collegato all'appuntamento: se viene annullato il premio è stornato. Applica lo sconto con \"Modifica prezzo\".", 13, MUTED, false));
+        Button ok = primary(m, "Riscatta");
+        ok.setOnClickListener(v -> {
+            JSONObject r = rl.get(sp.getSelectedItemPosition());
+            if (r.optInt("points") > c.optInt("points")) { m.toast("Punti insufficienti"); return; }
+            try {
+                JSONObject data = new JSONObject().put("customerId", customerId).put("ruleId", r.getString("id"));
+                if (appointmentId != null) data.put("appointmentId", appointmentId);
+                if (m.enqueue("fidelity.redeem", data, "Premio riscattato")) sh.dialog.dismiss();
+            } catch (Exception ex) { m.toast(ex.getMessage()); }
+        });
+        sh.box.addView(ok, lpm(-1, -2, dp(m, 4)));
+        m.closeButton(sh);
+        sh.dialog.show();
+    }
+}
