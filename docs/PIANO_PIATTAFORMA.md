@@ -54,3 +54,15 @@ Stato: proposta da approvare. Riferimento: repository `Ettorelg/Ettorelg` (Alpha
 | Servizi, Staff e turni, Fidelity, Profilo, Configurazione | Dashboard online |
 | Statistiche | Dashboard online (dati sincronizzati dalle postazioni) |
 | Nuovo: Dispositivi e permessi, Stampanti e RT, Operatori e PIN | Dashboard online |
+
+## Dashboard titolare online (`/app`)
+
+Dicembre 2026: `/app` è diventata una dashboard di configurazione e consultazione con sidebar a gruppi (drawer su mobile e nell'app Capacitor del titolare):
+
+- **Panoramica**: Home con KPI (appuntamenti oggi, incasso oggi/mese, nuovi clienti del mese, postazioni attive e ultima sincronizzazione), link di prenotazione con copia e QR, avviso «Le operazioni quotidiane si fanno dall'app Postazione».
+- **Attività**: Profilo e orari, Personale, Servizi, Prenotazione online (`/app/prenotazione-online`).
+- **Clienti**: Clienti, Agenda (consultazione), Fidelity, Promozioni.
+- **Report**: Statistiche, Scontrini fiscali (`/app/scontrini`, storico sincronizzato), Incassi e sospesi, Magazzino.
+- **Dispositivi**: Postazioni, Registratore fiscale. **Account**: funzioni e accesso.
+
+Agenda, incassi/sospesi e movimenti di magazzino sono online **in sola lettura** (UI di modifica nascosta, server action invariate); configurazione (servizi, staff, orari, fidelity, promozioni, catalogo magazzino, dispositivi, fiscale, account) resta modificabile.

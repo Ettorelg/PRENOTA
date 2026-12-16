@@ -750,7 +750,7 @@ function CourseSession({ data, date, close, done }: { data: Data; date: string; 
   </form></section></div>;
 }
 
-export function AgendaCalendar({ today }: { today: string }) {
+export function AgendaCalendar({ today, readOnly = false }: { today: string; readOnly?: boolean }) {
   const router = useRouter();
   const searchParams = useSearchParams();
   const requestedView = searchParams.get("view");
@@ -767,12 +767,13 @@ export function AgendaCalendar({ today }: { today: string }) {
       : "day",
   );
   const [data, setData] = useState<Data>();
-  const [open, setOpen] = useState(searchParams.get("new") === "1");
+  const [open, setOpen] = useState(!readOnly && searchParams.get("new") === "1");
   const [openCourse, setOpenCourse] = useState(false);
   const [showRevenue, setShowRevenue] = useState(false);
   const [failureFor, setFailureFor] = useState("");
   const [completionFor, setCompletionFor] = useState("");
   const [editFor, setEditFor] = useState("");
+  const openEditor = (id: string) => { if (!readOnly) setEditFor(id); };
   const [completionNote, setCompletionNote] = useState("");
   const [completionPayment, setCompletionPayment] = useState<"PAID" | "UNPAID">(
     "PAID",
@@ -787,13 +788,14 @@ export function AgendaCalendar({ today }: { today: string }) {
       });
       if (!response.ok) throw new Error("Impossibile caricare l’agenda.");
       const payload = (await response.json()) as Data;
-      setData(payload);
+      // In consultazione online le modifiche si fanno dall'app Postazione.
+      setData(readOnly ? { ...payload, canEditAppointments: false } : payload);
       setError("");
       if (payload.view !== view) setView(payload.view);
     } catch {
       setError("Impossibile caricare l’agenda. Riprova.");
     }
-  }, [date, view]);
+  }, [date, view, readOnly]);
 
   useEffect(() => {
     void load();
@@ -1244,10 +1246,10 @@ export function AgendaCalendar({ today }: { today: string }) {
                             key={entry.id}
                             role="button"
                             tabIndex={0}
-                            onClick={() => setEditFor(entry.id)}
+                            onClick={() => openEditor(entry.id)}
                             onKeyDown={(event) => {
                               if (event.key === "Enter" || event.key === " ")
-                                setEditFor(entry.id);
+                                openEditor(entry.id);
                             }}
                           >
                             <span>{slotTime}</span>

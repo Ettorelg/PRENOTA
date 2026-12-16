@@ -217,7 +217,7 @@ export default async function Page({
           </p>
         </article>
       </section>
-      <section className="management-grid">
+      <section className="management-grid" id="promozioni" style={{ scrollMarginTop: 80 }}>
         <article className="panel">
           <h2>Nuova promozione a tempo</h2>
           <form action={addPromotion} className="compact-form stacked">

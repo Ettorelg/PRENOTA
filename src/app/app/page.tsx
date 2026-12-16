@@ -1,23 +1,21 @@
-import { and, asc, count, eq, gte, lt, notInArray } from "drizzle-orm";
+import { and, asc, count, eq, gte, lt, notInArray, sql } from "drizzle-orm";
 import { headers } from "next/headers";
 import Link from "next/link";
 import { redirect } from "next/navigation";
 import { auth } from "@/lib/auth";
 import { db } from "@/db/client";
-import { appointments, customerRelations, services, staffMembers } from "@/db/schema";
+import { appointments, customerRelations, staffMembers } from "@/db/schema";
 import { requireBusinessContext } from "@/lib/business-context";
+import { ensureStationSchema } from "@/lib/stations/schema";
 import { isSuperAdminEmail } from "@/lib/super-admin";
+import { computeBusinessReport } from "@/modules/reports/application/report";
 import { zonedLocalToUtc } from "@/modules/availability/domain/timezone";
 import { AppNav } from "./app-nav";
-import { ShareBookingLink } from "./share-booking-link";
-import { QRBookingCode } from "./qr-booking-code";
+import { BookingLinkCard } from "./booking-link-card";
+import { StationNotice } from "./station-notice";
 
-const statusLabel: Record<string, string> = {
-  BOOKED: "Prenotato",
-  CONFIRMED: "Confermato",
-  ARRIVED: "Arrivato",
-  COMPLETED: "Eseguito",
-};
+const statusLabel: Record<string, string> = { BOOKED: "Prenotato", CONFIRMED: "Confermato", ARRIVED: "Arrivato", COMPLETED: "Eseguito" };
+const money = (value: number) => new Intl.NumberFormat("it-IT", { style: "currency", currency: "EUR" }).format(value);
 
 export default async function AppPage() {
   const session = await auth.api.getSession({ headers: await headers() });
@@ -25,91 +23,84 @@ export default async function AppPage() {
 
   const context = await requireBusinessContext();
   if (context.role === "STAFF") redirect("/app/agenda");
+  await ensureStationSchema();
 
   const bookingUrl = `${process.env.APP_URL ?? "https://prenota.alphasystemsrl.it"}/s/${context.businessSlug}`;
   const now = new Date();
   const today = new Intl.DateTimeFormat("en-CA", { timeZone: context.timezone }).format(now);
+  const monthStart = `${today.slice(0, 7)}-01`;
   const tomorrowDate = new Date(`${today}T12:00:00Z`);
   tomorrowDate.setUTCDate(tomorrowDate.getUTCDate() + 1);
   const tomorrow = tomorrowDate.toISOString().slice(0, 10);
   const dayStart = zonedLocalToUtc(`${today}T00:00`, context.timezone);
   const dayEnd = zonedLocalToUtc(`${tomorrow}T00:00`, context.timezone);
+  const monthStartUtc = zonedLocalToUtc(`${monthStart}T00:00`, context.timezone);
 
-  const [todayAppointments, [serviceTotal], [staffTotal], [customerTotal]] = await Promise.all([
-    db.select({
-      id: appointments.id,
-      startsAt: appointments.startsAt,
-      customerName: customerRelations.name,
-      serviceName: appointments.serviceName,
-      staffName: staffMembers.name,
-      status: appointments.status,
-    })
+  const [todayAppointments, [newCustomers], todayReport, monthReport, stationRows] = await Promise.all([
+    db.select({ id: appointments.id, startsAt: appointments.startsAt, customerName: customerRelations.name, serviceName: appointments.serviceName, staffName: staffMembers.name, status: appointments.status })
       .from(appointments)
       .innerJoin(customerRelations, eq(customerRelations.id, appointments.customerRelationId))
       .innerJoin(staffMembers, eq(staffMembers.id, appointments.staffId))
-      .where(and(
-        eq(appointments.businessId, context.businessId),
-        gte(appointments.startsAt, dayStart),
-        lt(appointments.startsAt, dayEnd),
-        notInArray(appointments.status, ["CANCELLED", "NO_SHOW"]),
-      ))
+      .where(and(eq(appointments.businessId, context.businessId), gte(appointments.startsAt, dayStart), lt(appointments.startsAt, dayEnd), notInArray(appointments.status, ["CANCELLED", "NO_SHOW"])))
       .orderBy(asc(appointments.startsAt)),
-    db.select({ value: count() }).from(services).where(and(eq(services.businessId, context.businessId), eq(services.active, true))),
-    db.select({ value: count() }).from(staffMembers).where(and(eq(staffMembers.businessId, context.businessId), eq(staffMembers.active, true))),
-    db.select({ value: count() }).from(customerRelations).where(eq(customerRelations.businessId, context.businessId)),
+    db.select({ value: count() }).from(customerRelations).where(and(eq(customerRelations.businessId, context.businessId), gte(customerRelations.createdAt, monthStartUtc))),
+    computeBusinessReport({ businessId: context.businessId, timezone: context.timezone, from: today, to: today, now }),
+    computeBusinessReport({ businessId: context.businessId, timezone: context.timezone, from: monthStart, to: today, now }),
+    db.execute(sql`select count(*) filter (where revoked_at is null)::int as active, max(last_seen_at) filter (where revoked_at is null) as last_seen from station_devices where business_id=${context.businessId}`),
   ]);
 
-  const remaining = todayAppointments.filter((item) => item.startsAt >= now && item.status !== "COMPLETED");
-  const completed = todayAppointments.filter((item) => item.status === "COMPLETED").length;
+  const stations = stationRows.rows[0] as { active: number; last_seen: Date | string | null } | undefined;
+  const lastSync = stations?.last_seen ? new Date(stations.last_seen).toLocaleString("it-IT", { dateStyle: "short", timeStyle: "short", timeZone: context.timezone }) : "mai";
+  const completed = todayAppointments.filter(item => item.status === "COMPLETED").length;
+  const upcoming = todayAppointments.filter(item => item.startsAt >= now && item.status !== "COMPLETED");
   const time = new Intl.DateTimeFormat("it-IT", { timeZone: context.timezone, hour: "2-digit", minute: "2-digit" });
+  const dateLabel = new Intl.DateTimeFormat("it-IT", { timeZone: context.timezone, weekday: "long", day: "numeric", month: "long" }).format(now);
+
+  const quick = [
+    ["/app/services", "✦", "Servizi e listino"],
+    ["/app/staff", "♟", "Personale e turni"],
+    ["/app/profile", "◈", "Profilo e orari"],
+    ["/app/customers", "●", "Clienti"],
+    ["/app/fidelity", "★", "Fidelity e promozioni"],
+    ["/app/statistics", "↗", "Statistiche"],
+    ["/app/dispositivi", "▣", "Postazioni"],
+    ["/app/settings", "⚙", "Account"],
+  ] as const;
 
   return <main className="dashboard-shell">
     <AppNav businessName={context.businessName} role={context.role}/>
 
-    <section className="dashboard-hero">
-      <div>
-        <p className="eyebrow">{context.locationName} · oggi</p>
-        <h1>Ciao, {context.user.name}.</h1>
-        <p>Hai <strong>{remaining.length}</strong> {remaining.length === 1 ? "appuntamento" : "appuntamenti"} ancora in programma oggi.</p>
-      </div>
-      <div className="dashboard-hero-actions">
-        <Link className="primary-button link-button" href={`/app/agenda?date=${today}&view=day`}>Apri agenda di oggi</Link>
-        <Link className="ghost-button link-button" href={bookingUrl}>Vedi pagina clienti</Link>
-      </div>
+    <header className="dash-home-head">
+      <div><p className="eyebrow" style={{ margin: 0 }}>{context.locationName} · {dateLabel}</p><h1>Ciao, {context.user.name}</h1><p>Ecco l’andamento della tua attività.</p></div>
+    </header>
+
+    <StationNotice>Agenda, cassa, scontrini e movimenti di magazzino si gestiscono dalla postazione in negozio. Da qui configuri l’attività e consulti i report.</StationNotice>
+
+    <section className="dash-kpis" aria-label="Indicatori principali">
+      <Link className="dash-kpi" href={`/app/agenda?date=${today}&view=day`}><span>Appuntamenti oggi</span><strong>{todayAppointments.length}</strong><small>{completed} eseguiti · {upcoming.length} in arrivo</small></Link>
+      <Link className="dash-kpi" href={`/app/statistics?from=${today}&to=${today}`}><span>Incasso oggi</span><strong>{money(todayReport.revenue)}</strong><small>{todayReport.completed} prestazioni chiuse</small></Link>
+      <Link className="dash-kpi" href={`/app/statistics?from=${monthStart}&to=${today}`}><span>Incasso del mese</span><strong>{money(monthReport.revenue)}</strong><small>{monthReport.completed} prestazioni chiuse</small></Link>
+      <Link className="dash-kpi" href="/app/customers"><span>Nuovi clienti del mese</span><strong>{newCustomers.value}</strong><small>Apri anagrafiche</small></Link>
+      <Link className="dash-kpi" href="/app/dispositivi"><span>Postazioni attive</span><strong>{stations?.active ?? 0}</strong><small>Ultima sincronizzazione: {lastSync}</small></Link>
     </section>
 
-    <section className="dashboard-summary" aria-label="Riepilogo attività">
-      <Link href={`/app/agenda?date=${today}&view=day`}><strong>{todayAppointments.length}</strong><span>Appuntamenti oggi</span><small>{completed} eseguiti</small></Link>
-      <Link href="/app/customers"><strong>{customerTotal.value}</strong><span>Clienti</span><small>Apri anagrafiche</small></Link>
-      <Link href="/app/staff"><strong>{staffTotal.value}</strong><span>Operatori attivi</span><small>Turni e disponibilità</small></Link>
-      <Link href="/app/services"><strong>{serviceTotal.value}</strong><span>Servizi attivi</span><small>Gestisci listino</small></Link>
-    </section>
-
-    <section className="dashboard-main-grid">
-      <article className="panel dashboard-today">
-        <div className="dashboard-section-heading"><div><p className="eyebrow">Prossimi appuntamenti</p><h2>La giornata a colpo d’occhio</h2></div><Link href={`/app/agenda?date=${today}&view=day`}>Vedi agenda completa →</Link></div>
-        {remaining.length ? <div className="dashboard-appointment-list">{remaining.slice(0, 5).map((item) => <Link href={`/app/agenda?date=${today}&view=day`} key={item.id}>
-          <time>{time.format(item.startsAt)}</time>
-          <span><strong>{item.customerName}</strong><small>{item.serviceName} · {item.staffName}</small></span>
-          <em>{statusLabel[item.status] ?? item.status}</em>
-        </Link>)}</div> : <div className="empty-state">Nessun altro appuntamento per oggi.</div>}
+    <section className="dash-grid">
+      <article className="dash-card">
+        <h2>Appuntamenti di oggi</h2>
+        <p>Consultazione: le modifiche si fanno dalla postazione. <Link href={`/app/agenda?date=${today}&view=day`}>Apri agenda →</Link></p>
+        {upcoming.length ? <ul className="dash-list">{upcoming.slice(0, 6).map(item => <li key={item.id}><time>{time.format(item.startsAt)}</time><span><strong>{item.customerName}</strong><small>{item.serviceName} · {item.staffName}</small></span><em>{statusLabel[item.status] ?? item.status}</em></li>)}</ul> : <div className="empty-state">Nessun altro appuntamento per oggi.</div>}
       </article>
-
-      <aside className="panel dashboard-actions">
-        <p className="eyebrow">Azioni rapide</p>
-        <h2>Cosa vuoi fare?</h2>
-        <Link className="dashboard-action primary" href={`/app/agenda?date=${today}&view=day&new=1`}><span>＋</span><div><strong>Nuova prenotazione</strong><small>Inserisci un appuntamento</small></div></Link>
-        <Link className="dashboard-action" href="/app/customers"><span>⌕</span><div><strong>Cerca un cliente</strong><small>Anagrafica e storico</small></div></Link>
-        <Link className="dashboard-action" href="/app/fidelity"><span>★</span><div><strong>Fidelity e promozioni</strong><small>Regole, punti e offerte</small></div></Link>
-        <Link className="dashboard-action" href="/app/statistics"><span>↗</span><div><strong>Controlla statistiche</strong><small>Incassi e andamento</small></div></Link>
-        <Link className="dashboard-action" href="/account"><span>☺</span><div><strong>Accedi come cliente</strong><small>Visualizza l’esperienza del cliente</small></div></Link>
-      </aside>
+      <article className="dash-card">
+        <h2>Prenotazione online</h2>
+        <p>Condividi il link o fai scansionare il QR ai clienti.</p>
+        <BookingLinkCard url={bookingUrl}/>
+      </article>
     </section>
 
-    <details className="dashboard-share-section">
-      <summary>Condividi la pagina di prenotazione</summary>
-      <p className="muted">Link e QR code da inviare o mostrare ai clienti.</p>
-      <div className="management-grid"><ShareBookingLink url={bookingUrl}/><QRBookingCode url={bookingUrl}/></div>
-    </details>
+    <section className="dash-card">
+      <h2>Collegamenti rapidi</h2>
+      <p>Configura la tua attività.</p>
+      <nav className="dash-quick" aria-label="Collegamenti rapidi">{quick.map(([href, icon, label]) => <Link key={href} href={href}><span aria-hidden="true">{icon}</span>{label}</Link>)}</nav>
+    </section>
   </main>;
 }

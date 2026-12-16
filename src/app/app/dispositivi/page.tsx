@@ -53,14 +53,14 @@ export default async function Page() {
       {(operators.rows as Operator[]).map(o => <article className="panel" key={o.id}><div className="data-row"><h3>{o.name}{o.admin ? " · amministratore" : ""}</h3><form action={deactivateOperator}><input type="hidden" name="id" value={o.id} /><ConfirmSubmitButton className="ghost-button" message={`Disattivare ${o.name}?`}>Disattiva</ConfirmSubmitButton></form></div><OperatorForm operator={o} staff={staff} /></article>)}
       <h3>Nuovo operatore</h3><OperatorForm staff={staff} /></section>
 
-    <section className="panel"><h2>Registratore telematico</h2><p className="muted">La postazione emette lo scontrino all’incasso. Segna «verificato» solo dopo una prova riuscita in negozio.</p>
+    <section className="panel" id="registratore" style={{ scrollMarginTop: 80 }}><h2>Registratore telematico</h2><p className="muted">La postazione emette lo scontrino all’incasso. Segna «verificato» solo dopo una prova riuscita in negozio.</p>
       <form action={saveFiscalSettings} className="compact-form stacked">
         <select name="model" defaultValue={fiscal?.model ?? ""}><option value="">Nessun registratore</option>{FISCAL_MODELS.map(([id, label]) => <option key={id} value={id}>{label}</option>)}</select>
         <div className="form-row"><input name="host" defaultValue={fiscal?.host ?? ""} placeholder="Indirizzo IP (es. 192.168.1.50)" /><input name="port" type="number" defaultValue={fiscal?.port ?? 80} placeholder="Porta" /><input name="vatCode" defaultValue={fiscal?.vat_code ?? "1"} placeholder="Reparto IVA" /></div>
         <label className="checkbox-label"><input type="checkbox" name="verified" defaultChecked={fiscal?.verified} /> Configurazione verificata (abilita l’emissione)</label>
         <button className="primary-button">Salva registratore</button>
       </form>
-      <h3>Ultimi scontrini</h3>{(receipts.rows as Receipt[]).length ? <div className="data-list">{(receipts.rows as Receipt[]).map((r, i) => <div className="data-row" key={i}><span>{fmt(r.created_at)} · {r.device}</span><span>€ {Number(r.amount).toFixed(2)} · {outcomeLabel[r.outcome] ?? r.outcome}{r.document_number ? ` · n. ${r.document_number}` : ""}</span></div>)}</div> : <div className="empty-state">Nessuno scontrino ancora.</div>}
+      <h3>Ultimi scontrini <a href="/app/scontrini" style={{ fontSize: ".8rem", fontWeight: 600 }}>Vedi tutti →</a></h3>{(receipts.rows as Receipt[]).length ? <div className="data-list">{(receipts.rows as Receipt[]).map((r, i) => <div className="data-row" key={i}><span>{fmt(r.created_at)} · {r.device}</span><span>€ {Number(r.amount).toFixed(2)} · {outcomeLabel[r.outcome] ?? r.outcome}{r.document_number ? ` · n. ${r.document_number}` : ""}</span></div>)}</div> : <div className="empty-state">Nessuno scontrino ancora.</div>}
     </section>
   </main>;
 }
