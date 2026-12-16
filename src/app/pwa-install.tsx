@@ -1,5 +1,6 @@
 "use client";
 import { useEffect, useState } from "react";
+import { isNativeApp } from "./native-bridge";
 
 type InstallPrompt = Event & { prompt: () => Promise<void>; userChoice: Promise<{ outcome: "accepted" | "dismissed" }> };
 export function PwaInstallButton({ className = "ghost-button" }: { className?: string }) {
@@ -7,7 +8,7 @@ export function PwaInstallButton({ className = "ghost-button" }: { className?: s
   const [installed, setInstalled] = useState(false);
   useEffect(() => {
     if ("serviceWorker" in navigator) void navigator.serviceWorker.register("/sw.js");
-    setInstalled(window.matchMedia("(display-mode: standalone)").matches || Boolean((navigator as Navigator & { standalone?: boolean }).standalone));
+    setInstalled(window.matchMedia("(display-mode: standalone)").matches || Boolean((navigator as Navigator & { standalone?: boolean }).standalone) || isNativeApp());
     const ready = (event: Event) => { event.preventDefault(); setPrompt(event as InstallPrompt); };
     const done = () => setInstalled(true);
     window.addEventListener("beforeinstallprompt", ready); window.addEventListener("appinstalled", done);
@@ -26,7 +27,7 @@ export function PwaInstallBanner() {
   const [visible, setVisible] = useState(false);
   const [installed, setInstalled] = useState(false);
   useEffect(() => {
-    const standalone = window.matchMedia("(display-mode: standalone)").matches || Boolean((navigator as Navigator & { standalone?: boolean }).standalone);
+    const standalone = window.matchMedia("(display-mode: standalone)").matches || Boolean((navigator as Navigator & { standalone?: boolean }).standalone) || isNativeApp();
     setInstalled(standalone);
     if (standalone || sessionStorage.getItem("alpha-prenota-install-dismissed")) return;
     const timer = window.setTimeout(() => setVisible(true), 1200);

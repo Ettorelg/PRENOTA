@@ -10,6 +10,7 @@ export default defineConfig([
     ".codex-remote-attachments/**",
     "coverage/**",
     "drizzle/**",
+    "mobile/**",
   ]),
   {
     files: [
