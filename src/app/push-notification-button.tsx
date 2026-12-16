@@ -1,6 +1,7 @@
 "use client";
 
 import { useEffect, useState } from "react";
+import { enableNativePush, nativePushAvailable } from "./native-bridge";
 
 function key(value: string) {
   const padding = "=".repeat((4 - value.length % 4) % 4);
@@ -14,7 +15,17 @@ export function PushNotificationButton() {
   const [busy, setBusy] = useState(false);
   const [message, setMessage] = useState("");
 
+  const [native, setNative] = useState(false);
+
   useEffect(() => {
+    if (nativePushAvailable()) {
+      void Promise.resolve().then(() => {
+        setNative(true);
+        setSupported(true);
+        setActive(Boolean(localStorage.getItem("alpha-prenota-native-push")));
+      });
+      return;
+    }
     const available = "serviceWorker" in navigator && "PushManager" in window && "Notification" in window;
     setSupported(available);
     if (!available) return;
@@ -31,6 +42,12 @@ export function PushNotificationButton() {
     setBusy(true);
     setMessage("");
     try {
+      if (native) {
+        await enableNativePush();
+        setActive(true);
+        setMessage("Dispositivo registrato. Prova l’invio ora.");
+        return;
+      }
       const registration = await navigator.serviceWorker.ready;
       let subscription = await registration.pushManager.getSubscription();
       if (active && subscription) {

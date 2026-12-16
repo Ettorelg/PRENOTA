@@ -39,7 +39,7 @@ Icone/splash: sostituire `mobile/assets/icon-only.png` e `splash.png` (1024px/27
 ## Roadmap
 
 1. **Fase 1 (fatta)** – shell nativa, icone, splash, offline, back button.
-2. **Fase 2 – Login social e push native**: Google/Apple in WebView vengono bloccati da Google → usare
+2. **Fase 2 – Login social (fatto) e push native (codice pronto, manca Firebase)**: Google/Apple in WebView vengono bloccati da Google → usare
    `@capacitor/browser` o plugin nativo + callback deep link; registrare token FCM/APNs
    (`@capacitor/push-notifications`) affiancandoli alle sottoscrizioni Web Push in `src/lib/push-notifications.ts`.
    Apple richiede "Sign in with Apple" se si offre Google.
@@ -64,3 +64,18 @@ cd android && ./gradlew bundleRelease   # → app/build/outputs/bundle/release/a
 ```
 
 A ogni nuova versione incrementare `versionCode` (e `versionName`) in `mobile/android/app/build.gradle`.
+
+## Login Google nell'app
+
+Google blocca il login dentro i WebView. Nell'app il pulsante "Continua con Google" apre il browser di sistema su
+`/native-auth/start`; al termine `/api/native-auth/complete` crea un token monouso (plugin better-auth `one-time-token`, 3 minuti)
+e riapre l'app con `it.alphasystemsrl.prenota://auth?token=…`. `NativeBridge` lo scambia con il cookie di sessione
+(`POST /api/auth/one-time-token/verify`). Nessuna modifica serve nella console Google: il redirect OAuth resta quello del sito.
+
+## Push native (FCM)
+
+- Server: `src/lib/fcm.ts` (FCM HTTP v1, nessuna dipendenza), tabella `native_push_tokens`, endpoint `/api/push/native`.
+  `sendPushToUser` invia sia Web Push sia FCM. Nuove prenotazioni online → notifica ai titolari e all'operatore (`notifyBusinessTeam`).
+- Railway: variabile `FIREBASE_SERVICE_ACCOUNT` = JSON dell'account di servizio Firebase (anche in base64).
+- App: serve `mobile/android/app/google-services.json`, poi `npm i @capacitor/push-notifications@^7 && npx cap sync android`.
+  Il plugin non è ancora incluso: senza `google-services.json` l'app andrebbe in crash all'avvio.
