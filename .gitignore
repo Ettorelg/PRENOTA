@@ -7,3 +7,4 @@ coverage/
 *.tsbuildinfo
 .docx_import_qa/
 .tools/
+/release/

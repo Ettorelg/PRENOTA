@@ -52,3 +52,15 @@ Icone/splash: sostituire `mobile/assets/icon-only.png` e `splash.png` (1024px/27
 
 - Apple (linea guida 4.2) può rifiutare app che sono "solo un sito": push native, back/offline e le schermate native della fase 4 riducono il rischio.
 - Servono: account Apple Developer (99 $/anno), Google Play Console (25 $ una tantum), privacy policy (`/privacy` già presente), pagina cancellazione account.
+
+## Rilascio Android (Play Console)
+
+Firma: `mobile/android/keystore.properties` (non versionato) punta alla chiave di upload `release/alpha-prenota-upload.jks`.
+**Conservare chiave e password fuori dal repository**: servono per ogni aggiornamento (con Play App Signing la chiave di upload è comunque reimpostabile dal supporto Google).
+
+```bash
+cd mobile && npx cap sync android
+cd android && ./gradlew bundleRelease   # → app/build/outputs/bundle/release/app-release.aab
+```
+
+A ogni nuova versione incrementare `versionCode` (e `versionName`) in `mobile/android/app/build.gradle`.
