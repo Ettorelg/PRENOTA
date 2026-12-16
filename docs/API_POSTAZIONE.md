@@ -1,4 +1,6 @@
-# API postazione (v1)
+# API postazione (v2)
+
+v2 estende v1 senza rompere nulla: tutti i campi e le operazioni v1 restano validi. Le aggiunte sono marcate **(v2)**.
 
 Base URL: `https://prenota.alphasystemsrl.it`. JSON UTF-8. Orari ISO-8601 UTC. Importi stringhe decimali ("25.00").
 
@@ -16,7 +18,7 @@ Risposta 200:
 ```json
 { "deviceId": "...", "businessId": "...", "businessName": "...", "lease": { "payload": "<base64url JSON>", "signature": "<base64url Ed25519>" }, "leasePublicKey": "<base64url raw 32 byte>" }
 ```
-La firma Ed25519 copre i byte UTF-8 del JSON decodificato (non la stringa base64url). Payload del lease: `{ "deviceId", "businessId", "issuedAt", "expiresAt", "permissions": [...] }` (validità 72 h, rinnovato ad ogni `stato`).
+La firma Ed25519 copre i byte UTF-8 del JSON decodificato (non la stringa base64url). Payload del lease: `{ "deviceId", "businessId", "issuedAt", "expiresAt", "permissions": [...] }` (validità 72 h, rinnovato ad ogni `stato`). `permissions` del lease = tutti i permessi concedibili a un operatore sulla postazione (elenco sotto).
 Errori: 400 `{error}` (codice non valido/scaduto/usato, limite postazioni).
 
 ## Autenticazione
@@ -33,29 +35,154 @@ Tutte le altre chiamate: `Authorization: Bearer <deviceId>.<credential>`. 401 = 
 ```json
 {
   "serverTime": "...",
+  "apiVersion": 2,
   "business": { "id", "name", "slug", "timezone", "address", "phone" },
-  "services": [{ "id", "name", "durationMinutes", "price", "category", "active" }],
+  "services": [{ "id", "name", "durationMinutes", "price", "category", "active",
+                 "categoryId", "description", "repeatPrice": "15.00"|null, "repeatPriceEnabled", "repeatDurationMinutes": 45|null,
+                 "onlineBookable", "capacity", "waitlistEnabled", "waitlistConfirmationMinutes", "addsDuration",
+                 "additionalServiceMode": "ALL"|"NONE"|"SELECTED", "compatibleServiceIds": ["<serviceId>"] }],
+  "serviceCategories": [{ "id", "name", "sortOrder", "active" }],                                   // v2
   "staff": [{ "id", "name", "title", "active" }],
+  "staffServices": [{ "staffId", "serviceId" }],                                                    // v2 abilitazioni
+  "workingHours": [{ "id", "staffId", "weekday": 0-6 (0 = domenica), "startMinutes", "endMinutes" }], // v2
+  "absences": [{ "id", "staffId", "startsAt", "endsAt", "reason" }],                                // v2, da ieri a +60 giorni
+  "serviceOccurrences": [{ "id", "serviceId", "staffId", "startsAt", "endsAt", "capacity" }],         // v2 sessioni attive, da ieri a +60 giorni
   "operators": [{ "id", "name", "pinSalt": "<base64>", "pinHash": "<base64>", "iterations": 210000, "permissions": ["agenda.view", ...], "admin": false }],
-  "customers": [{ "id", "name", "phone", "email", "points" }],
-  "appointments": [{ "id", "staffId", "serviceId", "serviceName", "customerId", "customerName", "customerPhone", "startsAt", "endsAt", "status", "price", "total", "amountPaid", "paymentStatus", "notes", "source" }],
+  "customers": [{ "id", "name", "phone", "email", "points", "notes" }],
+  "appointments": [{ "id", "staffId", "serviceId", "serviceName", "customerId", "customerName", "customerPhone", "startsAt", "endsAt", "status", "price", "total", "amountPaid", "paymentStatus", "notes", "source",
+                     "version": 3, "updatedAt": "...", "durationMinutes": 45,
+                     "extras": [{ "id", "serviceId", "serviceName", "durationMinutes", "price" }],
+                     "products": [{ "id", "productId": "<uuid>"|null, "description", "quantity", "unitPrice" }] }],
+  "rescheduleRequests": [{ "id", "appointmentId", "proposedStaffId", "proposedStartsAt", "proposedEndsAt", "proposerType": "CUSTOMER"|"STAFF", "expiresAt", "createdAt" }], // v2 solo PENDING
+  "waitlist": [{ "id", "serviceId", "staffId", "customerId", "customerName", "email", "phone", "startsAt", "requestedDay", "anyStaff", "status": "WAITING"|"OFFERED", "offerExpiresAt", "createdAt" }], // v2
+  "inventory": { "enabled": true, "categories": [{ "id", "name" }], "products": [{ "id", "categoryId", "name", "sku", "salePrice", "stock", "minimumStock" }] }, // v2
+  "fidelity": { "settings": { "awardMode", "spendCents", "pointsAward", "pointsValidityMonths", "allowRewardStacking" } | null,
+                "rules": [{ "id", "points", "type", "value", "serviceId" }],
+                "promotions": [{ "id", "serviceId", "discountPercent", "startsAt", "endsAt" }] },          // v2 sola lettura
   "fiscal": { "model": "AXON_DADO" | "AXON_DCR13" | null, "host": "192.168.1.50", "port": 80, "vatCode": "1", "verified": false }
 }
 ```
-Appuntamenti: da ieri a +30 giorni, esclusi i CANCELLED più vecchi di oggi. Verifica PIN: PBKDF2-HMAC-SHA256(pin, salt, iterations, 32 byte) == pinHash.
+Appuntamenti: da ieri a +30 giorni (tutti gli stati). `total` = prezzo + aggiuntivi + articoli. `version` aumenta ad ogni modifica (usarla come `expectedVersion`). Verifica PIN: PBKDF2-HMAC-SHA256(pin, salt, iterations, 32 byte) == pinHash.
 
-Permessi: `agenda.view`, `agenda.edit`, `cassa.incassa`, `cassa.fiscale`, `clienti.view`, `chiusure`.
+Stati appuntamento: BOOKED, CONFIRMED, ARRIVED, COMPLETED, NO_SHOW, CANCELLED. Stato pagamento: NOT_DUE, UNPAID, PARTIALLY_PAID, PAID.
+
+## Permessi operatore
+
+`agenda.view`, `agenda.edit`, `cassa.incassa`, `cassa.fiscale`, `clienti.view`, `clienti.edit` (v2), `magazzino` (v2), `report.view` (v2), `chiusure`.
+Un operatore con `admin: true` ha tutti i permessi ed è l'unico che può eseguire le operazioni **admin**. Il server verifica il permesso di ogni operazione; le letture (`sync`, `clienti/{id}`, `report`, `disponibilita`) sono a livello di postazione: l'app deve nascondere schede/report a chi non ha `clienti.view` / `report.view`.
 
 ## Operazioni (outbox)
 
 `POST /api/postazioni/operazioni`
 ```json
-{ "operations": [ { "id": "<uuid>", "type": "...", "operatorId": "...", "at": "...", "data": { ... } } ] }
+{ "operations": [ { "id": "<uuid>", "type": "...", "operatorId": "<uuid operatore>", "at": "<ISO, facoltativo>", "data": { ... } } ] }
 ```
-Risposta: `{ "results": [{ "id", "ok": true } | { "id", "ok": false, "error": "...", "retry": false }] }`. Stesso `id` già applicato → `ok: true` (idempotente). `retry: true` solo per errori temporanei: dopo il primo errore temporaneo il server non applica le operazioni seguenti del lotto (rispondono tutte `retry: true`). Lotti di massimo 50 operazioni lato app.
+Risposta: `{ "results": [{ "id", "ok": true, "result"?: {...} } | { "id", "ok": false, "error": "...", "retry": false, "result"?: {...} }] }`.
 
-Tipi:
-- `appointment.status` `{ appointmentId, status }` — status: CONFIRMED, ARRIVED, COMPLETED, NO_SHOW, CANCELLED.
-- `appointment.create` `{ appointmentId (uuid client), staffId, serviceId, startsAt, customerId? , customer?: { name, phone, email? }, notes? }`
-- `payment.record` `{ appointmentId, amount, method: CASH|CARD|TRANSFER|OTHER, note? }` (l'appuntamento deve essere COMPLETED; se non lo è viene completato).
-- `fiscal.receipt` `{ appointmentId?, amount, documentNumber?, documentDate?, outcome: "EMITTED"|"UNCERTAIN"|"FAILED", model, detail? }` (registro esiti, nessun effetto contabile).
+- Applicate in ordine, ognuna in una propria transazione (tutto o niente). Effetti esterni (email/WhatsApp ai clienti, offerta lista d'attesa) partono dopo il commit; un loro fallimento non annulla l'operazione.
+- Idempotenza: stesso `id` già processato → stessa risposta (`ok`, `error`, `result`) senza nuovi effetti. Dove indicato l'app può fornire uuid propri (`appointmentId`, `extraId`, `lineId`, `productId`, ...) per riferirsi all'oggetto in operazioni successive dello stesso lotto, anche offline.
+- `retry: true` solo per errori temporanei del server: dopo il primo errore temporaneo il server non applica le operazioni seguenti del lotto (rispondono tutte `retry: true`). Lotti di massimo 50 operazioni lato app.
+- `retry: false` = rifiuto definitivo (dati non validi → "Dati operazione non validi.", permesso negato, regola di business, id duplicato/riferimento inesistente → "Dati in conflitto con lo stato attuale ..."). L'app deve scartare l'operazione, mostrare `error` e risincronizzare.
+- Errori operatore: "Operatore mancante.", "Operatore non valido o disattivato.", "Permesso negato per questo operatore.", "Operazione riservata agli operatori amministratori.".
+- Importi: numeri o stringhe decimali (`25`, `"25.00"`). Istanti: ISO-8601 con offset. Campi `?` facoltativi (assenti o `null`).
+
+### Agenda (`agenda.edit`)
+
+| type | data | result | note |
+|---|---|---|---|
+| `appointment.status` (v1) | `{ appointmentId, status: CONFIRMED\|ARRIVED\|COMPLETED\|NO_SHOW\|CANCELLED }` | – | Macchina a stati: BOOKED→CONFIRMED/ARRIVED/COMPLETED/CANCELLED/NO_SHOW, CONFIRMED→ARRIVED/…, ARRIVED→COMPLETED/CANCELLED/NO_SHOW; stato uguale = nessun effetto; altrimenti "Passaggio di stato non consentito (A → B).". COMPLETED: **non** segna mai pagato (UNPAID, o PARTIALLY_PAID/PAID se già incassato) e accredita i punti Fidelity sul prezzo del servizio. CANCELLED: storna il premio Fidelity collegato e offre lo slot alla lista d'attesa. |
+| `appointment.create` (v1) | `{ appointmentId, staffId, serviceId, startsAt, durationMinutes?, customerId?, customer?: { name, phone?, email? }, notes? }` | `{ appointmentId, customerId }` | Cliente: per `customerId`, altrimenti cerca per email o telefono (solo cifre) e se non trovato lo crea. Prezzo/durata "ripetizione" se il cliente ha già completato il servizio; `durationMinutes` (5–480) sovrascrive la durata. Non richiede abilitazione operatore↔servizio né orario futuro (walk-in). Rifiuto se sovrapposto: "Lo slot non è più disponibile per la durata prevista.". Email di conferma se il cliente ha un'email. |
+| `appointment.reschedule` | `{ appointmentId, startsAt, staffId?, expectedVersion? }` | `{ startsAt, endsAt, staffId }` | Spostamento **diretto** (cliente presente/al telefono). Solo BOOKED/CONFIRMED; operatore abilitato al servizio; futuro; dentro il turno; non in assenza; non sovrapposto ("Fascia non disponibile."); non su slot riservato da un'altra richiesta. Le richieste di spostamento pendenti dell'appuntamento vengono superate. Promemoria re-inviato. |
+| `appointment.service` | `{ appointmentId, serviceId, durationMinutes? }` | `{ price, durationMinutes, endsAt }` | Solo appuntamenti attivi. Ricalcola prezzo/durata (anche ripetizione); nessun controllo orario (come in dashboard). |
+| `appointment.extra.add` | `{ appointmentId, extraId?, serviceId, durationMinutes: 0-480, price }` | `{ extraId }` | Servizio aggiuntivo abilitato all'operatore. `durationMinutes` 0 = in parallelo; altrimenti allunga la fine e rifiuta se tocca l'appuntamento successivo. |
+| `appointment.extra.remove` | `{ extraId }` | – | Solo appuntamenti attivi; accorcia la durata. |
+| `appointment.product.add` | `{ appointmentId, lineId?, productId, quantity }` oppure `{ appointmentId, lineId?, description, quantity, unitPrice }` | `{ lineId }` | Modulo magazzino attivo. Non su CANCELLED/NO_SHOW. Da magazzino: prezzo di vendita, scarico giacenza (movimento PRENOTAZIONE), rifiuto se giacenza insufficiente. Libero: nessun movimento. |
+| `appointment.product.remove` | `{ lineId }` | – | Solo appuntamenti attivi; se da magazzino ricarica la giacenza (STORNO_PRENOTAZIONE). |
+| `appointment.series.create` | `{ serviceId, staffId, startsAt: "YYYY-MM-DDTHH:mm" (ora locale attività), capacity: 1-500, frequency: ONCE\|DAILY\|WEEKLY, occurrences?: 1-104, interval?: 1-12 }` | `{ occurrenceIds: [...] }` | Sessioni di servizi a capienza (corsi). Occorrenze già esistenti ignorate. |
+| `appointment.series.cancel` | `{ occurrenceId }` | – | Rifiuto se la sessione ha iscritti attivi. |
+| `reschedule.approve` | `{ requestId }` | `{ alreadyAccepted }` | Solo richieste del cliente (`proposerType` CUSTOMER) PENDING; già approvata = ok. Ricontrolla turno, assenze e conflitti; se scaduta viene riaperta per 5 minuti. |
+| `reschedule.reject` | `{ requestId }` | – | Solo richieste CUSTOMER PENDING ("La richiesta è già stata gestita."). |
+| `waitlist.remove` | `{ entryId }` | – | Stato REMOVED (id inesistente = nessun effetto). |
+| `staff.absence.add` | `{ absenceId?, staffId, startsAt, endsAt, reason?, force?: false }` | `{ absenceId, conflicts: [...] }` | Con appuntamenti attivi sovrapposti e `force` false → rifiuto "Sono presenti appuntamenti sovrapposti..." con `result: { conflicts: [{ appointmentId, customerName, serviceName, startsAt, notified }] }`; con `force: true` registra l'assenza e avvisa via email i clienti coinvolti. |
+
+### Cassa
+
+| type | permesso | data | result | note |
+|---|---|---|---|---|
+| `payment.record` (v1) | `cassa.incassa` | `{ appointmentId, amount > 0, method: CASH\|CARD\|TRANSFER\|OTHER, note? }` | `{ amountPaid, paymentStatus, total }` | Se l'appuntamento non è COMPLETED viene prima completato (stesse regole di `appointment.status`). Rifiuto oltre il residuo: "L’importo supera il residuo di € X.". PARTIALLY_PAID o PAID. |
+| `appointment.price` | `cassa.incassa` | `{ appointmentId, price ≥ 0, expectedVersion? }` | `{ price }` | Con `expectedVersion` diversa dall'attuale → "L’appuntamento è stato modificato...". Se COMPLETED adegua i punti Fidelity. |
+| `fidelity.redeem` | `cassa.incassa` | `{ customerId, ruleId, appointmentId? }` | `{ redemptionId, pointsSpent }` | Scala i punti della regola ("Punti insufficienti..."). Con `appointmentId` il riscatto è stornato se l'appuntamento viene annullato. |
+| `fiscal.receipt` (v1) | `cassa.fiscale` | `{ appointmentId?, amount, documentNumber?, documentDate?, outcome: EMITTED\|UNCERTAIN\|FAILED, model, detail? }` | – | Registro esiti, nessun effetto contabile. |
+
+### Clienti (`clienti.edit`)
+
+| type | data | result | note |
+|---|---|---|---|
+| `customer.update` | `{ customerId, name?, phone?, email?, notes? }` | – | Solo i campi presenti; `null`/`""` svuota phone/email/notes. Email salvata minuscola. |
+| `customer.merge` | `{ customerId }` | `{ merged: [ids] }` | Unisce nel cliente i duplicati con stessa email o stesso telefono (appuntamenti, riscatti, punti sommati). Rifiuto se il cliente non ha email né telefono. |
+
+### Magazzino (`magazzino`, modulo magazzino attivo)
+
+| type | data | result | note |
+|---|---|---|---|
+| `stock.move` | `{ productId, reason: CARICO\|SCARICO\|VENDITA\|RETTIFICA, quantity, note? }` | `{ stock }` | CARICO/SCARICO/VENDITA: `quantity` > 0. RETTIFICA: `quantity` = giacenza contata (≥ 0), il movimento registra la differenza. Rifiuto se la giacenza diventerebbe negativa ("Giacenza insufficiente."). |
+| `product.create` | `{ productId?, categoryId, name, sku?, price, stock?: 0, minimum?: 0 }` | `{ productId }` | SKU univoco. Giacenza iniziale registrata come CARICO_INIZIALE. |
+| `product.category.create` | `{ categoryId?, name }` | `{ categoryId }` | Nome univoco. |
+
+### Amministrazione (solo operatori `admin`)
+
+| type | data | result | note |
+|---|---|---|---|
+| `category.create` | `{ categoryId?, name }` | `{ categoryId }` | Nome univoco. |
+| `service.create` | `{ serviceId?, categoryId, name, description?, durationMinutes: 5-480, price, repeatPrice?, repeatPriceEnabled?: false, repeatDurationMinutes?, onlineBookable?: true, capacity?: 1, waitlistEnabled?: false, waitlistConfirmationMinutes?: 120, addsDuration?: true, additionalServiceMode?: "ALL" }` | `{ serviceId }` | Nome univoco. |
+| `service.update` | come `service.create` con `serviceId` obbligatorio + `compatibleServiceIds?` | – | Invia **tutti** i campi (i facoltativi assenti tornano ai default). `compatibleServiceIds` usato solo con `additionalServiceMode: "SELECTED"`. |
+| `service.delete` | `{ serviceId }` | – | Disattiva (non prenotabile) e rimuove le abilitazioni. |
+| `staff.create` | `{ staffId?, name, title? }` | `{ staffId }` | Invito email solo da dashboard. |
+| `staff.update` | `{ staffId, name, title? }` | – | |
+| `staff.delete` | `{ staffId }` | `{ deactivated }` | Con storico appuntamenti viene disattivato, altrimenti eliminato; turni/assenze/abilitazioni rimossi. |
+| `staff.service.assign` / `staff.service.remove` | `{ staffId, serviceId }` | – | |
+| `hours.set` | `{ staffId, weekday: 0-6 (0 = domenica), shifts: [{ start: "09:00", end: "13:00" }] }` | – | Sostituisce i turni del giorno: 0 (giorno libero), 1 o 2 turni non sovrapposti. |
+
+Regole Fidelity, premi e promozioni: sola lettura (da `sync`), configurazione solo online.
+
+## Letture (v2)
+
+Tutte con `Authorization` della postazione, `Cache-Control: no-store`.
+
+### `GET /api/postazioni/clienti/{id}`
+200:
+```json
+{
+  "customer": { "id", "name", "phone", "email", "notes", "hasAccount", "createdAt" },
+  "summary": { "appointments", "completed", "noShow", "cancelled", "spent": "123.00", "paid": "100.00", "outstanding": "23.00", "lastVisit", "lastService" },
+  "fidelity": { "cardNumber", "points", "pointsExpiresAt" },
+  "appointments": [{ "id", "staffId", "staffName", "serviceId", "serviceName", "startsAt", "endsAt", "status", "price", "total", "amountPaid", "paymentStatus", "notes", "source" }],
+  "payments": [{ "id", "appointmentId", "amount", "method", "note", "paidAt" }],
+  "redemptions": [{ "id", "ruleId", "appointmentId", "pointsSpent", "rewardType", "rewardValue", "serviceId", "reversed", "createdAt" }]
+}
+```
+Appuntamenti e pagamenti dal più recente (max 500). 400 id non valido, 404 cliente non trovato.
+
+### `GET /api/postazioni/report?from=YYYY-MM-DD&to=YYYY-MM-DD`
+Stesse cifre di `/app/statistics` (ricavi solo su appuntamenti COMPLETED, al prezzo del servizio). Date mancanti/non valide/invertite → oggi.
+```json
+{
+  "from", "to", "timezone",
+  "revenue": "50.00", "previousRevenue": "100.00", "growthPercent": -50, "averageTicket": "25.00", "completionRatePercent": 50,
+  "appointments": 4, "completed": 2,
+  "outcomes": { "past", "completed", "cancelled", "noShow", "lostPercent" },
+  "customers": { "served", "recurring", "singleVisit", "servicesPerCustomer": 2.0 },
+  "byMonth": [{ "key": "2026-03", "amount" }],
+  "byStaff": [{ "name", "count", "amount" }], "byService": [...], "byCategory": [...],
+  "byWeekday": [{ "day": "lunedì", "count" }], "byTimeBand": [{ "band": "Mattina"|"Pomeriggio"|"Sera", "count" }],
+  "paymentsByMethod": [{ "method": "CARD", "count", "amount" }]
+}
+```
+`paymentsByMethod` = incassi registrati (acconti e saldi) con data di pagamento nel periodo.
+
+### `GET /api/postazioni/disponibilita?serviceId=&date=YYYY-MM-DD&staffId=&durationMinutes=`
+Orari liberi (stessa logica dell'agenda e della prenotazione online: turni, assenze, appuntamenti, richieste pendenti, sessioni per servizi a capienza). `staffId` e `durationMinutes` (5–480) facoltativi.
+```json
+{ "date", "timezone", "durationMinutes", "slots": [{ "staffId", "staffName", "localStart": "2026-03-10T09:30", "label": "09:30", "availableSeats", "startsAt": "<ISO UTC>" }] }
+```
+400 parametri non validi, 404 servizio non trovato/disattivato.

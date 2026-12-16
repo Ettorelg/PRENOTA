@@ -220,7 +220,7 @@ export async function applyOperation(device: StationDevice, op: StationOperation
     return { id: op.id, ok: true, ...(result !== undefined ? { result } : {}) };
   } catch (error) {
     const code = (error as { code?: string; cause?: { code?: string } })?.code ?? (error as { cause?: { code?: string } })?.cause?.code;
-    const constraint = code === "23505" || code === "23503" || code === "22P02" || code === "23514";
+    const constraint = code === "23505" || code === "23P01" || code === "23503" || code === "22P02" || code === "23514";
     const known = error instanceof OperationError || error instanceof DomainError || error instanceof z.ZodError || constraint;
     const message = error instanceof z.ZodError ? "Dati operazione non validi." : constraint ? "Dati in conflitto con lo stato attuale (id duplicato o riferimento non valido)." : error instanceof Error ? error.message : "Errore";
     if (!known) { console.error("Station operation failed", op.type, error); return { id: op.id, ok: false, error: "Errore temporaneo del server.", retry: true }; }
