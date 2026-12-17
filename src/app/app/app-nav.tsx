@@ -41,6 +41,7 @@ export async function AppNav({ businessName, role, agendaAccess = false, staffAc
         ...(has("STATISTICS") ? [{ href: "/app/statistics", icon: "↗", label: "Statistiche" }] : []),
         { href: "/app/scontrini", icon: "▭", label: "Scontrini fiscali" },
         ...(has("PAYMENTS") ? [{ href: "/app/sospesi", icon: "€", label: "Incassi e sospesi" }] : []),
+        { href: "/app/pacchetti", icon: "◫", label: "Pacchetti e gift card" },
         ...(has("INVENTORY") ? [{ href: "/app/inventory", icon: "▤", label: "Magazzino" }] : []),
       ] },
       { title: "Dispositivi", items: [

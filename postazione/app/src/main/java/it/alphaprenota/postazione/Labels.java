@@ -36,6 +36,9 @@ public final class Labels {
             case "CASH": return "Contanti";
             case "CARD": return "Carta";
             case "TRANSFER": return "Bonifico";
+            case "PACKAGE": return "Seduta pacchetto";
+            case "GIFT_CARD": return "Gift card";
+            case "PREPAID": return "Prepagata";
             default: return "Altro";
         }
     }
@@ -46,6 +49,12 @@ public final class Labels {
             case "appointment.status": return "Stato appuntamento";
             case "appointment.create": return "Nuovo appuntamento";
             case "payment.record": return "Incasso";
+            case "customer.tech.save": return "Scheda tecnica";
+            case "customer.tech.delete": return "Eliminazione voce scheda tecnica";
+            case "package.sell": return "Vendita pacchetto";
+            case "package.consume": return "Seduta da pacchetto";
+            case "giftcard.sell": return "Vendita gift card/prepagata";
+            case "giftcard.pay": return "Pagamento con gift card/prepagata";
             case "fiscal.receipt": return "Esito scontrino";
             case "appointment.reschedule": return "Spostamento appuntamento";
             case "appointment.service": return "Cambio servizio";

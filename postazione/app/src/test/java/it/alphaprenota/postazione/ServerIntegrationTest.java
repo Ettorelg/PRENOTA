@@ -126,7 +126,7 @@ public class ServerIntegrationTest {
 
         // ---- sync v2: tutti i campi
         JSONObject snap = engine.snapshot();
-        assertEquals(5, snap.getInt("apiVersion"));
+        assertEquals(6, snap.getInt("apiVersion"));
         assertTrue("bookingUrl", snap.getJSONObject("business").getString("bookingUrl").endsWith("/s/demo"));
         assertEquals(engine.bookingUrl(), snap.getJSONObject("business").getString("bookingUrl"));
         for (String k : new String[]{"services", "serviceCategories", "staff", "staffServices", "workingHours", "absences", "serviceOccurrences", "operators", "customers", "appointments", "rescheduleRequests", "waitlist"})
@@ -259,7 +259,7 @@ public class ServerIntegrationTest {
                 "channels", j("EMAIL", true, "PUSH", false, "WHATSAPP", false))));
         try (PreparedStatement s = pg.prepareStatement("insert into reminder_log(appointment_id,business_id,kind,channel,appointment_starts_at,status,detail,sent_at) select id,business_id,'MAIN','EMAIL',starts_at,'FAILED','IT errore',now() from appointments where id=?::uuid")) { s.setString(1, A2); assertEquals(1, s.executeUpdate()); }
         assertNull(engine.syncBlocking());
-        assertEquals(5, engine.snapshot().getInt("apiVersion"));
+        assertEquals(6, engine.snapshot().getInt("apiVersion"));
         assertEquals("Nota IT 1\nNota IT 2", engine.find("appointments", A2).getString("notes"));
         assertTrue(engine.find("customers", customerId).getBoolean("remindersOptOut"));
         JSONObject rs = engine.snapshot().getJSONObject("reminders").getJSONObject("settings");
@@ -412,7 +412,7 @@ public class ServerIntegrationTest {
         try {
             activateAndLogin(adminId);
             JSONObject snap = engine.snapshot();
-            assertEquals(5, snap.getInt("apiVersion"));
+            assertEquals(6, snap.getInt("apiVersion"));
             assertNotNull(snap.getJSONObject("profile"));
             assertNotNull(snap.getJSONObject("modules").getJSONArray("enabled"));
 
@@ -486,6 +486,76 @@ public class ServerIntegrationTest {
             }
             if (fiscalBefore == null) pg.createStatement().execute("delete from station_fiscal_settings where business_id='" + businessId + "'");
             else try (PreparedStatement s = pg.prepareStatement("update station_fiscal_settings f set model=j.model, host=j.host, port=j.port, vat_code=j.vat_code, verified=j.verified from json_populate_record(null::station_fiscal_settings, ?::json) j where f.business_id=j.business_id")) { s.setString(1, fiscalBefore); s.executeUpdate(); }
+        }
+    }
+
+    /** v6: appuntamento con più servizi in una transazione, avviso cliente, scheda tecnica, pacchetto e gift card. */
+    @Test public void walletAndMultiServiceFlowV6() throws Exception {
+        activateAndLogin(adminId);
+        JSONObject snap = engine.snapshot();
+        assertNotNull(snap.getJSONObject("wallet"));
+        assertTrue(snap.getJSONArray("techTypes").length() > 0);
+        // operatore con almeno due servizi abilitati
+        JSONArray ss = snap.getJSONArray("staffServices");
+        String staffId = null, main = null, extra = null;
+        for (int i = 0; i < ss.length() && extra == null; i++) {
+            JSONObject a = ss.getJSONObject(i);
+            for (int k = 0; k < ss.length(); k++) {
+                JSONObject b = ss.getJSONObject(k);
+                if (k != i && a.getString("staffId").equals(b.getString("staffId"))) { staffId = a.getString("staffId"); main = a.getString("serviceId"); extra = b.getString("serviceId"); break; }
+            }
+        }
+        Assume.assumeTrue("serve un operatore con due servizi", extra != null);
+        JSONObject sMain = engine.find("services", main), sExtra = engine.find("services", extra);
+        String appointmentId = Crypto.uuid();
+        int hv = Math.abs(tag.hashCode());
+        // entro la finestra della sync (+31 giorni), orario insolito per non urtare altri appuntamenti
+        String start = java.time.LocalDate.now(engine.zone()).plusDays(18 + hv % 10).atTime(5, 0).plusMinutes(15L * (hv % 12)).atZone(engine.zone()).toInstant().toString();
+        String c = engine.enqueue("appointment.create", j("appointmentId", appointmentId, "staffId", staffId, "serviceId", main, "startsAt", start,
+                "customer", j("name", "IT Cliente " + tag, "phone", "33300" + tag.substring(0, 4)),
+                "extras", new JSONArray().put(j("extraId", Crypto.uuid(), "serviceId", extra, "durationMinutes", sExtra.getInt("durationMinutes"), "price", sExtra.getString("price")))));
+        JSONObject local = engine.find("appointments", appointmentId);
+        assertEquals(sMain.getInt("durationMinutes") + sExtra.getInt("durationMinutes"), local.getInt("durationMinutes"));
+        flushOk(c);
+        String customerId = engine.opResult(c).getJSONObject("result").getString("customerId");
+        try {
+            assertNull(engine.syncBlocking());
+            JSONObject a = engine.find("appointments", appointmentId);
+            assertEquals(sMain.getInt("durationMinutes") + sExtra.getInt("durationMinutes"), a.getInt("durationMinutes"));
+            assertEquals(1, a.getJSONArray("extras").length());
+            // disponibilità sulla durata totale
+            JSONObject av = engine.getBlocking("/api/postazioni/disponibilita?serviceId=" + main + "&date=" + start.substring(0, 10) + "&staffId=" + staffId + "&durationMinutes=" + a.getInt("durationMinutes"));
+            assertEquals(a.getInt("durationMinutes"), av.getInt("durationMinutes"));
+
+            // avviso e scheda tecnica
+            flushOk(engine.enqueue("customer.update", j("customerId", customerId, "alert", "IT avviso allergia")));
+            JSONObject t = engine.submitBlocking("customer.tech.save", j("entryId", Crypto.uuid(), "customerId", customerId, "type", "Colore", "date", "2026-12-01", "text", "IT 7.1"));
+            assertTrue(t.toString(), t.optBoolean("ok"));
+            JSONObject h = engine.getBlocking("/api/postazioni/clienti/" + customerId);
+            assertEquals("IT avviso allergia", h.getJSONObject("customer").getString("alert"));
+            assertEquals("IT 7.1", h.getJSONArray("techEntries").getJSONObject(0).getString("text"));
+
+            // pacchetto: modello, vendita, seduta
+            String templateId = Crypto.uuid();
+            assertTrue(engine.submitBlocking("package.template.save", j("templateId", templateId, "name", "IT pacchetto " + tag, "serviceId", main, "sessions", 3, "price", "50.00", "validityDays", 90)).optBoolean("ok"));
+            assertTrue(engine.submitBlocking("package.sell", j("customerId", customerId, "templateId", templateId, "method", "CASH")).optBoolean("ok"));
+            JSONObject used = engine.submitBlocking("package.consume", j("appointmentId", appointmentId));
+            assertTrue(used.toString(), used.optBoolean("ok"));
+            assertEquals(1, used.getJSONObject("result").getInt("sessionsUsed"));
+            // conto con acconto: gift card rifiutata
+            JSONObject gift = engine.submitBlocking("giftcard.sell", j("kind", "GIFT", "amount", "100.00", "method", "CARD", "beneficiary", "IT " + tag));
+            assertTrue(gift.optBoolean("ok"));
+            JSONObject refused = engine.submitBlocking("giftcard.pay", j("appointmentId", appointmentId, "code", gift.getJSONObject("result").getString("code"), "amount", sExtra.getString("price")));
+            assertFalse(refused.optBoolean("ok"));
+            assertNull(engine.syncBlocking());
+            assertEquals("IT avviso allergia", engine.find("customers", customerId).getString("alert"));
+            assertTrue(WalletScreens.summary(engine, customerId).startsWith("2 sedute residue"));
+        } finally {
+            pg.createStatement().execute("delete from gift_cards where beneficiary='IT " + tag + "'");
+            pg.createStatement().execute("delete from customer_packages where customer_relation_id='" + customerId + "'");
+            pg.createStatement().execute("delete from package_templates where name='IT pacchetto " + tag + "'");
+            pg.createStatement().execute("delete from appointments where customer_relation_id='" + customerId + "'");
+            pg.createStatement().execute("delete from customer_relations where id='" + customerId + "'");
         }
     }
 

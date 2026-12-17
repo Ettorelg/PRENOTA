@@ -59,7 +59,7 @@ export async function changeAppointmentStatus(actor: ActorContext, input: Status
  * Incasso (acconto o saldo) su un appuntamento completato. Con `autoComplete` un appuntamento attivo viene prima
  * completato (conservando lo stato pagamento); altrimenti deve essere già COMPLETED.
  */
-export async function recordAppointmentPayment(actor: ActorContext, input: { appointmentId: string; amount: number; method: "CASH" | "CARD" | "TRANSFER" | "OTHER"; note?: string | null; autoComplete?: boolean }, options?: UnitOptions) {
+export async function recordAppointmentPayment(actor: ActorContext, input: { appointmentId: string; amount: number; method: "CASH" | "CARD" | "TRANSFER" | "OTHER" | "PACKAGE" | "GIFT_CARD" | "PREPAID"; note?: string | null; autoComplete?: boolean }, options?: UnitOptions) {
   return runUnit(options, async (tx, defer) => {
     let appointment = await lockAppointment(tx, actor.businessId, input.appointmentId, "Prenotazione non disponibile.");
     if (appointment.status !== "COMPLETED") {

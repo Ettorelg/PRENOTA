@@ -130,6 +130,13 @@ public class PortraitPhoneTest extends UiSmokeTest {
         sheetShot(dir, "sheet-customer", () -> CustomerScreens.detail(m, "c1"));
         sheetShot(dir, "sheet-requests", () -> RequestsScreen.show(m));
         sheetShot(dir, "sheet-note", () -> ApptSheet.addNote(m, "a1"));
+        sheetShot(dir, "sheet-new-appointment-multi", this::fillMultiServiceAppointment);
+        sheetShot(dir, "sheet-incassa-wallet", () -> m.incassa("a1"));
+        sheetShot(dir, "sheet-tech-card", this::openTechCard);
+        sheetShot(dir, "sheet-sell-package", () -> WalletScreens.sellPackage(m, "c1"));
+        sheetShot(dir, "sheet-sell-giftcard", () -> WalletScreens.sellCard(m, "c1", "GIFT"));
+        sheetShot(dir, "sheet-pay-voucher", () -> { m.incassa("a1"); idle(); WalletScreens.payVoucher(m, engine.find("appointments", "a1"), m.dialogs.get(m.dialogs.size() - 1)); });
+        sheetShot(dir, "sheet-customer-edit", () -> CustomerScreens.edit(m, "c1"));
     }
 
     static android.widget.Button button(View v, String label) {

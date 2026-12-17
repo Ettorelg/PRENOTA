@@ -28,6 +28,9 @@ final class CustomerScreens {
         MainActivity.Sheet sh = m.newSheet(c == null ? "Cliente" : c.optString("name"));
         LinearLayout box = sh.box;
         if (c != null) {
+            if (!str(c, "alert").isEmpty()) box.addView(alertBanner(m, str(c, "alert")));
+            String wallet = WalletScreens.summary(e, customerId);
+            if (wallet != null) box.addView(m.row("Pacchetti e credito", wallet));
             if (!c.optString("phone").isEmpty()) box.addView(m.row("Telefono", c.optString("phone")));
             if (!c.optString("email").isEmpty()) box.addView(m.row("Email", c.optString("email")));
             box.addView(m.row("Punti", String.valueOf(c.optInt("points"))));
@@ -55,6 +58,14 @@ final class CustomerScreens {
         if (c != null && e.can("clienti.edit")) {
             actions.addView(ApptSheet.btn(m, "Modifica", () -> { sh.dialog.dismiss(); edit(m, customerId); }));
             actions.addView(ApptSheet.btn(m, "Unisci duplicati", () -> merge(m, c, sh)));
+        }
+        if (c != null && e.apiVersion() >= 6) {
+            actions.addView(ApptSheet.btn(m, "Scheda tecnica", () -> TechCard.show(m, customerId)));
+            if (e.can("cassa.incassa")) {
+                actions.addView(ApptSheet.btn(m, "Vendi pacchetto", () -> WalletScreens.sellPackage(m, customerId)));
+                actions.addView(ApptSheet.btn(m, "Prepagata", () -> WalletScreens.sellCard(m, customerId, "PREPAID")));
+                actions.addView(ApptSheet.btn(m, "Gift card", () -> WalletScreens.sellCard(m, customerId, "GIFT")));
+            }
         }
         if (c != null && e.can("cassa.incassa") && LocalApply.fidelityRules(e.snapshot()).length() > 0) {
             actions.addView(ApptSheet.btn(m, "Riscatta premio", () -> { sh.dialog.dismiss(); redeem(m, customerId, null); }));
@@ -104,6 +115,21 @@ final class CustomerScreens {
                     + (f.isNull("pointsExpiresAt") ? "" : " · scadenza " + m.fmtDayTime(f.optString("pointsExpiresAt")))));
         }
         if (cu != null) box.addView(m.row("Account online", cu.optBoolean("hasAccount") ? "Sì" : "No"));
+        JSONObject w = r.optJSONObject("wallet");
+        if (w != null) {
+            m.sectionTitle(box, "Pacchetti, prepagate e gift card");
+            JSONArray pk = w.optJSONArray("packages"), gc = w.optJSONArray("giftCards");
+            int count = 0;
+            for (int i = 0; pk != null && i < pk.length(); i++, count++) {
+                JSONObject p = pk.optJSONObject(i);
+                box.addView(text(m, p.optString("name") + " · " + (p.optInt("sessionsTotal") - p.optInt("sessionsUsed")) + "/" + p.optInt("sessionsTotal") + " sedute residue · scade il " + TechCard.day(p.optString("expiresAt").length() >= 10 ? p.optString("expiresAt").substring(0, 10) : p.optString("expiresAt")), 14, TEXT, false));
+            }
+            for (int i = 0; gc != null && i < gc.length(); i++, count++) {
+                JSONObject g = gc.optJSONObject(i);
+                box.addView(text(m, ("PREPAID".equals(g.optString("kind")) ? "Prepagata " : "Gift card ") + g.optString("code") + " · saldo " + Money.fmt(g.optString("balance")) + " di " + Money.fmt(g.optString("initialAmount")) + (g.optBoolean("active") ? "" : " · disattivata"), 14, TEXT, false));
+            }
+            if (count == 0) box.addView(text(m, "Nessuno.", 14, MUTED, false));
+        }
         m.sectionTitle(box, "Storico appuntamenti");
         JSONArray ap = r.optJSONArray("appointments");
         int n = ap == null ? 0 : Math.min(ap.length(), 50);
@@ -140,6 +166,8 @@ final class CustomerScreens {
         EditText phone = m.field(sh.box, "Telefono", c.optString("phone"), android.text.InputType.TYPE_CLASS_PHONE);
         EditText email = m.field(sh.box, "Email", c.optString("email"), android.text.InputType.TYPE_CLASS_TEXT | android.text.InputType.TYPE_TEXT_VARIATION_EMAIL_ADDRESS);
         EditText notes = m.field(sh.box, "Note", c.optString("notes"), MainActivity.T_TEXT);
+        EditText alert = m.engine.apiVersion() >= 6 ? m.field(sh.box, "Avviso importante (es. allergie) – mostrato in evidenza", str(c, "alert"), MainActivity.T_TEXT) : null;
+        if (alert != null) alert.setTag("customer-alert-input");
         Button save = primary(m, "Salva");
         save.setOnClickListener(v -> {
             try {
@@ -150,6 +178,7 @@ final class CustomerScreens {
                 putChanged(data, "phone", c.optString("phone"), phone.getText().toString().trim());
                 putChanged(data, "email", c.optString("email"), email.getText().toString().trim());
                 putChanged(data, "notes", c.optString("notes"), notes.getText().toString().trim());
+                if (alert != null) putChanged(data, "alert", str(c, "alert"), alert.getText().toString().trim());
                 if (m.enqueue("customer.update", data, "Cliente aggiornato")) { sh.dialog.dismiss(); detail(m, customerId); }
             } catch (Exception ex) { m.toast(ex.getMessage()); }
         });

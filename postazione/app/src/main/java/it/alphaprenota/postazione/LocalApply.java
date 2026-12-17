@@ -114,6 +114,15 @@ public final class LocalApply {
                     JSONObject c = d.getJSONObject("customer");
                     a.put("customerName", c.optString("name")).put("customerPhone", c.optString("phone"));
                 }
+                JSONArray extras = d.optJSONArray("extras");
+                if (extras != null) for (int i = 0; i < extras.length(); i++) {
+                    JSONObject x = extras.getJSONObject(i), xs = find(arr(snap, "services"), x.getString("serviceId"));
+                    int xm = x.optInt("durationMinutes");
+                    a.getJSONArray("extras").put(new JSONObject().put("id", x.optString("extraId", Crypto.uuid())).put("serviceId", x.getString("serviceId")).put("serviceName", xs == null ? "" : xs.optString("name"))
+                            .put("durationMinutes", xm).put("price", Money.str(Money.of(x.optString("price")))));
+                    minutes += xm;
+                }
+                if (extras != null && extras.length() > 0) { setEnd(a, minutes); recalc(a); }
                 all.put(a);
                 break;
             }
@@ -236,7 +245,7 @@ public final class LocalApply {
             case "customer.update": {
                 JSONObject c = find(arr(snap, "customers"), d.getString("customerId"));
                 if (c == null) return;
-                for (String k : new String[]{"name", "phone", "email", "notes"}) if (d.has(k)) c.put(k, d.isNull(k) ? "" : "email".equals(k) ? d.getString(k).toLowerCase(java.util.Locale.ROOT) : d.getString(k));
+                for (String k : new String[]{"name", "phone", "email", "notes", "alert"}) if (d.has(k)) c.put(k, d.isNull(k) ? "" : "email".equals(k) ? d.getString(k).toLowerCase(java.util.Locale.ROOT) : d.getString(k));
                 if (d.has("name")) {
                     JSONArray all = arr(snap, "appointments");
                     for (int i = 0; i < all.length(); i++) { JSONObject a = all.optJSONObject(i); if (c.optString("id").equals(a.optString("customerId"))) a.put("customerName", c.optString("name")); }

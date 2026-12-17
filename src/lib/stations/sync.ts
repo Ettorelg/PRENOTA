@@ -12,6 +12,9 @@ import { ensureServicePricingSchema } from "@/lib/ensure-service-pricing-schema"
 import { channelAvailability } from "@/lib/reminders/channels";
 import { ensureReminderSchema } from "@/lib/reminders/schema";
 import { getReminderSettings } from "@/lib/reminders/settings";
+import { ensureCustomerExtrasSchema } from "@/lib/ensure-customer-extras-schema";
+import { techTypes } from "@/modules/customers/application/tech-card";
+import { walletSnapshot } from "@/modules/wallet/application/wallet";
 import { ensureStationSchema } from "./schema";
 
 const money = (value: unknown) => Number(value ?? 0).toFixed(2);
@@ -20,7 +23,7 @@ type Row = Record<string, unknown>;
 
 /** Istantanea completa per la postazione (vedi docs/API_POSTAZIONE.md). */
 export async function stationSnapshot(businessId: string) {
-  await Promise.all([ensureStationSchema(), ensurePaymentSchema(), ensureFidelitySchema(), ensureAdditionalServicesSchema(), ensureInventorySchema(), ensureServicePricingSchema(), ensureRescheduleSchema(), ensureReminderSchema(), ensureBusinessProfileSchema()]);
+  await Promise.all([ensureStationSchema(), ensurePaymentSchema(), ensureFidelitySchema(), ensureAdditionalServicesSchema(), ensureInventorySchema(), ensureServicePricingSchema(), ensureRescheduleSchema(), ensureReminderSchema(), ensureBusinessProfileSchema(), ensureCustomerExtrasSchema()]);
   const q = async (query: ReturnType<typeof sql>) => (await db.execute(query)).rows as Row[];
   const [business] = await q(sql`select id, name, slug, timezone, address, city, postal_code, phone, email, description, website, instagram, logo_key, cover_key, gallery_keys, business_type, enabled_modules from businesses where id=${businessId}`);
   const [services, staff, operators, customers, appointments, fiscal, closings] = await Promise.all([
@@ -28,7 +31,7 @@ export async function stationSnapshot(businessId: string) {
       coalesce((select json_agg(x.additional_service_id) from service_additional_compatibilities x where x.primary_service_id=s.id), '[]'::json) as compatible_ids from services s left join service_categories c on c.id=s.category_id where s.business_id=${businessId} order by c.name nulls last, s.name`),
     q(sql`select id, name, title, active from staff_members where business_id=${businessId} order by name`),
     q(sql`select id, name, pin_salt, pin_hash, iterations, permissions, admin, staff_member_id from station_operators where business_id=${businessId} and active order by name`),
-    q(sql`select c.id, c.name, c.phone, c.email, c.notes, coalesce(f.points,0) as points, c.reminders_opt_out_at from customer_relations c left join fidelity_cards f on f.business_id=c.business_id and f.customer_relation_id=c.id where c.business_id=${businessId} order by c.name limit 20000`),
+    q(sql`select c.id, c.name, c.phone, c.email, c.notes, c.alert, coalesce(f.points,0) as points, c.reminders_opt_out_at from customer_relations c left join fidelity_cards f on f.business_id=c.business_id and f.customer_relation_id=c.id where c.business_id=${businessId} order by c.name limit 20000`),
     q(sql`select a.id, a.staff_id, a.service_id, a.service_name, a.customer_relation_id, c.name as customer_name, c.phone as customer_phone, a.starts_at, a.ends_at, a.status, a.price, a.amount_paid, a.payment_status, a.notes, a.source, a.version, a.updated_at, a.duration_minutes,
       a.price::numeric + coalesce((select sum(x.price::numeric) from appointment_additional_services x where x.appointment_id=a.id),0) + coalesce((select sum(p.quantity*p.unit_price) from appointment_products p where p.appointment_id=a.id),0) as total
       from appointments a join customer_relations c on c.id=a.customer_relation_id
@@ -59,11 +62,13 @@ export async function stationSnapshot(businessId: string) {
     q(sql`select id, product_id, quantity, reason, note, created_at from inventory_movements where business_id=${businessId} order by created_at desc limit 50`),
     q(sql`select id, promotion_id, status, recipient_count, success_count, failure_count, sent_at, created_at from promotion_broadcasts where business_id=${businessId} order by created_at desc limit 20`),
   ]);
-  const [reminderSettings, reminderChannels, reminderRows] = await Promise.all([
+  const [reminderSettings, reminderChannels, reminderRows, wallet, technicalTypes] = await Promise.all([
     getReminderSettings(businessId),
     channelAvailability(businessId),
     q(sql`select l.appointment_id, l.kind, l.channel, l.status, l.detail, l.created_at, l.sent_at from reminder_log l join appointments a on a.id=l.appointment_id and a.starts_at=l.appointment_starts_at
       where l.business_id=${businessId} and a.starts_at >= date_trunc('day', now() - interval '1 day') and a.starts_at < now() + interval '31 days' order by l.created_at`),
+    walletSnapshot(businessId),
+    techTypes(businessId),
   ]);
   const remindersBy = reminderRows.reduce<Record<string, Row[]>>((acc, row) => { (acc[String(row.appointment_id)] ??= []).push(row); return acc; }, {});
   const byAppointment = <T,>(rows: Row[], map: (row: Row) => T) => rows.reduce<Record<string, T[]>>((acc, row) => { (acc[String(row.appointment_id)] ??= []).push(map(row)); return acc; }, {});
@@ -101,7 +106,7 @@ export async function stationSnapshot(businessId: string) {
     },
     staff: staff.map(s => ({ id: s.id, name: s.name, title: s.title ?? null, active: Boolean(s.active) })),
     operators: operators.map(o => ({ id: o.id, name: o.name, pinSalt: o.pin_salt, pinHash: o.pin_hash, iterations: Number(o.iterations), permissions: JSON.parse(String(o.permissions || "[]")) as string[], admin: Boolean(o.admin), staffId: o.staff_member_id ?? null })),
-    customers: customers.map(c => ({ id: c.id, name: c.name, phone: c.phone ?? null, email: c.email ?? null, points: Number(c.points), notes: c.notes ?? null, remindersOptOut: c.reminders_opt_out_at != null })),
+    customers: customers.map(c => ({ id: c.id, name: c.name, phone: c.phone ?? null, email: c.email ?? null, points: Number(c.points), notes: c.notes ?? null, remindersOptOut: c.reminders_opt_out_at != null, alert: c.alert || null })),
     appointments: appointments.map(a => ({ id: a.id, staffId: a.staff_id, serviceId: a.service_id, serviceName: a.service_name, customerId: a.customer_relation_id, customerName: a.customer_name, customerPhone: a.customer_phone ?? null, startsAt: iso(a.starts_at), endsAt: iso(a.ends_at), status: a.status, price: money(a.price), total: money(a.total), amountPaid: money(a.amount_paid), paymentStatus: a.payment_status, notes: a.notes ?? null, source: a.source,
       version: Number(a.version), updatedAt: iso(a.updated_at), durationMinutes: Number(a.duration_minutes), extras: extrasBy[String(a.id)] ?? [], products: productsBy[String(a.id)] ?? [],
       reminders: (remindersBy[String(a.id)] ?? []).map(r => ({ kind: r.kind, channel: r.channel, status: r.status, detail: r.detail ?? null, at: iso(r.sent_at ?? r.created_at) })) })),
@@ -112,7 +117,10 @@ export async function stationSnapshot(businessId: string) {
       description: business.description ?? null, website: business.website ?? null, instagram: business.instagram ?? null, logoKey: business.logo_key || null, coverKey: business.cover_key || null,
       galleryKeys: String(business.gallery_keys ?? "").split(",").map(k => k.trim()).filter(Boolean), mediaUploads: bucketConfigured() } : null,
     modules: { businessType: business?.business_type ?? "BEAUTY", enabled: parseModules(business?.enabled_modules as string | null), available: OPTIONAL_MODULES, businessTypes: BUSINESS_TYPES },
-    apiVersion: 5,
+    // aggiunte compatibili (apiVersion 6): avviso cliente, scheda tecnica (tipi), pacchetti, prepagate, gift card
+    wallet,
+    techTypes: technicalTypes,
+    apiVersion: 6,
     fiscal: { model: f?.model ?? null, host: f?.host ?? null, port: f ? Number(f.port) : 80, vatCode: f?.vat_code ?? "1", verified: Boolean(f?.verified),
       // aggiunta compatibile (apiVersion 3): ultime 10 chiusure Z di tutte le postazioni
       closings: closings.map(c => ({ id: c.id, deviceId: c.device_id, outcome: c.outcome, zNumber: c.z_number == null ? null : Number(c.z_number), closingDate: c.closing_date, total: money(c.total), receiptsCount: Number(c.receipts_count), createdAt: iso(c.created_at) })) },

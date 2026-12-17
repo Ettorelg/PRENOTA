@@ -18,14 +18,15 @@ echo "sdk.dir=/opt/android-sdk" > local.properties   # non versionato
 POSTAZIONE_IT_URL=http://localhost:3178 POSTAZIONE_IT_DB=postgresql://beauty@localhost:5432/beauty ./gradlew testDebugUnitTest
 ```
 
-Versione 0.6.0 (versionCode 8): API postazione v4 + aggiornamento in-app. I test girano senza emulatore (Robolectric 4.14, SDK 34):
+Versione 0.8.0 (versionCode 12): API postazione v6 (più servizi per appuntamento, avviso cliente, scheda tecnica, pacchetti, prepagate e gift card). Dalla 0.6.0: aggiornamento in-app. I test girano senza emulatore (Robolectric 4.14, SDK 34):
 `SecureStore` ha un'implementazione sostituibile (`SecureStore.impl`), nei test `FakeSealer` sostituisce l'Android Keystore.
 Le dipendenze Maven Central sono scaricate anche dal mirror Google (`settings.gradle`) perché repo.maven.apache.org
 risponde 429 dalla rete di build.
 
 Progetto Gradle standard: AGP 8.7.2, Gradle 8.14.3 (wrapper), Java 8 sorgente, minSdk 28,
-targetSdk 35, `applicationId it.alphasystemsrl.prenota.postazione`. Nessun Kotlin, Compose o
-WebView: viste Android native costruite da codice, come AlphaMenu. Dipendenze:
+targetSdk 35, `applicationId it.alphasystemsrl.prenota.postazione`. Nessun Kotlin o Compose: viste Android
+native costruite da codice, come AlphaMenu. Unica WebView (dalla 0.8.0): documento HTML invisibile generato in locale per
+stampare/salvare in PDF la scheda tecnica con `PrintManager` (nessuna pagina remota). Dipendenze:
 BouncyCastle `bcprov-jdk18on` (licenza MIT) per Ed25519 su Android 9; ZXing `core` 3.5.3 (Apache-2.0) per il QR del link prenotazioni.
 
 ## Aggiornamento in-app (da Postazione 0.6.0 / Staff 1.4.0)
