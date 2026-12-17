@@ -6,4 +6,4 @@ export function ensureRescheduleSchema() { schemaPromise ??= (async () => {
   await db.execute(sql.raw("CREATE INDEX IF NOT EXISTS reschedule_appointment_status_idx ON appointment_reschedule_requests(appointment_id,status)"));
   await db.execute(sql.raw("CREATE INDEX IF NOT EXISTS reschedule_staff_period_idx ON appointment_reschedule_requests(proposed_staff_id,proposed_starts_at,proposed_ends_at)"));
   await db.execute(sql.raw("CREATE INDEX IF NOT EXISTS reschedule_token_idx ON appointment_reschedule_requests(customer_token_hash)"));
-})(); return schemaPromise; }
+})().catch(error => { schemaPromise = undefined; throw error; }); return schemaPromise; }

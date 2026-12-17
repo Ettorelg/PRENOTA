@@ -8,7 +8,7 @@ import { AppNav } from "../app-nav";
 import { ConfirmSubmitButton } from "../confirm-submit-button";
 import { AbsenceForm } from "./absence-form";
 import { WorkingDayForm } from "./working-day-form";
-import { addAbsence, addWorkingHours, assignCategory, assignService, createOwnerStaffProfile, createStaffMember, deleteStaffMember, deleteWorkingHours, inviteStaffMember, removeAssignedService, revokeStaffAccess, saveWorkingDayState, updateStaffMember, updateWorkingHours } from "./actions";
+import { addAbsence, assignCategory, assignService, createOwnerStaffProfile, createStaffMember, deleteStaffMember, deleteWorkingHours, inviteStaffMember, removeAssignedService, revokeStaffAccess, saveWorkingDayState, updateStaffMember, updateWorkingHours } from "./actions";
 
 const weekdays = ["Lunedì", "Martedì", "Mercoledì", "Giovedì", "Venerdì", "Sabato", "Domenica"];
 const weekdayValues = [1, 2, 3, 4, 5, 6, 0];

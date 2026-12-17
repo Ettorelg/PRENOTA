@@ -32,7 +32,8 @@ export function reminderLinks(appointmentId: string) {
     manage: `${base}/promemoria/${token}`,
     confirm: `${base}/promemoria/${token}?azione=conferma`,
     cancel: `${base}/promemoria/${token}?azione=annulla`,
-    reschedule: `${base}/account/appointments/${appointmentId}`,
+    // Senza account: pagina firmata che mostra gli orari liberi e invia la richiesta al salone.
+    reschedule: `${base}/promemoria/${token}/sposta`,
     unsubscribe: `${base}/promemoria/${token}?azione=disiscrivi`,
   };
 }

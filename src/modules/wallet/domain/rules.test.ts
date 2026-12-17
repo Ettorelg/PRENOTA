@@ -47,8 +47,9 @@ describe("pacchetti a sedute", () => {
 
 describe("varie", () => {
   it("codice gift card leggibile", () => {
-    expect(giftCardCode(() => 0)).toBe("GC-AAAA-AAAA");
-    expect(giftCardCode()).toMatch(/^GC-[A-Z2-9]{4}-[A-Z2-9]{4}$/);
+    expect(giftCardCode(() => 0)).toBe("GC-AAAA-AAAA-AAAA");
+    expect(giftCardCode()).toMatch(/^GC-[A-HJ-NP-Z2-9]{4}-[A-HJ-NP-Z2-9]{4}-[A-HJ-NP-Z2-9]{4}$/);
+    expect(new Set(Array.from({ length: 200 }, () => giftCardCode())).size).toBe(200);
     expect(normalizeCode(" gc-ab12 -cd34 ")).toBe("GC-AB12-CD34");
   });
   it("durata totale con servizi in sequenza e in parallelo", () => {

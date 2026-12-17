@@ -1,9 +1,9 @@
 import { and, eq, gt, lt, or, sql } from "drizzle-orm";
 import { db } from "@/db/client";
-import { appointmentEvents, appointments, businesses, customerRelations, services, staffMembers, staffServices } from "@/db/schema";
+import { appointmentEvents, appointments, businesses, customerRelations, services, staffAbsences, staffMembers, staffServices, workingHours } from "@/db/schema";
 import { sendBookingConfirmation } from "@/lib/staff-invitations";
 import { actorNote, assertStaffScope, DomainError, runUnit, type ActorContext, type Tx, type UnitOptions } from "@/modules/shared/application/actor";
-import { servicePricingFor } from "../domain/pricing";
+import { localParts, servicePricingFor } from "../domain/pricing";
 
 export const normalizePhone = (value?: string | null) => value?.replace(/\D/g, "") || undefined;
 
@@ -56,6 +56,44 @@ export async function findStaffConflict(tx: Tx, businessId: string, staffId: str
   return row?.id;
 }
 
+/** L'intervallo [from, to) (minuti dalla mezzanotte) è coperto da turni, unendo quelli contigui (es. 8-13 + 13-20)? */
+export function withinShifts(shifts: { start: number; end: number }[], from: number, to: number) {
+  let reached = from;
+  for (const shift of [...shifts].sort((a, b) => a.start - b.start)) {
+    if (shift.start > reached) break;
+    if (shift.end > reached) reached = shift.end;
+    if (reached >= to) return true;
+  }
+  return reached >= to;
+}
+
+/** Lock per operatore (stesso usato da prenotazione, spostamento, lista d'attesa e modifiche di durata). */
+export async function lockStaffSchedule(tx: Tx, staffId: string) {
+  await tx.execute(sql`select pg_advisory_xact_lock(hashtext(${staffId}))`);
+}
+
+/**
+ * Verifica completa di una fascia per un operatore (da chiamare dopo `lockStaffSchedule`): turno di lavoro, assenze
+ * e sovrapposizioni. `schedule: "overlap"` salta turno/assenze (override "walk-in" della postazione), mai le sovrapposizioni.
+ */
+export async function assertSlotAvailable(tx: Tx, input: { businessId: string; staffId: string; startsAt: Date; endsAt: Date; timezone: string; excludeAppointmentId?: string; schedule?: "full" | "overlap"; capacity?: number }) {
+  if ((input.schedule ?? "full") === "full") {
+    const local = localParts(input.startsAt, input.timezone);
+    const minutes = Math.round((input.endsAt.getTime() - input.startsAt.getTime()) / 60_000);
+    const shifts = await tx.select({ start: workingHours.startMinutes, end: workingHours.endMinutes }).from(workingHours).where(and(eq(workingHours.businessId, input.businessId), eq(workingHours.staffId, input.staffId), eq(workingHours.weekday, local.weekday)));
+    if (!withinShifts(shifts, local.minutes, local.minutes + minutes)) throw new DomainError("Orario fuori dal turno dell’operatore.", { code: "OUTSIDE_WORKING_HOURS" });
+    const [absence] = await tx.select({ id: staffAbsences.id }).from(staffAbsences).where(and(eq(staffAbsences.businessId, input.businessId), eq(staffAbsences.staffId, input.staffId), lt(staffAbsences.startsAt, input.endsAt), gt(staffAbsences.endsAt, input.startsAt))).limit(1);
+    if (absence) throw new DomainError("Operatore assente nella fascia selezionata.", { code: "STAFF_ABSENT" });
+  }
+  if ((input.capacity ?? 1) > 1) {
+    // Servizi di gruppo: sovrapposizioni ammesse fino alla capienza (come la prenotazione online).
+    const [busy] = await tx.select({ total: sql<number>`count(*)::int` }).from(appointments).where(and(eq(appointments.businessId, input.businessId), eq(appointments.staffId, input.staffId), lt(appointments.startsAt, input.endsAt), gt(appointments.endsAt, input.startsAt), sql`${appointments.status} in ('BOOKED','CONFIRMED','ARRIVED')`, input.excludeAppointmentId ? sql`${appointments.id} <> ${input.excludeAppointmentId}` : undefined));
+    if ((busy?.total ?? 0) >= input.capacity!) throw new DomainError("Lo slot ha raggiunto il numero massimo di posti.", { code: "OVERLAP" });
+    return;
+  }
+  if (await findStaffConflict(tx, input.businessId, input.staffId, input.startsAt, input.endsAt, input.excludeAppointmentId)) throw new DomainError("La fascia si sovrappone a un altro appuntamento dell’operatore.", { code: "OVERLAP" });
+}
+
 export type BookAppointmentInput = {
   appointmentId?: string;
   staffId: string;
@@ -85,7 +123,7 @@ export async function bookAppointment(actor: ActorContext, input: BookAppointmen
   if (!selection) throw new DomainError(input.rules.requireAssignment ? "Operatore non abilitato per questo servizio." : "Servizio o operatore non trovato.");
   if (input.rules.requireFuture && input.startsAt <= new Date()) throw new DomainError("L’appuntamento deve essere nel futuro.");
   return runUnit(options, async (tx, defer) => {
-    await tx.execute(sql`select pg_advisory_xact_lock(hashtext(${input.staffId}))`);
+    await lockStaffSchedule(tx, input.staffId);
     const customer = await resolveCustomer(tx, actor.businessId, input.customer, { ambiguous: input.rules.ambiguousCustomer, updateKnown: input.rules.updateKnownCustomer, missingMessage: input.rules.missingCustomerMessage });
     const pricing = servicePricingFor(selection, await hasCompletedService(tx, actor.businessId, customer.id, input.serviceId), input.durationMinutes);
     const endsAt = new Date(input.startsAt.getTime() + pricing.durationMinutes * 60_000);

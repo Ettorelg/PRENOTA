@@ -4,7 +4,7 @@ import { NextResponse } from "next/server";
 import { z } from "zod";
 import { bucket, bucketConfigured } from "@/lib/bucket";
 import { businessMediaPrefix } from "@/lib/business-profile";
-import { MEDIA_ERROR, MEDIA_MAX_BYTES, storeBusinessImage, validImage } from "@/lib/media-upload";
+import { MEDIA_ERROR, MEDIA_MAX_BYTES, sniffImageType, storeBusinessImage } from "@/lib/media-upload";
 import { authenticateStation } from "@/lib/stations/auth";
 import { ADMIN_PERMISSION, OperationError, operatorAllowed } from "@/lib/stations/operations";
 
@@ -23,9 +23,10 @@ export async function POST(request: Request) {
   if (length > MEDIA_MAX_BYTES + 64 * 1024) return NextResponse.json({ error: MEDIA_ERROR }, { status: 413, headers: noStore });
   const form = await request.formData().catch(() => null);
   const file = form?.get("file");
-  if (!validImage(file)) return NextResponse.json({ error: MEDIA_ERROR }, { status: 400, headers: noStore });
+  const type = await sniffImageType(file);
+  if (!type || !(file instanceof File)) return NextResponse.json({ error: MEDIA_ERROR }, { status: 400, headers: noStore });
   if (!bucketConfigured()) return unavailable();
-  return NextResponse.json({ key: await storeBusinessImage(device.businessId, file) }, { headers: noStore });
+  return NextResponse.json({ key: await storeBusinessImage(device.businessId, file, type) }, { headers: noStore });
 }
 
 /** URL firmato (1 h) per l'anteprima di un'immagine dell'attività: `?key=businesses/<id>/...`. */

@@ -10,12 +10,14 @@ import { ensurePaymentSchema } from "@/lib/ensure-payment-schema";
 import { ensureRescheduleSchema } from "@/lib/ensure-reschedule-schema";
 import { ensureServicePricingSchema } from "@/lib/ensure-service-pricing-schema";
 import { ensureCustomerExtrasSchema } from "@/lib/ensure-customer-extras-schema";
+import { ensureBusinessProfileSchema } from "@/lib/ensure-business-profile-schema";
 import { ensureReminderSchema } from "@/lib/reminders/schema";
 import { saveReminderSettings } from "@/lib/reminders/settings";
 import { addAppointmentNote } from "@/modules/appointments/application/staff-app";
 import { bookAppointment } from "@/modules/appointments/application/booking";
 import { addAdditionalService, addCustomProductToAppointment, addInventoryProductToAppointment, changeAppointmentService, removeAdditionalService, removeProductFromAppointment, updateAppointmentPrice } from "@/modules/appointments/application/edit";
 import { approveCustomerReschedule, cancelServiceOccurrence, createServiceOccurrences, moveAppointment, proposeAppointmentReschedule, rejectCustomerReschedule, removeWaitlistEntry } from "@/modules/appointments/application/reschedule";
+import { reversePayment } from "@/modules/appointments/application/reversal";
 import { changeAppointmentStatus, lockAppointment, recordAppointmentPayment } from "@/modules/appointments/application/status";
 import { parseTimeToMinutes } from "@/modules/availability/domain/time-slots";
 import { createService, createServiceCategory, deleteService, updateService } from "@/modules/catalog/application/catalog";
@@ -62,6 +64,18 @@ async function requireInventory(ctx: Ctx) {
   if (!(await ctx.business()).modules.includes("INVENTORY")) throw new DomainError("Modulo magazzino non attivo.");
 }
 
+/** Limite anti-enumerazione dei codici gift card: al massimo CODE_FAILURE_LIMIT codici errati per dispositivo in 10 minuti. */
+export const CODE_FAILURE_LIMIT = 10;
+async function assertCodeAttemptsLeft(device: StationDevice) {
+  const [row] = (await db.execute(sql`select count(*)::int as n from station_code_failures where device_id=${device.id} and created_at > now() - interval '10 minutes'`)).rows as { n: number }[];
+  if ((row?.n ?? 0) >= CODE_FAILURE_LIMIT) throw new DomainError("Troppi codici errati da questa postazione: riprova tra qualche minuto.");
+}
+/** Registrato fuori dalla transazione dell'operazione (che viene annullata). */
+async function recordCodeFailure(device: StationDevice) {
+  await db.execute(sql`insert into station_code_failures(business_id,device_id) values(${device.businessId},${device.id})`);
+  await db.execute(sql`delete from station_code_failures where created_at < now() - interval '1 day'`);
+}
+
 const ctxTx = (options: UnitOptions) => { if (!options.tx) throw new Error("transazione mancante"); return options.tx; };
 const saleMethod = z.enum(["CASH", "CARD", "TRANSFER", "OTHER"]);
 
@@ -87,7 +101,8 @@ const HANDLERS: Record<string, Handler> = {
       const [service] = (await tx.execute(sql`select name, duration_minutes, price, adds_duration from services where id=${extra.serviceId} and business_id=${actor.businessId} and active`)).rows as { name: string; duration_minutes: number; price: string; adds_duration: boolean | null }[];
       if (!service) throw new DomainError(`Servizio aggiuntivo ${index + 1} non trovato: nessun appuntamento creato.`);
       try {
-        const added = await addAdditionalService(actor, { appointmentId: data.appointmentId, serviceId: extra.serviceId, extraId: extra.extraId ?? undefined,
+        // Creazione dalla postazione: stessa regola walk-in dell'appuntamento principale (solo sovrapposizioni).
+        const added = await addAdditionalService(actor, { appointmentId: data.appointmentId, serviceId: extra.serviceId, extraId: extra.extraId ?? undefined, schedule: "overlap",
           durationMinutes: extra.durationMinutes ?? (service.adds_duration === false ? 0 : Number(service.duration_minutes)), price: extra.price ?? Number(service.price) }, options);
         extraIds.push(added.extraId);
       } catch (error) {
@@ -100,6 +115,11 @@ const HANDLERS: Record<string, Handler> = {
   "payment.record": { permission: "cassa.incassa", run: async ({ actor, op, options }) => {
     const data = z.object({ appointmentId: uuid, amount: z.coerce.number().positive().max(100000), method: z.enum(["CASH", "CARD", "TRANSFER", "OTHER"]), note: z.string().max(300).nullish() }).parse(op.data);
     return recordAppointmentPayment(actor, { ...data, autoComplete: true }, options);
+  } },
+  // Storno incasso (anche seduta pacchetto / gift card / prepagata). Il documento fiscale di annullo/reso va fatto sul registratore.
+  "payment.reverse": { permission: "cassa.storno", run: async ({ actor, op, options }) => {
+    const data = z.object({ paymentId: uuid, reason: z.string().trim().min(3).max(300) }).parse(op.data);
+    return reversePayment(actor, { paymentId: data.paymentId, reason: data.reason, reversalId: op.id }, options);
   } },
   "fiscal.receipt": { permission: "cassa.fiscale", run: async ({ tx, device, op, actor }) => {
     const data = z.object({ appointmentId: uuid.nullish(), amount: z.coerce.number().min(0), documentNumber: z.string().max(60).nullish(), documentDate: z.string().max(40).nullish(), outcome: z.enum(["EMITTED", "UNCERTAIN", "FAILED"]), model: z.string().max(40).nullish(), detail: z.string().max(2000).nullish() }).parse(op.data);
@@ -121,12 +141,13 @@ const HANDLERS: Record<string, Handler> = {
     return moveAppointment(actor, { appointmentId: data.appointmentId, startsAt: data.startsAt, staffId: data.staffId ?? undefined, expectedVersion: data.expectedVersion ?? undefined, timezone: (await business()).timezone }, options);
   } },
   "appointment.service": { permission: "agenda.edit", run: async ({ actor, op, options }) => {
-    const data = z.object({ appointmentId: uuid, serviceId: uuid, durationMinutes: z.coerce.number().int().min(5).max(480).nullish() }).parse(op.data);
-    return changeAppointmentService(actor, { appointmentId: data.appointmentId, serviceId: data.serviceId, durationMinutes: data.durationMinutes ?? undefined }, options);
+    const data = z.object({ appointmentId: uuid, serviceId: uuid, durationMinutes: z.coerce.number().int().min(5).max(480).nullish(), force: z.boolean().default(false) }).parse(op.data);
+    return changeAppointmentService(actor, { appointmentId: data.appointmentId, serviceId: data.serviceId, durationMinutes: data.durationMinutes ?? undefined, schedule: data.force ? "overlap" : "full" }, options);
   } },
   "appointment.extra.add": { permission: "agenda.edit", run: async ({ actor, op, options }) => {
-    const data = z.object({ appointmentId: uuid, extraId: uuid.nullish(), serviceId: uuid, durationMinutes: z.coerce.number().int().min(0).max(480), price: money }).parse(op.data);
-    return addAdditionalService(actor, { ...data, extraId: data.extraId ?? undefined }, options);
+    // force: l'operatore ha confermato di sforare turno/assenza (come un walk-in); le sovrapposizioni restano vietate.
+    const data = z.object({ appointmentId: uuid, extraId: uuid.nullish(), serviceId: uuid, durationMinutes: z.coerce.number().int().min(0).max(480), price: money, force: z.boolean().default(false) }).parse(op.data);
+    return addAdditionalService(actor, { appointmentId: data.appointmentId, serviceId: data.serviceId, durationMinutes: data.durationMinutes, price: data.price, extraId: data.extraId ?? undefined, schedule: data.force ? "overlap" : "full" }, options);
   } },
   "appointment.extra.remove": { permission: "agenda.edit", run: async ({ actor, op, options }) => removeAdditionalService(actor, z.object({ extraId: uuid }).parse(op.data), options) },
   "appointment.product.add": { permission: "agenda.edit", run: async ctx => {
@@ -226,11 +247,11 @@ const HANDLERS: Record<string, Handler> = {
     if (!rows.rows.length) throw new DomainError("Cliente non trovato.");
     return { optOut: data.optOut };
   } },
-  "reminders.settings": { permission: ADMIN, run: async ({ actor, op }) => {
+  "reminders.settings": { permission: ADMIN, run: async ({ tx, actor, op }) => {
     const data = z.object({ enabled: z.boolean(), mode: z.enum(["HOURS_BEFORE", "DAY_BEFORE_AT"]), hoursBefore: z.coerce.number().int().min(3).max(72), dayBeforeTime: z.string().regex(/^([01]\d|2[0-3]):[0-5]\d$/), shortEnabled: z.boolean(), shortHoursBefore: z.coerce.number().int().min(1).max(6),
       channels: z.object({ EMAIL: z.boolean(), PUSH: z.boolean(), WHATSAPP: z.boolean() }) }).parse(op.data);
-    // Le impostazioni vivono fuori dalla transazione dell'operazione (stessa funzione della dashboard).
-    return saveReminderSettings(actor.businessId, { ...data, channels: { ...data.channels, SMS: false } });
+    // Nella transazione dell'operazione: se la registrazione dell'operazione fallisce, le impostazioni non restano salvate a metà.
+    return saveReminderSettings(actor.businessId, { ...data, channels: { ...data.channels, SMS: false } }, tx);
   } },
   // ---- v5: configurazione (solo operatori admin) ----
   "fiscal.settings": { permission: ADMIN, run: async ({ tx, actor, op }) => storeFiscalSettings(tx, actor.businessId, fiscalSettingsSchema.parse(op.data)) },
@@ -240,7 +261,7 @@ const HANDLERS: Record<string, Handler> = {
     const rows = await tx.execute(sql`update businesses set enabled_modules=${modules}, ${businessType ? sql`business_type=${businessType}, ` : sql``}updated_at=now() where id=${actor.businessId} returning business_type`);
     return { modules: parseModules(modules), businessType: (rows.rows[0] as { business_type?: string } | undefined)?.business_type ?? null };
   } },
-  "business.profile": { permission: ADMIN, run: async ({ actor, op }) => {
+  "business.profile": { permission: ADMIN, run: async ({ tx, actor, op }) => {
     const prefix = businessMediaPrefix(actor.businessId);
     const mediaKey = z.string().max(300).refine(key => key.startsWith(prefix) && !key.includes(".."), "Immagine non valida.");
     const text = (max: number) => z.string().trim().max(max).nullish().transform(value => value ?? "");
@@ -250,8 +271,8 @@ const HANDLERS: Record<string, Handler> = {
       logoKey: mediaKey.nullish().or(z.literal("")), coverKey: mediaKey.nullish().or(z.literal("")), galleryKeys: z.array(mediaKey).max(MAX_GALLERY_IMAGES).default([]),
     }).parse(op.data);
     const profile = businessProfileSchema.parse({ ...data, logoKey: data.logoKey ?? "", coverKey: data.coverKey ?? "", galleryKeys: [...new Set(data.galleryKeys)].join(",") });
-    // Fuori dalla transazione dell'operazione (stessa funzione della dashboard).
-    await saveBusinessProfileFor(actor.businessId, profile);
+    // Stessa funzione della dashboard, nella transazione dell'operazione.
+    await saveBusinessProfileFor(actor.businessId, profile, tx);
     return { saved: true };
   } },
   // ---- v6: scheda tecnica, pacchetti, prepagate e gift card ----
@@ -277,10 +298,16 @@ const HANDLERS: Record<string, Handler> = {
     const data = z.object({ cardId: uuid.nullish(), kind: z.enum(["GIFT", "PREPAID"]), code: z.string().trim().max(40).nullish(), customerId: uuid.nullish(), beneficiary: z.string().trim().max(100).nullish(), amount: z.coerce.number().positive().max(10000), method: saleMethod, validityDays: z.coerce.number().int().min(1).max(3650).nullish() }).parse(op.data);
     return sellGiftCard(actor, { ...data, cardId: data.cardId ?? undefined }, options);
   } },
-  "giftcard.pay": { permission: "cassa.incassa", run: async ({ actor, op, options }) => {
+  "giftcard.pay": { permission: "cassa.incassa", run: async ({ actor, op, options, device }) => {
     const data = z.object({ appointmentId: uuid, code: z.string().trim().max(40).nullish(), cardId: uuid.nullish(), amount: z.coerce.number().positive().max(100000) }).parse(op.data);
     if (!data.code && !data.cardId) throw new DomainError("Indica il codice della carta.");
-    return payWithVoucher(actor, data, options);
+    if (data.code && !data.cardId) await assertCodeAttemptsLeft(device);
+    try {
+      return await payWithVoucher(actor, data, options);
+    } catch (error) {
+      if (data.code && !data.cardId && error instanceof DomainError && error.message === "Carta non trovata.") await recordCodeFailure(device);
+      throw error;
+    }
   } },
   "giftcard.active": { permission: ADMIN, run: async ({ actor, op, options }) => setGiftCardActive(actor, z.object({ cardId: uuid, active: z.boolean() }).parse(op.data), options) },
   "wallet.settings": { permission: ADMIN, run: async ({ actor, op, options }) => saveWalletSettings(actor, z.object({ packageReceiptAtSale: z.boolean() }).parse(op.data), options) },
@@ -316,7 +343,7 @@ export const OPERATION_TYPES = Object.fromEntries(Object.entries(HANDLERS).map((
 
 let schemasReady: Promise<unknown> | undefined;
 function ensureSchemas() {
-  schemasReady ??= Promise.all([ensureStationSchema(), ensurePaymentSchema(), ensureFidelitySchema(), ensureAdditionalServicesSchema(), ensureInventorySchema(), ensureServicePricingSchema(), ensureRescheduleSchema(), ensureReminderSchema(), ensureCustomerExtrasSchema()]).catch(error => { schemasReady = undefined; throw error; });
+  schemasReady ??= Promise.all([ensureStationSchema(), ensurePaymentSchema(), ensureFidelitySchema(), ensureAdditionalServicesSchema(), ensureInventorySchema(), ensureServicePricingSchema(), ensureRescheduleSchema(), ensureReminderSchema(), ensureCustomerExtrasSchema(), ensureBusinessProfileSchema()]).catch(error => { schemasReady = undefined; throw error; });
   return schemasReady;
 }
 
@@ -337,15 +364,29 @@ export async function operatorAllowed(device: StationDevice, operatorId: string 
 
 const parseResult = (value: string | null | undefined) => { try { return value ? JSON.parse(value) : undefined; } catch { return undefined; } };
 
+type StoredOutcome = { ok: boolean; error: string | null; result: string | null };
+const outcomeOf = (id: string, previous: StoredOutcome): OperationResult => {
+  const result = parseResult(previous.result);
+  return previous.ok ? { id, ok: true, ...(result !== undefined ? { result } : {}) } : { id, ok: false, error: previous.error ?? "Operazione rifiutata.", retry: false, ...(result !== undefined ? { result } : {}) };
+};
+/** Esito già registrato per questo id, solo se appartiene all'attività del dispositivo (un id di un'altra attività non rivela nulla). */
+async function storedOutcome(device: StationDevice, id: string) {
+  const done = await db.execute(sql`select ok, error, result from station_operations where id=${id} and business_id=${device.businessId}`);
+  return done.rows[0] as StoredOutcome | undefined;
+}
+const pgError = (error: unknown) => {
+  const e = error as { code?: string; constraint?: string; cause?: { code?: string; constraint?: string } };
+  return { code: e?.code ?? e?.cause?.code, constraint: e?.constraint ?? e?.cause?.constraint };
+};
+/** Violazione della chiave primaria di station_operations: lo stesso id è stato registrato in parallelo (doppio invio). */
+export const isDuplicateOperationId = (error: unknown) => { const { code, constraint } = pgError(error); return code === "23505" && constraint === "station_operations_pkey"; };
+const DUPLICATE_ID_ERROR = "Dati in conflitto con lo stato attuale (id duplicato o riferimento non valido).";
+
 /** Applica un'operazione in modo idempotente (stesso id → stessa risposta, nessun nuovo effetto). */
 export async function applyOperation(device: StationDevice, op: StationOperation): Promise<OperationResult> {
   await ensureSchemas();
-  const done = await db.execute(sql`select ok, error, result from station_operations where id=${op.id}`);
-  const previous = done.rows[0] as { ok: boolean; error: string | null; result: string | null } | undefined;
-  if (previous) {
-    const result = parseResult(previous.result);
-    return previous.ok ? { id: op.id, ok: true, ...(result !== undefined ? { result } : {}) } : { id: op.id, ok: false, error: previous.error ?? "Operazione rifiutata.", retry: false, ...(result !== undefined ? { result } : {}) };
-  }
+  const previous = await storedOutcome(device, op.id);
+  if (previous) return outcomeOf(op.id, previous);
   try {
     const handler = HANDLERS[op.type];
     if (!handler) throw new OperationError(`Tipo di operazione non supportato: ${op.type}`);
@@ -369,13 +410,23 @@ export async function applyOperation(device: StationDevice, op: StationOperation
     for (const task of followUps) await task().catch(error => console.error("Station follow-up failed", error));
     return { id: op.id, ok: true, ...(result !== undefined ? { result } : {}) };
   } catch (error) {
-    const code = (error as { code?: string; cause?: { code?: string } })?.code ?? (error as { cause?: { code?: string } })?.cause?.code;
+    // Doppio invio concorrente dello stesso id: l'altra richiesta ha già registrato l'esito → si restituisce quello.
+    if (isDuplicateOperationId(error)) {
+      const stored = await storedOutcome(device, op.id);
+      return stored ? outcomeOf(op.id, stored) : { id: op.id, ok: false, error: DUPLICATE_ID_ERROR, retry: false };
+    }
+    const { code } = pgError(error);
     const constraint = code === "23505" || code === "23P01" || code === "23503" || code === "22P02" || code === "23514";
     const known = error instanceof OperationError || error instanceof DomainError || error instanceof z.ZodError || constraint;
-    const message = error instanceof z.ZodError ? "Dati operazione non validi." : constraint ? "Dati in conflitto con lo stato attuale (id duplicato o riferimento non valido)." : error instanceof Error ? error.message : "Errore";
+    const message = error instanceof z.ZodError ? "Dati operazione non validi." : constraint ? DUPLICATE_ID_ERROR : error instanceof Error ? error.message : "Errore";
     if (!known) { console.error("Station operation failed", op.type, error); return { id: op.id, ok: false, error: "Errore temporaneo del server.", retry: true }; }
     const details = error instanceof DomainError && error.details !== undefined ? error.details : undefined;
-    await db.execute(sql`insert into station_operations(id,business_id,device_id,operator_id,type,ok,error,result) values(${op.id},${device.businessId},${device.id},${op.operatorId ?? null},${op.type},false,${message},${details === undefined ? null : JSON.stringify(details)}) on conflict(id) do nothing`);
+    const inserted = await db.execute(sql`insert into station_operations(id,business_id,device_id,operator_id,type,ok,error,result) values(${op.id},${device.businessId},${device.id},${op.operatorId ?? null},${op.type},false,${message},${details === undefined ? null : JSON.stringify(details)}) on conflict(id) do nothing returning id`);
+    if (!inserted.rows.length) {
+      // Un invio parallelo dello stesso id ha già registrato un esito (anche positivo): vale quello.
+      const stored = await storedOutcome(device, op.id);
+      return stored ? outcomeOf(op.id, stored) : { id: op.id, ok: false, error: DUPLICATE_ID_ERROR, retry: false };
+    }
     return { id: op.id, ok: false, error: message, retry: false, ...(details !== undefined ? { result: details } : {}) };
   }
 }

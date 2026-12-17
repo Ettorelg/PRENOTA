@@ -12,7 +12,7 @@ import java.io.File;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 
-/** Dialoghi nativi dell'aggiornamento in-app (copia di postazione/.../AppUpdateUi.java: tenerle allineate). */
+/** Dialoghi nativi dell'aggiornamento in-app (stessa classe in Postazione e Staff: tenerle allineate). */
 public final class AppUpdateUi {
     /** Ritorna un motivo per rimandare l'installazione, o null. */
     public interface Gate { String busyReason(); }

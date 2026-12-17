@@ -26,7 +26,7 @@ import java.util.Set;
 import java.util.TreeSet;
 
 /**
- * Aggiornamento in-app per APK distribuiti fuori dal Play Store (stessa classe in Postazione e Staff).
+ * Aggiornamento in-app per APK distribuiti fuori dal Play Store (stessa classe in Postazione e Staff: tenerle allineate, verificato da src/lib/android-updater-sync.test.ts).
  * Flusso: manifest JSON dal server → download in cache con hash SHA-256 → verifica che il certificato
  * di firma dell'APK sia identico a quello dell'app installata → installazione con PackageInstaller.
  * Android chiede comunque conferma all'utente (salvo app installer-of-record su Android 12+).
@@ -58,8 +58,19 @@ public final class AppUpdate {
         m.size = o.optLong("size", -1);
         m.notes = o.optString("notes", "");
         m.minSupportedVersionCode = o.optInt("minSupportedVersionCode", 0);
-        if (!m.apkUrl.startsWith("https://") && !m.apkUrl.startsWith("http://")) throw new Exception("URL APK non valido");
+        if (!isAllowedUrl(m.apkUrl)) throw new Exception("URL APK non valido: solo https");
         return m;
+    }
+
+    /** Solo https; http ammesso unicamente verso localhost/emulatore (test e sviluppo). */
+    public static boolean isAllowedUrl(String url) {
+        try {
+            URL u = new URL(url);
+            if ("https".equals(u.getProtocol())) return true;
+            if (!"http".equals(u.getProtocol())) return false;
+            String h = u.getHost();
+            return "localhost".equals(h) || "127.0.0.1".equals(h) || "10.0.2.2".equals(h);
+        } catch (Exception e) { return false; }
     }
 
     public static boolean isNewer(Manifest m, long installedVersionCode) { return m != null && m.versionCode > installedVersionCode; }
@@ -109,6 +120,7 @@ public final class AppUpdate {
     // ------------------------------------------------------------ rete
 
     public static Manifest fetch(String manifestUrl) throws Exception {
+        if (!isAllowedUrl(manifestUrl)) throw new Exception("URL aggiornamenti non valido: solo https");
         HttpURLConnection c = (HttpURLConnection) new URL(manifestUrl).openConnection();
         c.setConnectTimeout(10_000); c.setReadTimeout(15_000);
         c.setRequestProperty("Accept", "application/json");

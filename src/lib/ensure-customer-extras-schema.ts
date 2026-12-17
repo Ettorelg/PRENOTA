@@ -22,6 +22,9 @@ export function ensureCustomerExtrasSchema() {
       `CREATE TABLE IF NOT EXISTS gift_cards (id uuid PRIMARY KEY DEFAULT gen_random_uuid(), business_id uuid NOT NULL REFERENCES businesses(id) ON DELETE CASCADE, kind text NOT NULL CHECK (kind IN ('GIFT','PREPAID')), code text NOT NULL, customer_relation_id uuid REFERENCES customer_relations(id) ON DELETE SET NULL, beneficiary text, initial_amount numeric(10,2) NOT NULL CHECK (initial_amount > 0), balance numeric(10,2) NOT NULL CHECK (balance >= 0), payment_method text NOT NULL, expires_at timestamptz, active boolean NOT NULL DEFAULT true, sold_by text, created_at timestamptz NOT NULL DEFAULT now(), updated_at timestamptz NOT NULL DEFAULT now(), UNIQUE(business_id, code))`,
       `CREATE TABLE IF NOT EXISTS gift_card_movements (id uuid PRIMARY KEY DEFAULT gen_random_uuid(), business_id uuid NOT NULL REFERENCES businesses(id) ON DELETE CASCADE, card_id uuid NOT NULL REFERENCES gift_cards(id) ON DELETE CASCADE, amount numeric(10,2) NOT NULL, kind text NOT NULL, appointment_id uuid REFERENCES appointments(id) ON DELETE SET NULL, note text, created_at timestamptz NOT NULL DEFAULT now())`,
       `CREATE INDEX IF NOT EXISTS gift_card_movements_card_idx ON gift_card_movements(card_id)`,
+      // Storno di un utilizzo: movimento REFUND collegato al REDEEM originale (al massimo uno).
+      `ALTER TABLE gift_card_movements ADD COLUMN IF NOT EXISTS reversal_of uuid REFERENCES gift_card_movements(id) ON DELETE SET NULL`,
+      `CREATE UNIQUE INDEX IF NOT EXISTS gift_card_movements_reversal_unique ON gift_card_movements(reversal_of) WHERE reversal_of IS NOT NULL`,
     ]) await db.execute(sql.raw(statement));
   })().catch(error => { ready = undefined; throw error; });
   return ready;

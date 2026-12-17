@@ -144,7 +144,13 @@ final class CustomerScreens {
         int np = pa == null ? 0 : Math.min(pa.length(), 50);
         for (int i = 0; i < np; i++) {
             JSONObject p = pa.optJSONObject(i);
-            box.addView(text(m, m.fmtDayTime(p.optString("paidAt")) + " · " + Money.fmt(p.optString("amount")) + " · " + Labels.method(p.optString("method")) + (p.optString("note").isEmpty() || p.isNull("note") ? "" : " · " + p.optString("note")), 14, TEXT, false));
+            box.addView(text(m, ReversalScreens.describe(m, p), 14, TEXT, false));
+            if ((m.engine.can("cassa.storno") || m.engine.isAdmin()) && ReversalScreens.reversible(p)) {
+                android.widget.Button b = secondary(m, "Storna " + Money.fmt(p.optString("amount")));
+                b.setTag("reverse-" + p.optString("id"));
+                b.setOnClickListener(v -> ReversalScreens.reverse(m, p, null));
+                box.addView(b, lpm(-1, -2, dp(m, 2)));
+            }
         }
         if (np == 0) box.addView(text(m, "Nessun pagamento.", 14, MUTED, false));
         m.sectionTitle(box, "Premi riscattati");

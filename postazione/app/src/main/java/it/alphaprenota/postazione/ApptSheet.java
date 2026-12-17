@@ -116,6 +116,8 @@ final class ApptSheet {
         if (edit && act) mods.add(tagged(btn(m, "+ Aggiuntivo", () -> { d.dismiss(); addExtra(m, id); }), "appt-extra"));
         if (edit && productsEditable && e.inventory().optBoolean("enabled")) mods.add(tagged(btn(m, "+ Articolo", () -> { d.dismiss(); addProduct(m, id); }), "appt-product"));
         if (cash && !closed) mods.add(tagged(btn(m, "Modifica prezzo", () -> { d.dismiss(); editPrice(m, id); }), "appt-price"));
+        if ((e.can("cassa.storno") || e.isAdmin()) && Money.of(a.optString("amountPaid")).signum() > 0 && !a.optString("customerId").isEmpty())
+            mods.add(tagged(btn(m, "Storna incasso", () -> { d.dismiss(); ReversalScreens.forAppointment(m, id, a.optString("customerId")); }), "appt-reverse"));
         if (edit) mods.add(tagged(btn(m, "+ Nota", () -> { d.dismiss(); addNote(m, id); }), "appt-note"));
         group(m, box, "Modifica", mods);
 
@@ -299,6 +301,16 @@ final class ApptSheet {
         sh.dialog.show();
     }
 
+    /** "Consenti fuori turno": come un walk-in, salta turno e assenze (mai le sovrapposizioni). */
+    static android.widget.CheckBox overrideBox(MainActivity m, LinearLayout box, String tag) {
+        android.widget.CheckBox cb = new android.widget.CheckBox(m);
+        cb.setText("Consenti fuori turno / durante un'assenza (cliente già presente)");
+        cb.setTextSize(15);
+        cb.setTag(tag);
+        box.addView(cb);
+        return cb;
+    }
+
     // ------------------------------------------------------------------ servizio
     static void changeService(MainActivity m, String id) {
         Engine e = m.engine;
@@ -311,13 +323,15 @@ final class ApptSheet {
         sh.box.addView(m.label("Servizio"));
         sh.box.addView(sp, lp(-1, dp(m, 52)));
         EditText dur = m.field(sh.box, "Durata in minuti (vuoto = durata del servizio)", "", MainActivity.T_INT);
-        sh.box.addView(text(m, "Il prezzo viene ricalcolato dal server (anche prezzo ripetizione).", 13, MUTED, false));
+        sh.box.addView(text(m, "Il prezzo viene ricalcolato dal server (anche prezzo ripetizione). Se la durata aumenta, il server controlla turno, assenze e sovrapposizioni.", 13, MUTED, false));
+        android.widget.CheckBox force = overrideBox(m, sh.box, "service-force");
         Button save = primary(m, "Salva");
         save.setOnClickListener(v -> {
             try {
                 JSONObject data = new JSONObject().put("appointmentId", id).put("serviceId", services.get(sp.getSelectedItemPosition()).getString("id"));
                 String ds = dur.getText().toString().trim();
                 if (!ds.isEmpty()) { int n = Integer.parseInt(ds); if (n < 5 || n > 480) { m.toast("Durata 5–480 minuti"); return; } data.put("durationMinutes", n); }
+                if (force.isChecked()) data.put("force", true);
                 if (m.enqueue("appointment.service", data, "Servizio cambiato")) sh.dialog.dismiss();
             } catch (Exception ex) { m.toast(ex.getMessage()); }
         });
@@ -351,6 +365,7 @@ final class ApptSheet {
         JSONObject s0 = services.get(0);
         dur.setText(String.valueOf(s0.optBoolean("addsDuration", true) ? s0.optInt("durationMinutes") : 0));
         price.setText(MainActivity.moneyInput(s0.optString("price")));
+        android.widget.CheckBox force = overrideBox(m, sh.box, "extra-force");
         Button save = primary(m, "Aggiungi");
         save.setOnClickListener(v -> {
             try {
@@ -359,6 +374,7 @@ final class ApptSheet {
                 if (n < 0 || n > 480 || p == null || p.signum() < 0) { m.toast("Valori non validi"); return; }
                 JSONObject data = new JSONObject().put("appointmentId", id).put("extraId", Crypto.uuid())
                         .put("serviceId", services.get(sp.getSelectedItemPosition()).getString("id")).put("durationMinutes", n).put("price", Money.str(p));
+                if (force.isChecked()) data.put("force", true);
                 if (m.enqueue("appointment.extra.add", data, "Aggiuntivo inserito")) { sh.dialog.dismiss(); show(m, id); }
             } catch (Exception ex) { m.toast("Valori non validi"); }
         });
@@ -387,6 +403,7 @@ final class ApptSheet {
             public void onItemSelected(android.widget.AdapterView<?> p, View v, int pos, long l) { free.setVisibility(pos == 0 ? View.VISIBLE : View.GONE); }
             public void onNothingSelected(android.widget.AdapterView<?> p) {}
         });
+        android.widget.CheckBox force = overrideBox(m, sh.box, "extra-force");
         Button save = primary(m, "Aggiungi");
         save.setOnClickListener(v -> {
             try {

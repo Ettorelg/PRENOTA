@@ -19,9 +19,10 @@ export type BusinessProfileInput = z.infer<typeof businessProfileSchema>;
 export const businessMediaPrefix = (businessId: string) => `businesses/${businessId}/`;
 export const MAX_GALLERY_IMAGES = 30;
 
-export async function saveBusinessProfileFor(businessId: string, data: BusinessProfileInput) {
+/** `executor`: transazione dell'operazione (postazione) oppure il pool (dashboard). */
+export async function saveBusinessProfileFor(businessId: string, data: BusinessProfileInput, executor: Pick<typeof db, "update"> = db) {
   await ensureBusinessProfileSchema();
-  await db.update(businesses).set({ ...data, email: data.email || null, updatedAt: new Date() }).where(eq(businesses.id, businessId));
+  await executor.update(businesses).set({ ...data, email: data.email || null, updatedAt: new Date() }).where(eq(businesses.id, businessId));
 }
 
 export async function readBusinessProfile(businessId: string) {

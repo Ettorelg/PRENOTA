@@ -215,6 +215,7 @@ public final class Engine {
             catch (Api.HttpError h) { if (h.status == 401 || h.status == 403) httpError[0] = h; throw h; }
         });
         opResults.putAll(r.responses);
+        for (java.util.Map.Entry<String, JSONObject> x : r.responses.entrySet()) db.settleCash(x.getKey(), x.getValue().optBoolean("ok"));
         if (httpError[0] != null) throw httpError[0];
         if (r.failed > 0) notifyChanged();
         return r;
@@ -242,8 +243,33 @@ public final class Engine {
         JSONObject x = rs == null ? null : rs.optJSONObject(0);
         if (x == null) throw new java.io.IOException("Risposta del server senza esito");
         online = true;
-        if (x.optBoolean("ok")) { synchronized (this) { applyLocal(type, data, x.optJSONObject("result")); persistSnapshot(); } notifyChanged(); }
+        if (x.optBoolean("ok")) {
+            logConfirmedCash(id, type, data, x.optJSONObject("result"));
+            synchronized (this) { applyLocal(type, data, x.optJSONObject("result")); persistSnapshot(); }
+            notifyChanged();
+        }
         return x;
+    }
+
+    /** Movimento di cassa di un'operazione già confermata dal server (vendite, utilizzo buoni, storni). */
+    private void logConfirmedCash(String id, String type, JSONObject data, JSONObject result) {
+        String cardKind = null;
+        if ("giftcard.pay".equals(type)) {
+            JSONObject card = findCard(result == null ? data.optString("cardId") : result.optString("cardId", data.optString("cardId")), data.optString("code"));
+            cardKind = card == null ? null : card.optString("kind");
+        }
+        CashLog.Entry c = CashLog.entry(type, data, result, cardKind);
+        if (c != null) db.logCash(id, c.appointmentId, c.amount, c.method, operator == null ? "" : operator.optString("name"), c.kind, CashLog.OK);
+    }
+
+    private synchronized JSONObject findCard(String cardId, String code) {
+        JSONObject w = snapshot == null ? null : snapshot.optJSONObject("wallet");
+        JSONArray cards = w == null ? null : w.optJSONArray("giftCards");
+        if (cards != null) for (int i = 0; i < cards.length(); i++) {
+            JSONObject c = cards.optJSONObject(i);
+            if (c != null && ((!cardId.isEmpty() && cardId.equals(c.optString("id"))) || (!code.isEmpty() && code.equalsIgnoreCase(c.optString("code"))))) return c;
+        }
+        return null;
     }
 
     public void submit(String type, JSONObject data, Callback<JSONObject> cb) {
@@ -251,8 +277,11 @@ public final class Engine {
     }
 
     // ------------------------------------------------------------ letture online (v2)
+    /** Letture online: inviano l'operatore che ha sbloccato l'app (X-Operator-Id), verificato dal server per report e schede cliente. */
     public JSONObject getBlocking(String path) throws Exception {
-        JSONObject r = Api.call(baseUrl(), "GET", path, bearer(), null);
+        java.util.Map<String, String> h = new java.util.HashMap<>();
+        synchronized (this) { if (operator != null) h.put("X-Operator-Id", operator.optString("id")); }
+        JSONObject r = Api.call(baseUrl(), "GET", path, bearer(), null, h);
         online = true;
         return r;
     }
@@ -461,8 +490,22 @@ public final class Engine {
 
     /** Verifica PIN (PBKDF2, lenta) su thread di lavoro. */
     public void checkPin(JSONObject op, String pin, Callback<Boolean> cb) {
-        io.execute(() -> deliver(cb, Crypto.verifyPin(pin, op.optString("pinSalt"), op.optString("pinHash"), op.optInt("iterations")), null));
+        io.execute(() -> {
+            long wait = PinGuard.waitSeconds(localLong("pin_locked_until"), System.currentTimeMillis());
+            if (wait > 0) { deliver(cb, null, new IllegalStateException("Troppi PIN errati: riprova tra " + wait + " s")); return; }
+            boolean ok = Crypto.verifyPin(pin, op.optString("pinSalt"), op.optString("pinHash"), op.optInt("iterations"));
+            if (ok) { db.put("pin_failures", null); db.put("pin_locked_until", null); }
+            else {
+                int failures = localInt("pin_failures", 0) + 1;
+                setLocalInt("pin_failures", failures);
+                long lock = PinGuard.lockMillis(failures);
+                if (lock > 0) db.put("pin_locked_until", String.valueOf(System.currentTimeMillis() + lock));
+            }
+            deliver(cb, ok, null);
+        });
     }
+
+    private long localLong(String key) { try { return Long.parseLong(db.get(key)); } catch (Exception e) { return 0; } }
 
     // ------------------------------------------------------------ operazioni
     /** Accoda un'operazione, la applica subito alla cache locale e prova a inviarla. */
@@ -470,7 +513,8 @@ public final class Engine {
         String id = Crypto.uuid();
         String op = operator == null ? null : operator.optString("id");
         db.insert(id, type, op, Instant.now().toString(), data);
-        if ("payment.record".equals(type)) db.logPayment(id, data.optString("appointmentId"), data.optString("amount"), data.optString("method"), operator == null ? "" : operator.optString("name"));
+        // Registro cassa: in attesa finché il server non conferma (rifiuto = riga cancellata), vedi flushOutbox.
+        if ("payment.record".equals(type)) db.logCash(id, data.optString("appointmentId"), data.optString("amount"), data.optString("method"), operator == null ? "" : operator.optString("name"), CashLog.INCASSO, CashLog.PENDING);
         synchronized (this) { applyLocal(type, data, null); persistSnapshot(); }
         notifyChanged();
         syncOutboxSoon();
@@ -512,9 +556,11 @@ public final class Engine {
     private final java.util.concurrent.atomic.AtomicInteger fiscalRunning = new java.util.concurrent.atomic.AtomicInteger();
     private volatile long lastFiscalStart;
     /** Esegue un'operazione fiscale tracciandola: l'aggiornamento in-app non si installa mentre è in corso. */
-    private void fiscal(Runnable r) {
+    private void fiscal(Runnable r) { fiscal(r, false); }
+    /** commands = invia documenti/chiusure al registratore: solo questi bloccano l'aggiornamento per 2 minuti dopo l'avvio. */
+    private void fiscal(Runnable r, boolean commands) {
         fiscalRunning.incrementAndGet();
-        lastFiscalStart = System.currentTimeMillis();
+        if (commands) lastFiscalStart = System.currentTimeMillis();
         try {
             fiscalIo.execute(() -> { try { r.run(); } finally { fiscalRunning.decrementAndGet(); } });
         } catch (RuntimeException e) { fiscalRunning.decrementAndGet(); throw e; }
@@ -637,7 +683,7 @@ public final class Engine {
             }
             sendFiscalOutcome(e, null);
             deliver(cb, e, null);
-        });
+        }, true);
     }
 
     private void sendFiscalOutcome(FiscalJournal.Entry e, String note) {
@@ -695,7 +741,7 @@ public final class Engine {
             } finally { closeWire(w); }
             if (FiscalClosing.Z.equals(kind)) sendClosing(e);
             deliver(cb, e, null);
-        });
+        }, true);
     }
 
     /** DCR13: registra una Z eseguita dal Fiscal Core se il contatore "i/" è aumentato rispetto all'ultima registrata. */

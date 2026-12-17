@@ -2,6 +2,7 @@ import { and, eq, isNull, sql } from "drizzle-orm";
 import { db } from "@/db/client";
 import { appointmentEvents, appointmentRescheduleRequests, appointments, customerRelations, fidelityCards, fidelityRedemptions } from "@/db/schema";
 import { ensureRescheduleSchema } from "@/lib/ensure-reschedule-schema";
+import { assertBusinessActive } from "@/lib/licence";
 import { notifyBusinessTeam } from "@/lib/push-notifications";
 
 const when = (date: Date, timeZone: string) => date.toLocaleString("it-IT", { dateStyle: "short", timeStyle: "short", timeZone });
@@ -31,6 +32,7 @@ export async function cancelAppointmentAsCustomer(id: string, opts: { userId?: s
     if (!booking || !["BOOKED", "CONFIRMED"].includes(booking.status) || booking.startsAt.getTime() - Date.now() < 60 * 60 * 1000) {
       throw new Error("Questo appuntamento non può più essere annullato online.");
     }
+    await assertBusinessActive(booking.businessId, tx);
 
     const updated = await tx
       .update(appointments)

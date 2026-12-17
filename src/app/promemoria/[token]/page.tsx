@@ -42,7 +42,7 @@ export default async function ReminderPage({ params, searchParams }: { params: P
     <p>Stato: <strong>{row.status === "CONFIRMED" ? "Confermato" : row.status === "BOOKED" ? "Prenotato" : row.status === "CANCELLED" ? "Annullato" : row.status}</strong></p>
     {open ? <div className="button-row" style={{ flexWrap: "wrap" }}>
       {row.status === "BOOKED" ? button("conferma", "Confermo, ci sarò", azione === "annulla" ? "ghost-button" : "primary-button") : null}
-      <Link className="ghost-button link-button" href={`/account/appointments/${id}`}>Chiedi di spostarlo</Link>
+      <Link className="ghost-button link-button" href={`/promemoria/${encodeURIComponent(plainToken)}/sposta`}>Chiedi di spostarlo</Link>
       {button("annulla", "Annulla appuntamento", azione === "annulla" ? "danger-button" : "ghost-button")}
     </div> : null}
     {azione === "annulla" && open ? <p className="muted">Premi “Annulla appuntamento” per confermare l’annullamento.</p> : null}

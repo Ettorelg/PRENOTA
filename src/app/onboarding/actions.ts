@@ -4,6 +4,7 @@ import { and, eq } from "drizzle-orm";
 import { headers } from "next/headers";
 import { redirect } from "next/navigation";
 import { z } from "zod";
+import { isValidTimeZone } from "@/modules/availability/domain/timezone";
 import { db } from "@/db/client";
 import { businessMemberships, businesses, locations } from "@/db/schema";
 import { auth } from "@/lib/auth";
@@ -13,7 +14,7 @@ import { ensureBusinessProfileSchema } from "@/lib/ensure-business-profile-schem
 const onboardingSchema = z.object({
   businessName: z.string().trim().min(2).max(100),
   locationName: z.string().trim().min(2).max(100),
-  timezone: z.string().trim().min(3).max(64),
+  timezone: z.string().trim().min(3).max(64).refine(isValidTimeZone, "Fuso orario non valido."),
 });
 
 export async function onboardBusiness(formData: FormData) {

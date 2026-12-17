@@ -1,6 +1,7 @@
 import { redirect } from "next/navigation";
 import { requireBusinessContext } from "@/lib/business-context";
 import { AppNav } from "../app-nav";
+import { computeCashSummary } from "@/modules/reports/application/cash";
 import { computeBusinessReport } from "@/modules/reports/application/report";
 import { percentage } from "@/modules/reports/domain/report";
 
@@ -11,6 +12,8 @@ export default async function StatisticsPage({ searchParams }: { searchParams: P
   if (context.role !== "OWNER") redirect("/app/agenda");
   const query = await searchParams;
   const report = await computeBusinessReport({ businessId: context.businessId, timezone: context.timezone, from: query.from, to: query.to });
+  const cash = await computeCashSummary({ businessId: context.businessId, timezone: context.timezone, from: report.from, to: report.to });
+  const methodLabel: Record<string, string> = { CASH: "Contanti", CARD: "Carta", TRANSFER: "Bonifico", OTHER: "Altro", PACKAGE: "Sedute pacchetto", GIFT_CARD: "Gift card", PREPAID: "Prepagata" };
   const { from, to, revenue: totalRevenue, previousRevenue, growthPercent: growth, byStaff, byService, byCategory } = report;
   const completed = { length: report.completed };
   const past = { length: report.outcomes.past };
@@ -36,6 +39,16 @@ export default async function StatisticsPage({ searchParams }: { searchParams: P
       <article className="module-card"><h2>{report.completionRatePercent}%</h2><p>Tasso di completamento</p></article>
       <article className="module-card"><h2>{report.appointments}</h2><p>Appuntamenti nel periodo</p></article>
       <article className="module-card"><h2>{completed.length}</h2><p>Servizi eseguiti nel periodo</p></article>
+    </section>
+
+    <section className="management-grid">
+      <article className="panel"><h2>Incassato nel periodo · {money(Number(cash.collected.total))}</h2><p className="muted">Denaro ricevuto: servizi, vendite di pacchetti, gift card e prepagate, al netto degli storni.</p>
+        {cash.collected.byMethod.map((row) => <div className="statistics-line" key={row.method}><span>{methodLabel[row.method] ?? row.method}<small>{row.count} incassi</small></span><strong>{money(Number(row.amount))}</strong></div>)}
+        <div className="statistics-line"><span>di cui vendite pacchetti</span><strong>{money(Number(cash.collected.packageSales.amount))}</strong></div>
+        <div className="statistics-line"><span>di cui gift card / prepagate</span><strong>{money(Number(cash.collected.giftCardSales.amount) + Number(cash.collected.prepaidSales.amount))}</strong></div>
+        {Number(cash.collected.reversals) ? <div className="statistics-line"><span>Storni (già sottratti)</span><strong>−{money(Number(cash.collected.reversals))}</strong></div> : null}</article>
+      <article className="panel"><h2>Consumo buoni · {money(Number(cash.voucherUsage.total))}</h2><p className="muted">Valore già incassato alla vendita e consumato nel periodo: non è nuovo incasso.</p>
+        {cash.voucherUsage.byMethod.length ? cash.voucherUsage.byMethod.map((row) => <div className="statistics-line" key={row.method}><span>{methodLabel[row.method] ?? row.method}<small>{row.count} utilizzi</small></span><strong>{money(Number(row.amount))}</strong></div>) : <p className="muted">Nessun utilizzo di pacchetti o carte.</p>}</article>
     </section>
 
     <section className="management-grid">

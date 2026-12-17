@@ -23,6 +23,9 @@ export function ensureStationSchema() {
       `CREATE TABLE IF NOT EXISTS fiscal_closings (id uuid PRIMARY KEY, business_id uuid NOT NULL REFERENCES businesses(id) ON DELETE CASCADE, device_id uuid NOT NULL, operator_id uuid, kind text NOT NULL DEFAULT 'Z', outcome text NOT NULL, model text, z_number integer, closing_date date NOT NULL, total numeric(12,2) NOT NULL, receipts_count integer NOT NULL DEFAULT 0, detail text, created_at timestamptz NOT NULL DEFAULT now(), updated_at timestamptz NOT NULL DEFAULT now())`,
       `CREATE INDEX IF NOT EXISTS fiscal_closings_business_idx ON fiscal_closings(business_id, closing_date)`,
       `ALTER TABLE station_operators ADD COLUMN IF NOT EXISTS staff_member_id uuid REFERENCES staff_members(id) ON DELETE SET NULL`,
+      // Tentativi falliti di ricerca codice gift card per dispositivo (limite anti-enumerazione).
+      `CREATE TABLE IF NOT EXISTS station_code_failures (id bigserial PRIMARY KEY, business_id uuid NOT NULL REFERENCES businesses(id) ON DELETE CASCADE, device_id uuid NOT NULL, created_at timestamptz NOT NULL DEFAULT now())`,
+      `CREATE INDEX IF NOT EXISTS station_code_failures_device_idx ON station_code_failures(device_id, created_at)`,
     ]) await db.execute(sql.raw(statement));
   })().catch(error => { ready = undefined; throw error; });
   return ready;
@@ -34,6 +37,7 @@ export const STATION_PERMISSIONS = [
   ["agenda.all", "Agenda di tutto lo staff (senza: solo il proprio membro dello staff collegato)"],
   ["cassa.incassa", "Incassare"],
   ["cassa.fiscale", "Emettere scontrini"],
+  ["cassa.storno", "Stornare incassi, sedute di pacchetto e pagamenti con gift card/prepagata"],
   ["clienti.view", "Vedere i clienti"],
   ["clienti.edit", "Modificare e unire i clienti"],
   ["magazzino", "Magazzino (carico/scarico, nuovi articoli)"],

@@ -21,6 +21,6 @@ export function ensureBusinessProfileSchema() {
     } finally {
       await client.end();
     }
-  })();
+  })().catch(error => { ready = undefined; throw error; });
   return ready;
 }
