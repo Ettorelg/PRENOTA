@@ -467,6 +467,21 @@ public final class Engine {
     public List<String> takeOperationErrors() { return db.takeUnseenErrors(); }
 
     // ------------------------------------------------------------ fiscale
+    private final java.util.concurrent.atomic.AtomicInteger fiscalRunning = new java.util.concurrent.atomic.AtomicInteger();
+    private volatile long lastFiscalStart;
+    /** Esegue un'operazione fiscale tracciandola: l'aggiornamento in-app non si installa mentre è in corso. */
+    private void fiscal(Runnable r) {
+        fiscalRunning.incrementAndGet();
+        lastFiscalStart = System.currentTimeMillis();
+        try {
+            fiscalIo.execute(() -> { try { r.run(); } finally { fiscalRunning.decrementAndGet(); } });
+        } catch (RuntimeException e) { fiscalRunning.decrementAndGet(); throw e; }
+    }
+    /** Motivo per rimandare un aggiornamento dell'app (null = libero). */
+    public String updateDeferReason() { return AppUpdate.deferReason(fiscalRunning.get() > 0, lastFiscalStart, System.currentTimeMillis()); }
+    public static final String UPDATE_MANIFEST_PATH = "/api/app-updates/postazione";
+    public String updateManifestUrl() { return baseUrl().replaceAll("/+$", "") + UPDATE_MANIFEST_PATH; }
+
     public JSONObject fiscalConfig() { JSONObject s = snapshot(); return s == null ? null : s.optJSONObject("fiscal"); }
 
     public String fiscalModel() {
@@ -507,7 +522,7 @@ public final class Engine {
 
     /** Solo lettura: numero di chiusure Z completate (DCR13, comando "i/"). Nessun comando fiscale di chiusura. */
     public void readZCounter(Callback<Integer> cb) {
-        fiscalIo.execute(() -> {
+        fiscal(() -> {
             AxonProtocol.Wire w = null;
             try {
                 if (!"AXON_DCR13".equals(fiscalModel())) throw new Exception("Contatore Z disponibile solo su DCR13");
@@ -521,7 +536,7 @@ public final class Engine {
     }
 
     public void testFiscal(Callback<String> cb) {
-        fiscalIo.execute(() -> {
+        fiscal(() -> {
             AxonProtocol.Wire w = null;
             try {
                 String reason = fiscalUnavailableReason();
@@ -536,7 +551,7 @@ public final class Engine {
 
     /** Emette lo scontrino col pattern journal e accoda fiscal.receipt con l'esito. */
     public void emitReceipt(String appointmentId, String description, BigDecimal amount, String method, Callback<FiscalJournal.Entry> cb) {
-        fiscalIo.execute(() -> {
+        fiscal(() -> {
             FiscalJournal.Entry e = new FiscalJournal.Entry();
             e.id = Crypto.uuid(); e.appointmentId = appointmentId; e.amount = Money.str(amount); e.method = method;
             e.model = fiscalModel(); e.createdAt = System.currentTimeMillis();
@@ -601,7 +616,7 @@ public final class Engine {
      * DCR13: rifiutata (la Z si esegue dal Fiscal Core, poi {@link #registerDcr13Closing}).
      */
     public void runClosing(String kind, boolean confirmSecondZ, String total, int receipts, Callback<FiscalClosing.Entry> cb) {
-        fiscalIo.execute(() -> {
+        fiscal(() -> {
             FiscalClosing.Entry e = newClosing(kind, total, receipts);
             AxonProtocol.Wire w = null;
             try {
@@ -630,7 +645,7 @@ public final class Engine {
 
     /** DCR13: registra una Z eseguita dal Fiscal Core se il contatore "i/" è aumentato rispetto all'ultima registrata. */
     public void registerDcr13Closing(String total, int receipts, Callback<FiscalClosing.Entry> cb) {
-        fiscalIo.execute(() -> {
+        fiscal(() -> {
             AxonProtocol.Wire w = null;
             try {
                 if (!can("chiusure")) throw new Exception("Operatore senza permesso chiusure");
@@ -653,7 +668,7 @@ public final class Engine {
 
     /** Sola lettura per la verifica manuale di un esito incerto. */
     public void readClosingState(Callback<String> cb) {
-        fiscalIo.execute(() -> {
+        fiscal(() -> {
             AxonProtocol.Wire w = null;
             try {
                 String reason = fiscalUnavailableReason();
@@ -675,7 +690,7 @@ public final class Engine {
     }
 
     public void reviewClosing(String id, boolean done, int zNumber, Callback<Void> cb) {
-        fiscalIo.execute(() -> {
+        fiscal(() -> {
             try {
                 if (!can("chiusure")) throw new Exception("Operatore senza permesso chiusure");
                 FiscalClosing.review(db, id, done, zNumber, operator == null ? "" : operator.optString("name"));
@@ -697,7 +712,7 @@ public final class Engine {
     }
 
     public void reviewFiscal(String id, boolean emitted, String documentNumber, Callback<Void> cb) {
-        fiscalIo.execute(() -> {
+        fiscal(() -> {
             try {
                 FiscalJournal.review(db, id, emitted, documentNumber);
                 String who = operator == null ? "" : operator.optString("name");

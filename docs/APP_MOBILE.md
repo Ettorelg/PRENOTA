@@ -3,7 +3,7 @@
 > Dalla **1.3.0 (versionCode 4)** l'app si chiama **"Alpha Prenota Staff"** (stesso appId `it.alphasystemsrl.prenota`,
 > si aggiorna sopra la 1.2.0). Serve sia agli **operatori** sia al **titolare**.
 
-## App Staff (1.3.0)
+## App Staff (1.4.0, versionCode 5)
 
 | Chi | Cosa vede | Navigazione |
 |---|---|---|
@@ -28,6 +28,39 @@
 Approccio **ibrido**: l'app nativa (Capacitor, cartella `mobile/`) carica il gestionale
 `https://prenota.alphasystemsrl.it/app`; le schermate più usate verranno poi riscritte in nativo.
 Destinatari: **solo titolare e staff**. I clienti continuano a prenotare dal sito (`/s/[slug]`).
+
+## Aggiornamento in-app (da Postazione 0.6.0 / Staff 1.4.0)
+
+Le app installate fuori dal Play Store si aggiornano da sole: niente più APK inviati in chat.
+
+- **Server**: `GET /api/app-updates/{postazione|staff}` restituisce `{ versionCode, versionName, apkUrl, sha256, size, notes, minSupportedVersionCode }`
+  (no-store). L'APK è servito da `GET /api/app-updates/{app}/{file}.apk` (`application/vnd.android.package-archive`, cache immutabile:
+  il nome contiene la versione). APK e `manifest.json` stanno in `app-updates/` nel repo (solo l'ultima versione per app) e vengono
+  copiati nell'output standalone da `scripts/copy-standalone-assets.mjs`: su Railway basta il deploy di `main`.
+- **App**: all'avvio e ogni 4 ore (Staff: all'avvio/rientro, max ogni 4 ore) legge il manifest; se c'è una versione più recente mostra
+  "Aggiornamento disponibile x.y.z" con le novità (`Più tardi` la rimanda di 4 ore; se `minSupportedVersionCode` supera la versione
+  installata il dialogo non è annullabile). `Aggiorna ora` scarica in cache con barra di avanzamento, verifica dimensione e SHA-256,
+  verifica che package, versionCode e **certificato di firma** dell'APK coincidano con l'app installata, poi installa con
+  `PackageInstaller`. Nella Postazione il pulsante manuale è in Cassa › Registro fiscale › "Controlla aggiornamenti app".
+- **Cosa vede l'utente**: la prima volta Android chiede di consentire "Installa app sconosciute" per l'app (si apre la schermata delle
+  impostazioni, poi si tocca di nuovo `Aggiorna ora`); poi compare la conferma di sistema "Vuoi aggiornare questa app?". Dal secondo
+  aggiornamento in poi, su Android 12+, la conferma può non comparire perché l'app è diventata installer di se stessa
+  (`USER_ACTION_NOT_REQUIRED`); altrimenti la conferma resta (inevitabile senza device-owner/MDM). L'app si chiude e si riapre aggiornata;
+  dati locali, attivazione e coda operazioni restano.
+- **Postazione e fiscale**: l'installazione non parte mentre è in corso un'operazione fiscale (scontrino, chiusura, lettura) né nei 2 minuti
+  successivi al suo avvio; viene rimandata e ritentata automaticamente.
+
+### Procedura di rilascio
+
+1. Incrementare `versionCode`/`versionName` (`postazione/app/build.gradle` o `mobile/android/app/build.gradle`), firmare sempre con la
+   **stessa chiave** (altrimenti l'app rifiuta l'aggiornamento).
+2. `./gradlew assembleRelease` (Staff anche `bundleRelease`), copiare in `release/` e `apksigner verify`.
+3. `node scripts/publish-apk.mjs postazione release/alpha-prenota-postazione-X.Y.Z.apk --notes "Novità…" [--min-supported N]`
+   (oppure `staff release/alpha-prenota-X.Y.Z.apk`): copia l'APK in `app-updates/<app>/`, rimuove il precedente, legge versione con `aapt`,
+   calcola sha256 e aggiorna `app-updates/manifest.json`.
+4. Commit e merge su `main`: al deploy Railway le app installate vedono l'aggiornamento.
+
+Le versioni precedenti alla 0.6.0 / 1.4.0 non hanno l'updater: vanno installate a mano un'ultima volta.
 
 ## Funzioni del sito portate nell'app (fase 1, via WebView)
 

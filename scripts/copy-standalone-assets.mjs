@@ -7,3 +7,9 @@ try {
 } catch (error) {
   if (error.code !== "ENOENT") throw error;
 }
+// APK e manifest degli aggiornamenti in-app (letti da /api/app-updates)
+try {
+  await cp("app-updates", ".next/standalone/app-updates", { recursive: true, force: true });
+} catch (error) {
+  if (error.code !== "ENOENT") throw error;
+}

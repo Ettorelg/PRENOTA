@@ -18,7 +18,7 @@ echo "sdk.dir=/opt/android-sdk" > local.properties   # non versionato
 POSTAZIONE_IT_URL=http://localhost:3178 POSTAZIONE_IT_DB=postgresql://beauty@localhost:5432/beauty ./gradlew testDebugUnitTest
 ```
 
-Versione 0.5.0 (versionCode 7): API postazione v4. I test girano senza emulatore (Robolectric 4.14, SDK 34):
+Versione 0.6.0 (versionCode 8): API postazione v4 + aggiornamento in-app. I test girano senza emulatore (Robolectric 4.14, SDK 34):
 `SecureStore` ha un'implementazione sostituibile (`SecureStore.impl`), nei test `FakeSealer` sostituisce l'Android Keystore.
 Le dipendenze Maven Central sono scaricate anche dal mirror Google (`settings.gradle`) perché repo.maven.apache.org
 risponde 429 dalla rete di build.
@@ -27,6 +27,39 @@ Progetto Gradle standard: AGP 8.7.2, Gradle 8.14.3 (wrapper), Java 8 sorgente, m
 targetSdk 35, `applicationId it.alphasystemsrl.prenota.postazione`. Nessun Kotlin, Compose o
 WebView: viste Android native costruite da codice, come AlphaMenu. Dipendenze:
 BouncyCastle `bcprov-jdk18on` (licenza MIT) per Ed25519 su Android 9; ZXing `core` 3.5.3 (Apache-2.0) per il QR del link prenotazioni.
+
+## Aggiornamento in-app (da Postazione 0.6.0 / Staff 1.4.0)
+
+Le app installate fuori dal Play Store si aggiornano da sole: niente più APK inviati in chat.
+
+- **Server**: `GET /api/app-updates/{postazione|staff}` restituisce `{ versionCode, versionName, apkUrl, sha256, size, notes, minSupportedVersionCode }`
+  (no-store). L'APK è servito da `GET /api/app-updates/{app}/{file}.apk` (`application/vnd.android.package-archive`, cache immutabile:
+  il nome contiene la versione). APK e `manifest.json` stanno in `app-updates/` nel repo (solo l'ultima versione per app) e vengono
+  copiati nell'output standalone da `scripts/copy-standalone-assets.mjs`: su Railway basta il deploy di `main`.
+- **App**: all'avvio e ogni 4 ore (Staff: all'avvio/rientro, max ogni 4 ore) legge il manifest; se c'è una versione più recente mostra
+  "Aggiornamento disponibile x.y.z" con le novità (`Più tardi` la rimanda di 4 ore; se `minSupportedVersionCode` supera la versione
+  installata il dialogo non è annullabile). `Aggiorna ora` scarica in cache con barra di avanzamento, verifica dimensione e SHA-256,
+  verifica che package, versionCode e **certificato di firma** dell'APK coincidano con l'app installata, poi installa con
+  `PackageInstaller`. Nella Postazione il pulsante manuale è in Cassa › Registro fiscale › "Controlla aggiornamenti app".
+- **Cosa vede l'utente**: la prima volta Android chiede di consentire "Installa app sconosciute" per l'app (si apre la schermata delle
+  impostazioni, poi si tocca di nuovo `Aggiorna ora`); poi compare la conferma di sistema "Vuoi aggiornare questa app?". Dal secondo
+  aggiornamento in poi, su Android 12+, la conferma può non comparire perché l'app è diventata installer di se stessa
+  (`USER_ACTION_NOT_REQUIRED`); altrimenti la conferma resta (inevitabile senza device-owner/MDM). L'app si chiude e si riapre aggiornata;
+  dati locali, attivazione e coda operazioni restano.
+- **Postazione e fiscale**: l'installazione non parte mentre è in corso un'operazione fiscale (scontrino, chiusura, lettura) né nei 2 minuti
+  successivi al suo avvio; viene rimandata e ritentata automaticamente.
+
+### Procedura di rilascio
+
+1. Incrementare `versionCode`/`versionName` (`postazione/app/build.gradle` o `mobile/android/app/build.gradle`), firmare sempre con la
+   **stessa chiave** (altrimenti l'app rifiuta l'aggiornamento).
+2. `./gradlew assembleRelease` (Staff anche `bundleRelease`), copiare in `release/` e `apksigner verify`.
+3. `node scripts/publish-apk.mjs postazione release/alpha-prenota-postazione-X.Y.Z.apk --notes "Novità…" [--min-supported N]`
+   (oppure `staff release/alpha-prenota-X.Y.Z.apk`): copia l'APK in `app-updates/<app>/`, rimuove il precedente, legge versione con `aapt`,
+   calcola sha256 e aggiorna `app-updates/manifest.json`.
+4. Commit e merge su `main`: al deploy Railway le app installate vedono l'aggiornamento.
+
+Le versioni precedenti alla 0.6.0 / 1.4.0 non hanno l'updater: vanno installate a mano un'ultima volta.
 
 ## Struttura (`app/src/main/java/it/alphaprenota/postazione`)
 

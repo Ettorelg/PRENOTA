@@ -1,0 +1,24 @@
+{
+  "postazione": {
+    "packageName": "it.alphasystemsrl.prenota.postazione",
+    "versionCode": 8,
+    "versionName": "0.6.0",
+    "file": "alpha-prenota-postazione-0.6.0.apk",
+    "sha256": "04ff3885fee29cd600f80f581f9f2d3bef74882fd932a7b29b846de88ad11be4",
+    "size": 6370179,
+    "notes": "Aggiornamento in-app: le prossime versioni si installano direttamente dall'app (Registro fiscale › Controlla aggiornamenti app).",
+    "minSupportedVersionCode": 0,
+    "publishedAt": "2026-12-17T08:56:31.190Z"
+  },
+  "staff": {
+    "packageName": "it.alphasystemsrl.prenota",
+    "versionCode": 5,
+    "versionName": "1.4.0",
+    "file": "alpha-prenota-staff-1.4.0.apk",
+    "sha256": "8ea6ea2a5dee8603d45bd10db436aeddefb25408c27a3b0057464a2733038f79",
+    "size": 6597461,
+    "notes": "Aggiornamento in-app: le prossime versioni si installano direttamente dall'app.",
+    "minSupportedVersionCode": 0,
+    "publishedAt": "2026-12-17T08:56:31.267Z"
+  }
+}
