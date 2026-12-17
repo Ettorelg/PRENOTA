@@ -65,7 +65,7 @@ public final class Engine {
     private Engine(Context c) {
         context = c;
         db = new Db(c);
-        try { String s = db.get("snapshot"); snapshot = s == null ? null : new JSONObject(s); } catch (Exception e) { snapshot = null; }
+        try { String s = db.get("snapshot"); snapshot = s == null ? null : cleanNulls(new JSONObject(s)); } catch (Exception e) { snapshot = null; }
         if (snapshot != null) replayPending();
         refreshLease();
     }
@@ -196,6 +196,7 @@ public final class Engine {
         refreshLease();
         JSONObject snap = Api.call(url, "GET", "/api/postazioni/sync", auth, null);
         observeServerTime(snap.optString("serverTime"));
+        cleanNulls(snap);
         db.put("snapshot", snap.toString());
         synchronized (this) { snapshot = snap; replayPending(); reloadOperator(); }
         // operazioni accodate durante il download
@@ -774,5 +775,17 @@ public final class Engine {
                 deliver(cb, null, null);
             } catch (Exception e) { deliver(cb, null, e); }
         });
+    }
+
+    /** I campi testo null dei clienti diventano assenti: optString su JSON null restituisce "null". */
+    static JSONObject cleanNulls(JSONObject snap) {
+        org.json.JSONArray cs = snap.optJSONArray("customers");
+        if (cs != null) for (int i = 0; i < cs.length(); i++) {
+            JSONObject c = cs.optJSONObject(i); if (c == null) continue;
+            java.util.List<String> drop = new java.util.ArrayList<>();
+            for (java.util.Iterator<String> it = c.keys(); it.hasNext();) { String k = it.next(); if (c.isNull(k)) drop.add(k); }
+            for (String k : drop) c.remove(k);
+        }
+        return snap;
     }
 }

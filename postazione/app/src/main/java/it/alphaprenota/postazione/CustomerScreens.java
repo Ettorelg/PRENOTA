@@ -28,8 +28,8 @@ final class CustomerScreens {
         MainActivity.Sheet sh = m.newSheet(c == null ? "Cliente" : c.optString("name"));
         LinearLayout box = sh.box;
         if (c != null) {
-            box.addView(m.row("Telefono", c.optString("phone")));
-            box.addView(m.row("Email", c.optString("email")));
+            if (!c.optString("phone").isEmpty()) box.addView(m.row("Telefono", c.optString("phone")));
+            if (!c.optString("email").isEmpty()) box.addView(m.row("Email", c.optString("email")));
             box.addView(m.row("Punti", String.valueOf(c.optInt("points"))));
             if (!c.optString("notes").isEmpty()) box.addView(m.row("Note", c.optString("notes")));
             boolean optOut = c.optBoolean("remindersOptOut");
