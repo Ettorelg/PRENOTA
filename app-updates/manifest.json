@@ -1,14 +1,14 @@
 {
   "postazione": {
     "packageName": "it.alphasystemsrl.prenota.postazione",
-    "versionCode": 16,
-    "versionName": "0.11.0",
-    "file": "alpha-prenota-postazione-0.11.0.apk",
-    "sha256": "47ddec17be7009fb781f732626bd9e5a6d706882cf226c29e5ff3cd739bb58af",
-    "size": 6503499,
-    "notes": "Toelettatura e pensione per animali: anagrafica animali con foto, scelta dell'animale in agenda, prezzi e durate per taglia, scheda tecnica per animale, consenso toelettatura, sezione Pensione con calendario occupazione.",
+    "versionCode": 17,
+    "versionName": "0.12.0",
+    "file": "alpha-prenota-postazione-0.12.0.apk",
+    "sha256": "1af7b0dbcec8157fc75db77ee65fcacf04073b20268cb67578d1201a27feb9d6",
+    "size": 6507731,
+    "notes": "Pagamenti online: acconto o pagamento completo alla prenotazione. In cassa la parte già pagata online viene registrata come pagamento elettronico sullo scontrino e la prenotazione mostra quanto è stato pagato e quanto resta.",
     "minSupportedVersionCode": 0,
-    "publishedAt": "2026-12-17T17:06:39.243Z"
+    "publishedAt": "2026-12-17T22:06:41.266Z"
   },
   "staff": {
     "packageName": "it.alphasystemsrl.prenota",

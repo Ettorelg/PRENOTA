@@ -48,6 +48,8 @@ type Entry = {
   staffName: string;
   price: string;
   paymentStatus: string;
+  /** Pagamento online (Stripe): null se assente. */
+  onlinePayment?: { status: string; paidCents: number; refundedCents: number; dueCents: number; label: string } | null;
   previousOutstanding: number;
   productTotal: number;
   additionalServiceTotal: number;
@@ -1288,6 +1290,11 @@ export function AgendaCalendar({ today, readOnly = false }: { today: string; rea
                                 </small>
                               ) : null}
                             </div>
+                            {entry.onlinePayment ? (
+                              <small className={`agenda-online-badge ${entry.onlinePayment.status === "PENDING" ? "pending" : ""}`} data-testid="agenda-online-badge">
+                                {entry.onlinePayment.label}
+                              </small>
+                            ) : null}
                             {entry.previousOutstanding > 0 ? (
                               <small className="agenda-outstanding-badge">
                                 Sospeso {money(entry.previousOutstanding)} ·

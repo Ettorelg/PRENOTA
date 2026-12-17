@@ -83,7 +83,7 @@ describe.skipIf(!run)("animali, taglie, richiami e pensione (DB)", () => {
     expect(g).toMatchObject({ duration_minutes: 120, price: "80.00" });
     // La sincronizzazione v8 espone animale e matrice.
     const snap = await (await import("@/lib/stations/sync")).stationSnapshot(businessId);
-    expect(snap.apiVersion).toBe(8);
+    expect(snap.apiVersion).toBeGreaterThanOrEqual(8);
     expect(snap.appointments.find(a => a.id === base.appointmentId)?.petId).toBe(fido.id);
     expect(snap.serviceSizes.filter(v => v.serviceId === service.id)).toHaveLength(5);
     expect(snap.petMode).toMatchObject({ kind: "GROOMING", requirePet: true });

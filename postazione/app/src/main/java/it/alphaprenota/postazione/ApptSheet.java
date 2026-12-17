@@ -91,6 +91,9 @@ final class ApptSheet {
         }
         box.addView(m.row("Totale", Money.fmt(a.optString("total"))));
         box.addView(m.row("Pagato", Money.fmt(a.optString("amountPaid"))));
+        // v9: pagamento online (Stripe), già compreso in "Pagato"
+        String online = Labels.onlinePayment(a);
+        if (online != null) box.addView(m.row("Online", online));
         if (!a.optString("notes").isEmpty()) box.addView(m.row("Note", a.optString("notes")));
         if (!a.optString("source").isEmpty()) box.addView(m.row("Origine", Labels.source(a.optString("source"))));
         reminders(m, box, a);
@@ -107,6 +110,13 @@ final class ApptSheet {
             pay.setOnClickListener(v -> { d.dismiss(); m.incassa(a.optString("id")); });
             LinearLayout.LayoutParams pp = lp(-1, -2); pp.setMargins(0, dp(m, 10), 0, dp(m, 4));
             box.addView(pay, payIndex, pp);
+        } else if (cash && !closed && e.prepaidToFiscalize(a.optString("id")).signum() > 0 && e.can("cassa.fiscale")) {
+            // Interamente prepagato online: scontrino tutto elettronico, nessun incasso da registrare.
+            Button receipt = button(m, "Scontrino pagamento online " + Money.fmt(e.prepaidToFiscalize(a.optString("id"))), ACCENT, WHITE);
+            receipt.setTag("appt-scontrino-online");
+            receipt.setOnClickListener(v -> { d.dismiss(); m.incassa(a.optString("id")); });
+            LinearLayout.LayoutParams pp = lp(-1, -2); pp.setMargins(0, dp(m, 10), 0, dp(m, 4));
+            box.addView(receipt, payIndex, pp);
         } else if (cash && "PAID".equals(a.optString("paymentStatus"))) {
             TextView paid = text(m, "Pagato per intero", 16, ACCENT, true);
             paid.setPadding(0, dp(m, 10), 0, dp(m, 4));

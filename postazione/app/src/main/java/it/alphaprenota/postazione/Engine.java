@@ -662,9 +662,27 @@ public final class Engine {
 
     /** Emette lo scontrino col pattern journal e accoda fiscal.receipt con l'esito. */
     public void emitReceipt(String appointmentId, String description, BigDecimal amount, String method, Callback<FiscalJournal.Entry> cb) {
+        emitReceipt(appointmentId, description, amount, BigDecimal.ZERO, method, cb);
+    }
+
+    /** Parte online ancora da scontrinare per l'appuntamento (snapshot v9 + registro locale). */
+    public BigDecimal prepaidToFiscalize(String appointmentId) {
+        JSONObject a = appointmentId == null ? null : find("appointments", appointmentId);
+        if (a == null) return BigDecimal.ZERO;
+        return FiscalSale.prepaidToInclude(Money.of(a.optString("onlineToFiscalize", "0")), db.all(), appointmentId);
+    }
+
+    /** Prepagato da riproporre ritentando uno scontrino non emesso (0 se nel frattempo è stato incluso in un altro). */
+    public BigDecimal retryPrepaid(FiscalJournal.Entry e) {
+        return FiscalSale.prepaidToInclude(e.prepaid == null ? BigDecimal.ZERO : Money.of(e.prepaid), db.all(), e.appointmentId);
+    }
+
+    /** {@code prepaid}: parte già pagata online da registrare come pagamento elettronico (totale = amount + prepaid). */
+    public void emitReceipt(String appointmentId, String description, BigDecimal amount, BigDecimal prepaid, String method, Callback<FiscalJournal.Entry> cb) {
         fiscal(() -> {
             FiscalJournal.Entry e = new FiscalJournal.Entry();
             e.id = Crypto.uuid(); e.appointmentId = appointmentId; e.amount = Money.str(amount); e.method = method;
+            e.prepaid = prepaid != null && prepaid.signum() > 0 ? Money.str(prepaid) : null;
             e.model = fiscalModel(); e.createdAt = System.currentTimeMillis();
             AxonProtocol.Wire w = null;
             try {
@@ -677,7 +695,7 @@ public final class Engine {
                     if (zb != null) throw new Exception("Chiusura " + zb.kind + " con esito da verificare: risolvila in Chiusura prima di emettere scontrini.");
                 } catch (Exception blocked) { deliver(cb, null, blocked); return; }
                 boolean dcr13 = "AXON_DCR13".equals(e.model);
-                FiscalSale sale = new FiscalSale(e.id, appointmentId, description, amount, method, department(),
+                FiscalSale sale = new FiscalSale(e.id, appointmentId, description, amount, prepaid, method, department(),
                         localInt("fiscal_cash_index", 1), localInt("fiscal_card_index", 2));
                 try { w = openWire(dcr13); } catch (Exception offline) { throw new FiscalErrors.NotSent(offline); }
                 final AxonProtocol.Wire wire = w;
@@ -700,7 +718,9 @@ public final class Engine {
         try {
             String outcome = FiscalJournal.EMITTED.equals(e.state) || FiscalJournal.VERIFIED_EMITTED.equals(e.state) ? "EMITTED"
                     : FiscalJournal.UNCERTAIN.equals(e.state) ? "UNCERTAIN" : "FAILED";
-            JSONObject d = new JSONObject().put("amount", e.amount).put("outcome", outcome).put("model", e.model);
+            BigDecimal prepaid = e.prepaid == null ? BigDecimal.ZERO : Money.of(e.prepaid);
+            JSONObject d = new JSONObject().put("amount", Money.str(Money.of(e.amount).add(prepaid))).put("outcome", outcome).put("model", e.model);
+            if (prepaid.signum() > 0) d.put("prepaidOnline", Money.str(prepaid));
             if (e.appointmentId != null) d.put("appointmentId", e.appointmentId);
             if (e.documentNumber != null) d.put("documentNumber", e.documentNumber);
             if ("EMITTED".equals(outcome)) d.put("documentDate", Instant.ofEpochMilli(e.createdAt).atZone(zone()).toLocalDate().toString());

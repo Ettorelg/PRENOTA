@@ -6,6 +6,8 @@ export type AdminBusinessRow = {
   status: string | null; adminOverride: string | null; trialEndsAt: string | null; currentPeriodEnd: string | null; pastDueSince: string | null;
   cancelAtPeriodEnd: boolean; billingInterval: string | null; stripeCustomerId: string | null; stripeSubscriptionId: string | null; planId: string | null;
   owners: string | null; stationsActive: number; stationsTotal: number; staff: number; appointments30: number; lastActivity: string | null;
+  /** Pagamenti online clienti (Stripe Connect): percentuale in punti base e stato dell'account del salone. */
+  commissionBps?: number; connectAccountId?: string | null; connectStatus?: string | null;
 };
 
 export type AdminPlanPrice = { id: string; name: string; monthlyPriceCents: number | null; yearlyPriceCents: number | null; maxStations: number | null };

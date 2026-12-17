@@ -7,6 +7,7 @@ import { ensureAdditionalServicesSchema } from "@/lib/ensure-additional-services
 import { ensureFidelitySchema } from "@/lib/ensure-fidelity-schema";
 import { ensureInventorySchema } from "@/lib/ensure-inventory-schema";
 import { ensurePaymentSchema } from "@/lib/ensure-payment-schema";
+import { ensureOnlinePaymentSchema } from "@/lib/online-payments/schema";
 import { ensureRescheduleSchema, expireStaleRescheduleRequests } from "@/lib/ensure-reschedule-schema";
 import { ensureServicePricingSchema } from "@/lib/ensure-service-pricing-schema";
 import { channelAvailability } from "@/lib/reminders/channels";
@@ -38,7 +39,7 @@ type Row = Record<string, unknown>;
 
 /** Istantanea completa per la postazione (vedi docs/API_POSTAZIONE.md). */
 export async function stationSnapshot(businessId: string) {
-  await Promise.all([ensureStationSchema(), ensurePaymentSchema(), ensureFidelitySchema(), ensureAdditionalServicesSchema(), ensureInventorySchema(), ensureServicePricingSchema(), ensureRescheduleSchema(), ensureReminderSchema(), ensureBusinessProfileSchema(), ensureCustomerExtrasSchema(), ensureBusinessSettingsSchema(), ensureConsentSchema(), ensurePetSchema()]);
+  await Promise.all([ensureStationSchema(), ensurePaymentSchema(), ensureFidelitySchema(), ensureAdditionalServicesSchema(), ensureInventorySchema(), ensureServicePricingSchema(), ensureRescheduleSchema(), ensureReminderSchema(), ensureBusinessProfileSchema(), ensureCustomerExtrasSchema(), ensureBusinessSettingsSchema(), ensureConsentSchema(), ensurePetSchema(), ensureOnlinePaymentSchema()]);
   await expireStaleRescheduleRequests(businessId);
   const q = async (query: ReturnType<typeof sql>) => (await db.execute(query)).rows as Row[];
   // Moduli disponibili limitati dal piano dell'abbonamento (la postazione nasconde quelli non inclusi).
@@ -50,7 +51,7 @@ export async function stationSnapshot(businessId: string) {
     q(sql`select id, name, title, active from staff_members where business_id=${businessId} order by name`),
     q(sql`select id, name, pin_salt, pin_hash, iterations, permissions, admin, staff_member_id from station_operators where business_id=${businessId} and active order by name`),
     q(sql`select c.id, c.name, c.phone, c.email, c.notes, c.alert, coalesce(f.points,0) as points, c.reminders_opt_out_at from customer_relations c left join fidelity_cards f on f.business_id=c.business_id and f.customer_relation_id=c.id where c.business_id=${businessId} order by c.name limit 20000`),
-    q(sql`select a.id, a.staff_id, a.service_id, a.service_name, a.customer_relation_id, a.pet_id, c.name as customer_name, c.phone as customer_phone, a.starts_at, a.ends_at, a.status, a.price, a.amount_paid, a.payment_status, a.notes, a.source, a.version, a.updated_at, a.duration_minutes, exists(select 1 from consent_records cr where cr.business_id=a.business_id and cr.appointment_id=a.id) as consent_signed,
+    q(sql`select a.id, a.staff_id, a.service_id, a.service_name, a.customer_relation_id, a.pet_id, c.name as customer_name, c.phone as customer_phone, a.starts_at, a.ends_at, a.status, a.price, a.amount_paid, a.payment_status, a.notes, a.source, a.version, a.updated_at, a.duration_minutes, a.online_payment_status, a.online_paid_cents, a.online_refunded_cents, a.online_fiscalized_at, exists(select 1 from consent_records cr where cr.business_id=a.business_id and cr.appointment_id=a.id) as consent_signed,
       a.price::numeric + coalesce((select sum(x.price::numeric) from appointment_additional_services x where x.appointment_id=a.id),0) + coalesce((select sum(p.quantity*p.unit_price) from appointment_products p where p.appointment_id=a.id),0) as total
       from appointments a join customer_relations c on c.id=a.customer_relation_id
       where a.business_id=${businessId} and a.starts_at >= date_trunc('day', now() - interval '1 day') and a.starts_at < now() + interval '31 days'
@@ -135,7 +136,10 @@ export async function stationSnapshot(businessId: string) {
     customers: customers.map(c => ({ id: c.id, name: c.name, phone: c.phone ?? null, email: c.email ?? null, points: Number(c.points), notes: c.notes ?? null, remindersOptOut: c.reminders_opt_out_at != null, alert: c.alert || null })),
     appointments: appointments.map(a => ({ id: a.id, staffId: a.staff_id, serviceId: a.service_id, serviceName: a.service_name, customerId: a.customer_relation_id, customerName: a.customer_name, customerPhone: a.customer_phone ?? null, startsAt: iso(a.starts_at), endsAt: iso(a.ends_at), status: a.status, price: money(a.price), total: money(a.total), amountPaid: money(a.amount_paid), paymentStatus: a.payment_status, notes: a.notes ?? null, source: a.source,
       version: Number(a.version), updatedAt: iso(a.updated_at), durationMinutes: Number(a.duration_minutes), petId: (a.pet_id as string | null) ?? null, extras: extrasBy[String(a.id)] ?? [], products: productsBy[String(a.id)] ?? [], consentSigned: Boolean(a.consent_signed),
-      reminders: (remindersBy[String(a.id)] ?? []).map(r => ({ kind: r.kind, channel: r.channel, status: r.status, detail: r.detail ?? null, at: iso(r.sent_at ?? r.created_at) })) })),
+      reminders: (remindersBy[String(a.id)] ?? []).map(r => ({ kind: r.kind, channel: r.channel, status: r.status, detail: r.detail ?? null, at: iso(r.sent_at ?? r.created_at) })),
+      // aggiunte compatibili (apiVersion 9): pagamento online (Stripe). onlineToFiscalize = parte prepagata ancora da
+      // registrare sullo scontrino come "pagamento elettronico" (0 dopo il primo scontrino emesso o incerto).
+      ...onlineFields(a) })),
     // aggiunta compatibile (apiVersion 4): promemoria clienti
     reminders: { settings: reminderSettings, available: reminderChannels },
     // aggiunte compatibili (apiVersion 5): profilo pubblico, moduli, caricamento immagini
@@ -156,9 +160,21 @@ export async function stationSnapshot(businessId: string) {
     petMode: petCategory ? { kind: petCategory.kind, requirePet: petCategory.kind === "GROOMING", defaultRecallWeeks: petCategory.recallWeeks } : null,
     serviceSizes: Object.entries(sizes).flatMap(([serviceId, list]) => list.map(v => ({ serviceId, size: v.size, durationMinutes: v.durationMinutes, price: v.price.toFixed(2) }))),
     boarding: petCategory?.kind === "BOARDING" ? { settings: boarding, stays } : null,
-    apiVersion: 8,
+    apiVersion: 9,
     fiscal: { model: f?.model ?? null, host: f?.host ?? null, port: f ? Number(f.port) : 80, vatCode: f?.vat_code ?? "1", verified: Boolean(f?.verified),
       // aggiunta compatibile (apiVersion 3): ultime 10 chiusure Z di tutte le postazioni
       closings: closings.map(c => ({ id: c.id, deviceId: c.device_id, outcome: c.outcome, zNumber: c.z_number == null ? null : Number(c.z_number), closingDate: c.closing_date, total: money(c.total), receiptsCount: Number(c.receipts_count), createdAt: iso(c.created_at) })) },
+  };
+}
+
+/** Campi v9 del pagamento online di un appuntamento (importi come stringhe "0.00"). */
+export function onlineFields(a: Record<string, unknown>) {
+  const net = Math.max(0, Number(a.online_paid_cents ?? 0) - Number(a.online_refunded_cents ?? 0));
+  const status = (a.online_payment_status as string | null) ?? null;
+  const counted = status === "PAID" || status === "PARTIALLY_REFUNDED";
+  return {
+    onlinePaymentStatus: status,
+    onlinePaid: (counted ? net / 100 : 0).toFixed(2),
+    onlineToFiscalize: (counted && !a.online_fiscalized_at ? net / 100 : 0).toFixed(2),
   };
 }

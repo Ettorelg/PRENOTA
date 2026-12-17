@@ -4,7 +4,7 @@ import Link from "next/link";
 import { useMemo, useState, type ReactNode } from "react";
 import { ConfirmSubmitButton } from "@/app/app/confirm-submit-button";
 import { badgeOf, licenceOfRow, type AdminBusinessRow, type LicenceBadge } from "@/lib/admin/kpis";
-import { assignPlan, deleteLicense, setComplimentaryLicence, setLicenseStatus } from "./licenses/actions";
+import { assignPlan, deleteLicense, setComplimentaryLicence, setLicenseStatus, setOnlineCommission } from "./licenses/actions";
 
 type PlanOption = { id: string; name: string; maxStations: number | null; maxStaff: number | null };
 type SortKey = "name" | "plan" | "status" | "renewal" | "stations" | "staff" | "appointments" | "activity" | "created";
@@ -60,6 +60,9 @@ function Drawer({ row, plans, categoryLabel, onClose, now }: { row: AdminBusines
         <div className="adm-action-grid"><QuickActions row={row} suspended={!state.active}/></div>
         <form action={setComplimentaryLicence} className="adm-inline-form"><Hidden id={row.id} extra={{ mode: "trial" }}/><label>Prova personalizzata<input name="days" type="number" min={1} max={365} defaultValue={30}/></label><ConfirmSubmitButton className="adm-btn" message={`Avviare una nuova prova per ${row.name}?`}>Avvia</ConfirmSubmitButton></form>
         <form action={assignPlan} className="adm-inline-form"><Hidden id={row.id}/><label>Piano (limiti)<select name="planId" defaultValue={row.planId ?? ""}><option value="">Nessun piano (senza limiti)</option>{plans.map(p => <option key={p.id} value={p.id}>{p.name}</option>)}</select></label><button className="adm-btn">Assegna</button></form>
+        <h3>Pagamenti online clienti</h3>
+        <p className="adm-hint">Stripe Connect: {row.connectAccountId ? `${row.connectAccountId} · ${row.connectStatus ?? "stato sconosciuto"}` : "non collegato"}</p>
+        <form action={setOnlineCommission} className="adm-inline-form" data-testid="admin-commission-form"><Hidden id={row.id} extra={{ currentBps: String(row.commissionBps ?? 500) }}/><label>Commissione % (min 1,5)<input name="percent" inputMode="decimal" defaultValue={((row.commissionBps ?? 500) / 100).toFixed(2).replace(/\.?0+$/, "").replace(".", ",")}/></label><ConfirmSubmitButton className="adm-btn" message={`Cambiare la commissione sui pagamenti online di ${row.name}? Vale per i nuovi pagamenti.`}>Salva</ConfirmSubmitButton></form>
         <p className="adm-hint">Omaggio e prova non modificano un abbonamento Stripe attivo: annullalo prima dal Dashboard Stripe.</p>
         <div className="adm-drawer-footer">
           <Link className="adm-btn" href={`/admin/licenses/${row.id}`}>Scheda completa</Link>
@@ -138,7 +141,7 @@ export function BusinessTable({ rows, plans, categories, now }: { rows: AdminBus
             <td data-label="Staff" className="num">{row.staff}</td>
             <td data-label="App. 30gg" className="num">{row.appointments30}</td>
             <td data-label="Attività">{ago(row.lastActivity, now)}</td>
-            <td data-label="Stripe">{row.stripeSubscriptionId ? <span className="adm-dot ok" title={row.stripeSubscriptionId}>sub</span> : row.stripeCustomerId ? <span className="adm-dot" title={row.stripeCustomerId}>cliente</span> : <em>—</em>}</td>
+            <td data-label="Stripe">{row.stripeSubscriptionId ? <span className="adm-dot ok" title={row.stripeSubscriptionId}>sub</span> : row.stripeCustomerId ? <span className="adm-dot" title={row.stripeCustomerId}>cliente</span> : <em>—</em>}{row.connectAccountId ? <span className={`adm-dot${row.connectStatus === "active" ? " ok" : ""}`} title={`Pagamenti online ${row.connectAccountId} · ${row.connectStatus ?? "?"}`}>pay</span> : null}</td>
             <td className="adm-row-menu" onClick={e => e.stopPropagation()}>
               <details className="adm-menu"><summary aria-label={`Azioni ${row.name}`}>⋯</summary><div className="adm-menu-pop">
                 <button type="button" className="adm-menu-item" onClick={() => setOpenId(row.id)}>Apri dettaglio</button>

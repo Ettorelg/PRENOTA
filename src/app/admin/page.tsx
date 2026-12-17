@@ -16,6 +16,7 @@ export const dynamic = "force-dynamic";
 
 const NOTICES: Record<string, string> = {
   saved: "Modifica salvata.", created: "Licenza creata.", deleted: "Salone eliminato.",
+  commission: "Commissione pagamenti online salvata (vale per i nuovi pagamenti).", "commission-invalid": "Commissione non valida: indica una percentuale tra 1,5 e 99,99 con al massimo due decimali.",
   subscription: "Sospensione manuale rimossa, ma la licenza resta sospesa per lo stato dell’abbonamento: concedi un omaggio o una nuova prova.",
 };
 const price = (cents: number | null) => cents == null ? "" : (cents / 100).toFixed(2);

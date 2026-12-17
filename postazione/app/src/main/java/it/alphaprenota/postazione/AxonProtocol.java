@@ -43,12 +43,26 @@ public final class AxonProtocol {
     static boolean tender(String[] f, boolean cash) { return f.length >= 14 && f[7].equals(cash ? "0" : "1") && f[6].equals("0") && f[9].startsWith("10") && f[12].equals("0"); }
 
     public static String salePacket(FiscalSale s) throws Exception {
-        return "3/S/" + FiscalSale.text(s.description, 30) + "//1/" + s.amount.toPlainString() + "/" + s.department + "/////";
+        return "3/S/" + FiscalSale.text(s.description, 30) + "//1/" + s.total().toPlainString() + "/" + s.department + "/////";
     }
 
     public static String paymentPacket(FiscalSale s, boolean dcr13) {
         String base = "5/" + s.tenderIndex() + "/" + s.amount.toPlainString() + "////";
         return dcr13 ? base : base + (s.cash() ? "PC" : "PE") + "///";
+    }
+
+    /** Pagamento elettronico della parte prepagata online (totalizzatore carta/POS, tipo PE). */
+    public static String prepaidPacket(FiscalSale s, boolean dcr13) {
+        String base = "5/" + s.cardIndex + "/" + s.prepaid.toPlainString() + "////";
+        return dcr13 ? base : base + "PE///";
+    }
+
+    /** Pacchetti di pagamento nell'ordine di invio: prima l'elettronico prepagato, poi l'incasso in cassa (chiude lo scontrino). */
+    public static java.util.List<String> paymentPackets(FiscalSale s, boolean dcr13) {
+        java.util.List<String> out = new java.util.ArrayList<>();
+        if (s.hasPrepaid()) out.add(prepaidPacket(s, dcr13));
+        if (s.hasCollected()) out.add(paymentPacket(s, dcr13));
+        return out;
     }
 
     /** Stato leggibile per "Test connessione": nessuna scrittura. */
@@ -71,8 +85,14 @@ public final class AxonProtocol {
             sale.validate(dcr13 ? 60 : 99);
             before = idle(w, dcr13);
             if (dcr13) completedZ = zCompleted(w);
-            String[] t = read(w, "{/" + sale.tenderIndex() + "/");
-            if (!tender(t, sale.cash())) throw new Exception("Totalizzatore pagamento incompatibile: nessuna vendita inviata");
+            if (sale.hasCollected()) {
+                String[] t = read(w, "{/" + sale.tenderIndex() + "/");
+                if (!tender(t, sale.cash())) throw new Exception("Totalizzatore pagamento incompatibile: nessuna vendita inviata");
+            }
+            if (sale.hasPrepaid() && (!sale.hasCollected() || sale.cash())) {
+                String[] t = read(w, "{/" + sale.cardIndex + "/");
+                if (!tender(t, false)) throw new Exception("Totalizzatore pagamento elettronico incompatibile: nessuna vendita inviata");
+            }
             String[] d = read(w, ":/" + sale.department + "/");
             if (!department(d)) throw new Exception("Reparto " + sale.department + " incompatibile: nessuna vendita inviata");
             if (dcr13) {
@@ -86,7 +106,7 @@ public final class AxonProtocol {
         }
         firstWrite.run();
         read(w, salePacket(sale));
-        read(w, paymentPacket(sale, dcr13));
+        for (String packet : paymentPackets(sale, dcr13)) read(w, packet);
         String[] after = idle(w, dcr13);
         int old = Integer.parseInt(before[4]), number = Integer.parseInt(after[4]);
         if (number != old + 1) throw new Exception("Numero documento non confermato (" + old + " → " + number + "). Non reinviare: verifica il registratore");

@@ -1,4 +1,4 @@
-# API postazione (v8)
+# API postazione (v9)
 
 v3 estende v2 (che estende v1) senza rompere nulla: tutti i campi e le operazioni precedenti restano validi. Le aggiunte sono marcate **(v2)** / **(v3)** / **(v4)** / **(v5)**. v5 (app 0.7.0) aggiunge profilo, moduli, configurazione del registratore e caricamento immagini; v6 (app 0.8.0) aggiunge appuntamento con più servizi in una transazione, avviso cliente, scheda tecnica, pacchetti a sedute, prepagate e gift card. Le app precedenti ignorano i campi nuovi.
 
@@ -152,7 +152,7 @@ Risposta: `{ "results": [{ "id", "ok": true, "result"?: {...} } | { "id", "ok": 
 | `giftcard.sell` (v6) | `cassa.incassa` | `{ cardId?, kind: GIFT\|PREPAID, code?, customerId?, beneficiary?, amount > 0, method, validityDays? }` | `{ cardId, code, balance, expiresAt, fiscalReceipt: false }` | Gift card (anche senza cliente) o prepagata (cliente obbligatorio). Codice generato `GC-XXXX-XXXX-XXXX` (60 bit, CSPRNG) se assente (maiuscolo, univoco per attività). Buono multiuso: **nessuno scontrino alla vendita**. |
 | `giftcard.pay` (v6) | `cassa.incassa` | `{ appointmentId, code\|cardId, amount }` | `{ cardId, code, balance, payment }` | Paga **l'intero conto** con la carta: rifiuto se il conto ha già incassi ("…già un acconto…") o se `amount` ≠ totale ("…non si può dividere il conto…"), carta scaduta/disattivata, saldo insufficiente; prepagata solo del cliente dell'appuntamento. Il saldo residuo resta sulla carta (riscatto parziale). Pagamento con metodo `GIFT_CARD`/`PREPAID`. Ricerca per `code`: dopo 10 codici inesistenti in 10 minuti dalla stessa postazione → "Troppi codici errati da questa postazione...". |
 | `payment.reverse` (app 0.9.0) | `cassa.storno` (o admin) | `{ paymentId, reason: 3-300 caratteri }` | `{ reversalId, paymentId, amount, method, amountPaid, paymentStatus, refundToCustomer, fiscalAction, packageId?, sessionsUsed?, cardId?, balance? }` | **Storno** di un incasso: riga negativa collegata (`reversal_of`), originale marcato stornato, pagato/stato ricalcolati (il residuo torna incassabile). `PACKAGE`: la seduta torna al pacchetto; `GIFT_CARD`/`PREPAID`: il saldo torna sulla carta (movimento REFUND). Uno storno non si storna; secondo storno → "Incasso già stornato.". `refundToCustomer` = denaro da restituire (0 per i buoni). `fiscalAction: "ANNULLO_O_RESO_SUL_REGISTRATORE"` se per l'appuntamento risulta uno scontrino emesso/incerto: **il documento di annullo/reso va fatto sul registratore** (vedi *Storni e fiscale*). Traccia: evento PAYMENT_REVERSED con motivo e operatore. |
-| `fiscal.receipt` (v1) | `cassa.fiscale` | `{ appointmentId?, amount, documentNumber?, documentDate?, outcome: EMITTED\|UNCERTAIN\|FAILED, model, detail? }` | – | Registro esiti, nessun effetto contabile. |
+| `fiscal.receipt` (v1) | `cassa.fiscale` | `{ appointmentId?, amount, documentNumber?, documentDate?, outcome: EMITTED\|UNCERTAIN\|FAILED, model, detail?, prepaidOnline? (v9) }` | – | Registro esiti, nessun effetto contabile. (v9) con `prepaidOnline > 0` ed esito EMITTED/UNCERTAIN segna la parte online come già scontrinata. |
 | `fiscal.closing` (v3, app 0.4.0) | `chiusure` (o admin) | `{ closingId, kind: "Z", outcome: DONE\|UNCERTAIN\|FAILED, model?, zNumber? (1-9999), closingDate: YYYY-MM-DD, total, receiptsCount, detail? }` | `{ closingId }` | Registro chiusure fiscali Z (tabella `fiscal_closings`). Stesso `closingId` = aggiornamento della stessa chiusura (es. UNCERTAIN poi verificata DONE/FAILED), mai una seconda riga; `zNumber` già noto non viene cancellato. Visibili in dashboard › Scontrini › Chiusure fiscali Z. |
 
 ### Clienti (`clienti.edit`)
@@ -338,6 +338,20 @@ Tutte le aggiunte sono additive: i client v7 ignorano i nuovi campi.
 - `customer.tech.save` accetta `petId` (scheda tecnica per animale).
 
 **Foto animale**: `POST /api/postazioni/media` con `petId` nel form o header `X-Pet-Id` (`clienti.edit`); salvata in area privata, letta con URL firmati.
+
+## Pagamenti online dei clienti (apiVersion 9, app 0.12.0)
+
+Aggiunte additive: i client v8 ignorano i nuovi campi (il residuo `total - amountPaid` resta corretto perché il pagato online è già in `amountPaid`).
+
+**Sync** aggiunge per ogni `appointments[]`:
+- `onlinePaymentStatus`: `null` | `PENDING` (slot bloccato in attesa del pagamento Stripe) | `PAID` | `PARTIALLY_REFUNDED` | `REFUNDED` | `EXPIRED`.
+- `onlinePaid`: importo pagato online al netto dei rimborsi ("0.00" se nessuno). È già compreso in `amountPaid` (registrato come incasso con metodo `ONLINE`).
+- `onlineToFiscalize`: parte prepagata non ancora registrata su uno scontrino ("0.00" dopo il primo scontrino EMITTED/UNCERTAIN che la include).
+
+**Scontrino in cassa** (app 0.12.0): il totale dello scontrino è l'intero importo del servizio. Righe di pagamento:
+1. `onlineToFiscalize` come **pagamento elettronico** (totalizzatore carta/POS, tipo `PE`);
+2. l'importo incassato ora con il metodo scelto (contanti o carta).
+Se il servizio è interamente prepagato (residuo 0) l'app permette "Emetti scontrino pagamento online" senza registrare un incasso: scontrino tutto elettronico. `payment.record` resta invariato (solo l'incasso in cassa); `fiscal.receipt` riporta `amount` = totale scontrino e `prepaidOnline` = parte elettronica.
 
 ## Modello di minaccia (PIN operatore e letture)
 

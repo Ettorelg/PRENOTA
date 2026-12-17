@@ -35,6 +35,7 @@ import { getPublicAvailability } from "@/modules/availability/application/public
 import { createPublicAppointment } from "./actions";
 import { joinDayWaitlist, joinServiceWaitlist, requestBoardingStay } from "./actions";
 import { BookingDetailsForm } from "./booking-details-form";
+import { onlinePaymentRuleFor } from "@/lib/online-payments/settings";
 import { COMMON_BREEDS, PET_SIZES, PET_SPECIES, priceForSize, SIZE_LABELS, SPECIES_LABELS, type PetSize } from "@/lib/pets/domain";
 import { ensurePetSchema } from "@/lib/pets/schema";
 import { boardingSettings, sizePrices } from "@/lib/pets/service";
@@ -76,7 +77,7 @@ export default async function Page({
   searchParams,
 }: {
   params: Promise<{ slug: string }>;
-  searchParams: Promise<{ service?: string; date?: string; staff?: string;waitlist?:string; extras?: string; taglia?: string; animale?: string; pensione?: string; messaggio?: string }>;
+  searchParams: Promise<{ service?: string; date?: string; staff?: string;waitlist?:string; extras?: string; taglia?: string; animale?: string; pensione?: string; messaggio?: string; pagamento?: string }>;
 }) {
   const [{ slug }, q] = await Promise.all([params, searchParams]);
   const [b] = await db
@@ -219,6 +220,8 @@ export default async function Page({
     )
     .orderBy(asc(serviceCategories.sortOrder), asc(services.name));
   const service = catalog.find((x) => x.id === q.service);
+  // Pagamento online (Stripe Connect): solo se piattaforma e account del salone sono pronti, altrimenti nascosto.
+  const onlinePayment = service ? await onlinePaymentRuleFor(b.id, service.id).catch(() => null) : null;
   const serviceSizes = petKind === "GROOMING" ? await sizePrices(b.id) : {};
   const needsSize = Boolean(petKind === "GROOMING" && service && serviceSizes[service.id]?.length && !petSize);
   if (service && petKind === "GROOMING" && petSize) {
@@ -437,6 +440,7 @@ export default async function Page({
           </div>
         </section>
       ) : null}
+      {q.pagamento === "errore" ? <p className="error-message" role="alert">Pagina di pagamento non disponibile: la prenotazione non è stata registrata. Riprova tra poco.</p> : null}
       {q.pensione === "ok" ? <p className="success-message">Richiesta di soggiorno inviata: riceverai conferma dalla pensione.</p> : null}
       {q.pensione === "errore" ? <p className="error-message">{q.messaggio ?? "Richiesta non riuscita."}</p> : null}
       {petKind === "BOARDING" ? <section className="panel boarding-request" id="pensione"><h2>Richiedi un soggiorno in pensione</h2>
@@ -571,6 +575,7 @@ export default async function Page({
                   additionalPrice={extraPrice}
                   additionalDuration={extraDuration}
                   showAvailableSeats={service.capacity > 1 || compact.some(slot => slot.totalAvailableSeats > 1)}
+                  payment={onlinePayment ? { mode: onlinePayment.rule.mode, depositType: onlinePayment.rule.depositType, depositValue: onlinePayment.rule.depositValue, refundHours: onlinePayment.settings.refundHours } : null}
                   pet={petKind === "GROOMING" ? { pets: myPets, size: petSize ?? "MEDIUM", selectedId: chosenPet?.id ?? null, breeds: [...new Set(Object.values(COMMON_BREEDS).flat())] } : null}
                 />
               </>

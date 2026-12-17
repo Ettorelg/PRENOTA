@@ -1,6 +1,7 @@
 import { and, eq, sql } from "drizzle-orm";
 import { appointmentAdditionalServices, appointmentEvents, appointmentPayments, appointmentProducts, appointments } from "@/db/schema";
 import { offerNextWaitlist } from "@/lib/waitlist";
+import { refundAfterCancellation } from "@/lib/online-payments/payments";
 import { awardCompletionPoints, reverseAppointmentRedemption } from "@/modules/fidelity/application/points";
 import { actorNote, assertStaffScope, DomainError, runUnit, type ActorContext, type Tx, type UnitOptions } from "@/modules/shared/application/actor";
 import { canTransitionAppointment, type AppointmentStatus } from "../domain/status";
@@ -53,6 +54,7 @@ export async function changeAppointmentStatus(actor: ActorContext, input: Status
     await tx.insert(appointmentEvents).values({ appointmentId: current.id, businessId: actor.businessId, type: "STATUS_CHANGED", fromStatus: from, toStatus: next, actorId: actor.actorUserId ?? null, note: actorNote(actor, note) });
     if (next === "CANCELLED" && from !== "CANCELLED") {
       await reverseAppointmentRedemption(tx, actor.businessId, current.id, current.customerRelationId);
+      defer(() => refundAfterCancellation(current.id));
       defer(() => offerNextWaitlist({ businessId: actor.businessId, serviceId: current.serviceId, staffId: current.staffId, startsAt: current.startsAt }));
     }
     // Idempotente: il marcatore sull'appuntamento impedisce un secondo accredito anche in caso di ri-completamento.
