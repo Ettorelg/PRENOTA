@@ -96,7 +96,21 @@ public class MainActivity extends Activity {
         immersive();
         engine.addListener(onChange);
         render();
+        handler.postDelayed(updateTick, 5_000);
     }
+
+    // ------------------------------------------------------------ aggiornamento in-app
+    static final long UPDATE_CHECK_MS = 4 * 3600_000L;
+    AppUpdateUi updater;
+    AppUpdateUi updater() {
+        String url = engine.updateManifestUrl();
+        if (updater == null || !url.equals(updater.manifestUrl())) updater = new AppUpdateUi(this, url, engine::updateDeferReason);
+        return updater;
+    }
+    final Runnable updateTick = new Runnable() { public void run() {
+        if (!"robolectric".equals(android.os.Build.FINGERPRINT)) updater().check(false);
+        handler.postDelayed(this, UPDATE_CHECK_MS);
+    } };
 
     @Override protected void onDestroy() { engine.removeListener(onChange); handler.removeCallbacksAndMessages(null); super.onDestroy(); }
     int[] cut = new int[4];
@@ -168,6 +182,7 @@ public class MainActivity extends Activity {
     }
 
     void onEngineChanged() {
+        if (updater != null) updater.resumeDeferred();
         if (!screen.equals(wantedScreen())) { closeDialogs(); render(); return; }
         if (screen.equals("lock")) { render(); return; }
         if (screen.equals("main") && !renderedOperator.equals(operatorKey())) { closeDialogs(); render(); return; } // operatore o permessi cambiati
@@ -1342,6 +1357,9 @@ public class MainActivity extends Activity {
                 box.addView(r, lpm(-1, -2, dp(this, 4)));
             }
             box.addView(text(this, "Postazione: " + engine.db.get("device_name") + " · " + engine.deviceId() + " · v" + BuildConfig.VERSION_NAME, 12, MUTED, false));
+            Button upd = secondary(this, "Controlla aggiornamenti app");
+            upd.setOnClickListener(v -> updater().check(true));
+            box.addView(upd, lpm(-1, -2, dp(this, 4)));
         };
         refreshTab.run();
     }
