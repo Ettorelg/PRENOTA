@@ -19,7 +19,7 @@ const money = (value: number) => new Intl.NumberFormat("it-IT", { style: "curren
 
 export default async function AppPage() {
   const session = await auth.api.getSession({ headers: await headers() });
-  if (session && isSuperAdminEmail(session.user.email)) redirect("/admin/licenses");
+  if (session && isSuperAdminEmail(session.user.email)) redirect("/admin");
 
   const context = await requireBusinessContext();
   if (context.role === "STAFF") redirect("/app/lavoro");

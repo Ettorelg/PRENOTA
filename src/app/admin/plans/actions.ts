@@ -18,11 +18,13 @@ const planSchema = z.object({
   maxStations: limit, maxStaff: limit, trialDays: z.coerce.number().int().min(0).max(365), sortOrder: z.coerce.number().int().min(0).max(999),
 });
 
+const target = (formData: FormData) => formData.get("returnTo") === "/admin" ? "/admin" : "/admin/plans";
+
 export async function savePlan(formData: FormData) {
   await requireSuperAdmin();
   await ensureBillingSchema();
   const parsed = planSchema.safeParse(Object.fromEntries(["id", "code", "name", "description", "monthlyPrice", "yearlyPrice", "stripePriceMonthly", "stripePriceYearly", "maxStations", "maxStaff", "trialDays", "sortOrder"].map(key => [key, String(formData.get(key) ?? "")])));
-  if (!parsed.success) redirect(`/admin/plans?error=${encodeURIComponent(parsed.error.issues[0]?.message ?? "Dati non validi.")}`);
+  if (!parsed.success) redirect(`${target(formData)}?error=${encodeURIComponent(parsed.error.issues[0]?.message ?? "Dati non validi.")}`);
   const p = parsed.data;
   const modules = serializeModules(OPTIONAL_MODULES.filter(module => formData.get(`module_${module}`) === "on"));
   const whatsapp = formData.get("whatsappReminders") === "on", active = formData.get("active") === "on";
@@ -33,8 +35,18 @@ export async function savePlan(formData: FormData) {
     else await db.execute(sql`insert into billing_plans(code,name,description,monthly_price_cents,yearly_price_cents,stripe_price_monthly,stripe_price_yearly,max_stations,max_staff,modules,whatsapp_reminders,trial_days,active,sort_order)
       values(${p.code},${p.name},${p.description || null},${p.monthlyPrice},${p.yearlyPrice},${p.stripePriceMonthly},${p.stripePriceYearly},${p.maxStations},${p.maxStaff},${modules},${whatsapp},${p.trialDays},${active},${p.sortOrder})`);
   } catch (error) {
-    if ((error as { code?: string; cause?: { code?: string } }).code === "23505" || (error as { cause?: { code?: string } }).cause?.code === "23505") redirect(`/admin/plans?error=${encodeURIComponent("Esiste già un piano con questo codice.")}`);
+    if ((error as { code?: string; cause?: { code?: string } }).code === "23505" || (error as { cause?: { code?: string } }).cause?.code === "23505") redirect(`${target(formData)}?error=${encodeURIComponent("Esiste già un piano con questo codice.")}`);
     throw error;
   }
-  redirect("/admin/plans?saved=1");
+  redirect(`${target(formData)}?saved=1`);
+}
+
+/** Mette in vendita o ritira un piano senza toccare gli altri campi. */
+export async function togglePlanActive(formData: FormData) {
+  await requireSuperAdmin();
+  await ensureBillingSchema();
+  const id = z.string().uuid().parse(formData.get("planId"));
+  const active = z.enum(["true", "false"]).parse(formData.get("active")) === "true";
+  await db.execute(sql`update billing_plans set active=${active}, updated_at=now() where id=${id}`);
+  redirect(`${target(formData)}?saved=1`);
 }
