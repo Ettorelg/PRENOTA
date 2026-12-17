@@ -4,11 +4,16 @@ import { appointments, businessMemberships, customerRelations, locations, servic
 import { sendAbsenceConflictNotification } from "@/lib/staff-invitations";
 import { validateDailyShifts, type DailyShift } from "@/modules/availability/domain/staff-shifts";
 import { assertStaffScope, DomainError, runUnit, type ActorContext, type UnitOptions } from "@/modules/shared/application/actor";
+import { assertStaffLimit } from "@/lib/billing/service";
+import { PlanLimitError } from "@/lib/billing/state";
 
 export async function createStaffMember(actor: ActorContext, input: { name: string; title?: string | null; locationId?: string; staffId?: string }, options?: UnitOptions) {
   return runUnit(options, async tx => {
     const locationId = input.locationId ?? (await tx.select({ id: locations.id }).from(locations).where(eq(locations.businessId, actor.businessId)).limit(1))[0]?.id;
     if (!locationId) throw new DomainError("Sede non configurata.");
+    // Limite del piano (dashboard e postazioni passano entrambe da qui).
+    await tx.execute(sql`select pg_advisory_xact_lock(hashtext(${"staff:" + actor.businessId}))`);
+    try { await assertStaffLimit(actor.businessId, tx); } catch (error) { if (error instanceof PlanLimitError) throw new DomainError(error.message); throw error; }
     const [created] = await tx.insert(staffMembers).values({ ...(input.staffId ? { id: input.staffId } : {}), businessId: actor.businessId, locationId, name: input.name, title: input.title ?? undefined }).returning({ id: staffMembers.id });
     return { staffId: created.id };
   });

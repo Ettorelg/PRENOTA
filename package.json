@@ -25,6 +25,7 @@
     "qrcode.react": "^4.2.0",
     "react": "latest",
     "react-dom": "latest",
+    "stripe": "^23.3.0",
     "web-push": "^3.6.7",
     "zod": "latest"
   },

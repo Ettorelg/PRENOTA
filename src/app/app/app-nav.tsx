@@ -1,3 +1,4 @@
+import Link from "next/link";
 import { redirect } from "next/navigation";
 import { AppNavLinks, type NavGroup } from "./app-nav-links";
 import { requireBusinessContext } from "@/lib/business-context";
@@ -48,9 +49,14 @@ export async function AppNav({ businessName, role, agendaAccess = false, staffAc
         { href: "/app/dispositivi", icon: "▣", label: "Postazioni" },
         { href: "/app/dispositivi#registratore", icon: "⎙", label: "Registratore fiscale" },
       ] },
-      { title: "Account", items: [{ href: "/app/settings/promemoria", icon: "⏰", label: "Promemoria clienti" }, { href: "/app/settings", icon: "⚙", label: "Account e funzioni" }] },
+      { title: "Account", items: [{ href: "/app/settings/promemoria", icon: "⏰", label: "Promemoria clienti" }, { href: "/app/settings", icon: "⚙", label: "Account e funzioni" }, { href: "/app/abbonamento", icon: "€", label: "Abbonamento" }] },
     ];
 
   if (staffOnly) return <AppNavLinks groups={[]} businessName={businessName} roleLabel="App Staff" tabs={STAFF_TABS}/>;
-  return <AppNavLinks groups={groups} businessName={businessName} roleLabel={role === "OWNER" ? "Titolare" : "Staff"}/>;
+  const licence = context.licence;
+  const banner = role !== "OWNER" ? null
+    : licence.active && licence.kind === "grace" ? <p className="error-message billing-banner" role="alert">Pagamento dell’abbonamento non riuscito: aggiornalo entro il {licence.graceEndsAt.toLocaleDateString("it-IT", { timeZone: "Europe/Rome" })} per evitare la sospensione. <Link href="/app/abbonamento">Vai ad Abbonamento</Link></p>
+    : licence.active && licence.kind === "trial" && licence.daysLeft <= 3 ? <p className="muted billing-banner">La prova gratuita termina tra {licence.daysLeft} giorn{licence.daysLeft === 1 ? "o" : "i"}. <Link href="/app/abbonamento">Scegli un piano</Link></p>
+    : null;
+  return <><AppNavLinks groups={groups} businessName={businessName} roleLabel={role === "OWNER" ? "Titolare" : "Staff"}/>{banner}</>;
 }

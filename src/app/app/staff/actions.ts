@@ -9,7 +9,9 @@ import { serviceCategories, services, staffMembers, staffServices, workingHours 
 import { requireBusinessContext } from "@/lib/business-context";
 import { issueStaffInvitation } from "@/lib/staff-invitations";
 import { addStaffAbsence, assignServiceToStaff, createStaffMember as createStaff, deleteStaffMember as deleteStaff, removeServiceFromStaff, revokeStaffAccess as revokeAccess, saveWorkingDay as saveDay, updateStaffMember as updateStaff } from "@/modules/staff/application/staff";
-import type { ActorContext } from "@/modules/shared/application/actor";
+import { DomainError, type ActorContext } from "@/modules/shared/application/actor";
+import { assertStaffLimit } from "@/lib/billing/service";
+import { PlanLimitError } from "@/lib/billing/state";
 import { parseTimeToMinutes } from "@/modules/availability/domain/time-slots";
 import { validateDailyShifts } from "@/modules/availability/domain/staff-shifts";
 import { zonedLocalToUtc } from "@/modules/availability/domain/timezone";
@@ -34,7 +36,9 @@ export async function createStaffMember(formData: FormData) {
     title: z.string().trim().max(80).optional(),
     email: z.string().trim().email().optional(),
   }).parse({ name: formData.get("name"), title: formData.get("title") || undefined, email: formData.get("email") || undefined });
-  const { staffId } = await createStaff(actorOf(context), { name: input.name, title: input.title, locationId: context.locationId });
+  let staffId: string;
+  try { ({ staffId } = await createStaff(actorOf(context), { name: input.name, title: input.title, locationId: context.locationId })); }
+  catch (error) { if (error instanceof DomainError) redirect(`/app/staff?errore=${encodeURIComponent(error.message)}`); throw error; }
   if (input.email) await issueStaffInvitation({ businessId: context.businessId, businessName: context.businessName, staffId, email: input.email, createdBy: context.user.id });
   refreshStaffPages();
 }
@@ -64,6 +68,7 @@ export async function createOwnerStaffProfile() {
   const context = await requireBusinessContext(); ownerOnly(context.role);
   const [existing] = await db.select({ id: staffMembers.id }).from(staffMembers)
     .where(and(eq(staffMembers.businessId, context.businessId), eq(staffMembers.userId, context.user.id))).limit(1);
+  try { await assertStaffLimit(context.businessId); } catch (error) { if (error instanceof PlanLimitError) redirect(`/app/staff?errore=${encodeURIComponent(error.message)}`); throw error; }
   if (existing) {
     await db.update(staffMembers).set({ active: true, locationId: context.locationId, updatedAt: new Date() }).where(eq(staffMembers.id, existing.id));
   } else {
