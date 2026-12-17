@@ -21,14 +21,14 @@ final class ReportScreen {
         LocalDate today = LocalDate.now(e.zone());
         if (from == null) { from = today.withDayOfMonth(1); to = today; }
         LinearLayout box = m.scrollPage();
-        LinearLayout periods = hbox(m);
+        Grid periods = new Grid(m, 104, 4, 5);
         Button bToday = secondary(m, "Oggi"), bWeek = secondary(m, "7 giorni"), bMonth = secondary(m, "Mese"), bFrom = secondary(m, ""), bTo = secondary(m, "");
-        for (Button b : new Button[]{bToday, bWeek, bMonth, bFrom, bTo}) { LinearLayout.LayoutParams p = weight(1); p.setMargins(dp(m, 2), 0, dp(m, 2), 0); periods.addView(b, p); }
+        for (Button b : new Button[]{bToday, bWeek, bMonth, bFrom, bTo}) { b.setSingleLine(true); b.setTextSize(14); b.setPadding(dp(m, 6), 0, dp(m, 6), 0); b.setMinHeight(dp(m, 44)); b.setMinimumHeight(dp(m, 44)); periods.addView(b); }
         box.addView(periods, lpm(-1, -2, dp(m, 4)));
         LinearLayout out = vbox(m);
         box.addView(out);
         Runnable load = () -> {
-            bFrom.setText("Dal " + from); bTo.setText("Al " + to);
+            bFrom.setText("Dal " + from.format(java.time.format.DateTimeFormatter.ofPattern("dd/MM/yy"))); bTo.setText("Al " + to.format(java.time.format.DateTimeFormatter.ofPattern("dd/MM/yy")));
             out.removeAllViews();
             out.addView(text(m, "Caricamento…", 15, MUTED, false));
             e.read("/api/postazioni/report?from=" + from + "&to=" + to, (r, err) -> {
@@ -46,12 +46,12 @@ final class ReportScreen {
     }
 
     static void fill(MainActivity m, LinearLayout out, JSONObject r) {
-        LinearLayout tiles = hbox(m);
+        Grid tiles = new Grid(m, 150, 6, 4);
         HomeScreen.tile(m, tiles, "Ricavi", Money.fmt(r.optString("revenue")));
         HomeScreen.tile(m, tiles, "Periodo prec.", Money.fmt(r.optString("previousRevenue")) + (r.isNull("growthPercent") ? "" : " (" + (r.optInt("growthPercent") >= 0 ? "+" : "") + r.optInt("growthPercent") + "%)"));
         HomeScreen.tile(m, tiles, "Scontrino medio", Money.fmt(r.optString("averageTicket")));
         HomeScreen.tile(m, tiles, "Completati", r.optInt("completed") + "/" + r.optInt("appointments") + " (" + r.optInt("completionRatePercent") + "%)");
-        out.addView(tiles, lp(-1, -2));
+        out.addView(tiles, lpm(-1, -2, dp(m, 3)));
         JSONObject o = r.optJSONObject("outcomes"), c = r.optJSONObject("customers");
         if (o != null) out.addView(m.row("Esiti", "passati " + o.optInt("past") + " · completati " + o.optInt("completed") + " · annullati " + o.optInt("cancelled") + " · non presentati " + o.optInt("noShow") + " · persi " + o.optInt("lostPercent") + "%"));
         if (c != null) out.addView(m.row("Clienti", "serviti " + c.optInt("served") + " · ricorrenti " + c.optInt("recurring") + " · una visita " + c.optInt("singleVisit") + " · servizi/cliente " + c.optDouble("servicesPerCustomer")));
