@@ -49,8 +49,10 @@ final class HomeScreen {
         e.read("/api/postazioni/report?from=" + todayIso + "&to=" + todayIso, (r, err) -> {
             if (r == null) return;
             BigDecimal sum = BigDecimal.ZERO;
+            org.json.JSONObject collected = r.optJSONObject("collected");
             org.json.JSONArray pm = r.optJSONArray("paymentsByMethod");
-            if (pm != null) for (int i = 0; i < pm.length(); i++) sum = sum.add(Money.of(pm.optJSONObject(i).optString("amount")));
+            if (collected != null) sum = Money.of(collected.optString("total", "0"));
+            else if (pm != null) for (int i = 0; i < pm.length(); i++) sum = sum.add(Money.of(pm.optJSONObject(i).optString("amount")));
             serverCollected = Money.str(sum); serverCollectedDay = todayIso;
             if (m.refreshTab != null && "home".equals(m.tab)) m.refreshTab.run();
         });

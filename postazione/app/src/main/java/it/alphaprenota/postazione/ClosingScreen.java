@@ -29,6 +29,31 @@ final class ClosingScreen {
         return m;
     }
 
+    /** Cassa del server: incassato (denaro) e consumo buoni separati; server precedenti: solo paymentsByMethod. */
+    static void fillServerCash(MainActivity m, LinearLayout out, JSONObject r) {
+        JSONObject collected = r.optJSONObject("collected"), vouchers = r.optJSONObject("voucherUsage");
+        JSONArray pm = collected != null ? collected.optJSONArray("byMethod") : r.optJSONArray("paymentsByMethod");
+        BigDecimal s = BigDecimal.ZERO.setScale(2);
+        if (pm != null) for (int i = 0; i < pm.length(); i++) {
+            JSONObject x = pm.optJSONObject(i);
+            out.addView(m.row(Labels.method(x.optString("method")), Money.fmt(x.optString("amount")) + " · " + x.optInt("count")));
+            s = s.add(Money.of(x.optString("amount")));
+        }
+        out.addView(m.row("Totale incassato", Money.fmt(collected != null ? Money.of(collected.optString("total")) : s)));
+        if (collected != null) {
+            BigDecimal sales = Money.of(collected.optJSONObject("packageSales") == null ? "0" : collected.optJSONObject("packageSales").optString("amount"))
+                    .add(Money.of(collected.optJSONObject("giftCardSales") == null ? "0" : collected.optJSONObject("giftCardSales").optString("amount")))
+                    .add(Money.of(collected.optJSONObject("prepaidSales") == null ? "0" : collected.optJSONObject("prepaidSales").optString("amount")));
+            if (sales.signum() != 0) out.addView(m.row("di cui vendite pacchetti/gift card", Money.fmt(sales)));
+            if (Money.of(collected.optString("reversals", "0")).signum() != 0) out.addView(m.row("di cui storni (sottratti)", "−" + Money.fmt(collected.optString("reversals"))));
+        }
+        if (vouchers != null) {
+            out.addView(m.row("Consumo buoni", Money.fmt(vouchers.optString("total", "0"))));
+            JSONArray vm = vouchers.optJSONArray("byMethod");
+            if (vm != null) for (int i = 0; i < vm.length(); i++) { JSONObject x = vm.optJSONObject(i); out.addView(m.row("  " + Labels.method(x.optString("method")), Money.fmt(x.optString("amount")) + " · " + x.optInt("count"))); }
+        }
+    }
+
     static void show(MainActivity m) {
         Engine e = m.engine;
         LinearLayout box = m.scrollPage();
@@ -38,11 +63,18 @@ final class ClosingScreen {
 
         LinearLayout local = vbox(m);
         card(m, local);
-        local.addView(text(m, "Incassi registrati da questa postazione", 17, TEXT, true));
+        local.addView(text(m, "Incassato da questa postazione (denaro)", 17, TEXT, true));
         List<String[]> rows = e.db.payments(from, to);
-        BigDecimal tot = BigDecimal.ZERO.setScale(2);
-        for (Map.Entry<String, BigDecimal> x : byMethod(rows).entrySet()) { local.addView(m.row(Labels.method(x.getKey()), Money.fmt(x.getValue()))); tot = tot.add(x.getValue()); }
-        local.addView(m.row("Totale", Money.fmt(tot) + " · " + rows.size() + " incassi"));
+        CashLog.Summary sum = CashLog.summarize(rows);
+        for (Map.Entry<String, BigDecimal> x : sum.collected.entrySet()) local.addView(m.row(Labels.method(x.getKey()), Money.fmt(x.getValue())));
+        local.addView(m.row("Totale incassato", Money.fmt(sum.collectedTotal) + " · " + sum.collectedCount + " movimenti"));
+        if (sum.sales.signum() != 0) local.addView(m.row("di cui vendite pacchetti/gift card", Money.fmt(sum.sales)));
+        if (sum.reversals.signum() != 0) local.addView(m.row("di cui storni (sottratti)", "−" + Money.fmt(sum.reversals)));
+        local.addView(text(m, "Consumo buoni (già incassati alla vendita, non è incasso)", 15, TEXT, true));
+        if (sum.vouchers.isEmpty()) local.addView(text(m, "Nessun utilizzo di pacchetti o carte.", 14, MUTED, false));
+        for (Map.Entry<String, BigDecimal> x : sum.vouchers.entrySet()) local.addView(m.row(Labels.method(x.getKey()), Money.fmt(x.getValue())));
+        int waiting = e.db.pendingPayments();
+        if (waiting > 0) local.addView(text(m, waiting + " incass" + (waiting == 1 ? "o" : "i") + " in attesa di conferma del server: contat" + (waiting == 1 ? "o" : "i") + " solo dopo l'invio.", 13, 0xFFE65100, false));
         box.addView(local, lpm(-1, -2, dp(m, 4)));
 
         LinearLayout server = vbox(m);
@@ -52,15 +84,8 @@ final class ClosingScreen {
         box.addView(server, lpm(-1, -2, dp(m, 4)));
         e.read("/api/postazioni/report?from=" + d + "&to=" + d, (r, err) -> {
             server.removeViews(1, server.getChildCount() - 1);
-            if (err != null) { server.addView(text(m, "Non disponibile offline: " + MainActivity.friendly(err), 14, MUTED, false)); return; }
-            JSONArray pm = r.optJSONArray("paymentsByMethod");
-            BigDecimal s = BigDecimal.ZERO.setScale(2);
-            if (pm != null) for (int i = 0; i < pm.length(); i++) {
-                JSONObject x = pm.optJSONObject(i);
-                server.addView(m.row(Labels.method(x.optString("method")), Money.fmt(x.optString("amount")) + " · " + x.optInt("count")));
-                s = s.add(Money.of(x.optString("amount")));
-            }
-            server.addView(m.row("Totale", Money.fmt(s)));
+            if (err != null) { server.addView(text(m, "Non disponibile: " + MainActivity.friendly(err), 14, MUTED, false)); return; }
+            fillServerCash(m, server, r);
             if (e.pendingOps() > 0) server.addView(text(m, e.pendingOps() + " operazioni ancora in coda: il totale del server potrebbe non includerle.", 13, 0xFFE65100, false));
         });
 
@@ -89,10 +114,15 @@ final class ClosingScreen {
         m.sectionTitle(box, "Dettaglio incassi di questa postazione");
         for (String[] r : rows) {
             JSONObject a = e.find("appointments", r[4]);
-            box.addView(text(m, m.fmtTime(Instant.ofEpochMilli(Long.parseLong(r[3])).toString()) + " · " + Money.fmt(r[0]) + " · " + Labels.method(r[1]) + " · " + r[2]
+            String kind = r.length > 5 && r[5] != null && !CashLog.INCASSO.equals(r[5]) ? " · " + kindLabel(r[5]) : "";
+            box.addView(text(m, m.fmtTime(Instant.ofEpochMilli(Long.parseLong(r[3])).toString()) + " · " + Money.fmt(r[0]) + " · " + Labels.method(r[1]) + kind + " · " + r[2]
                     + (a == null ? "" : " · " + a.optString("customerName")), 14, TEXT, false));
         }
         if (rows.isEmpty()) box.addView(text(m, "Nessun incasso registrato oggi da questa postazione.", 14, MUTED, false));
+    }
+
+    static String kindLabel(String kind) {
+        switch (kind) { case CashLog.VENDITA: return "vendita"; case CashLog.STORNO: return "storno"; case CashLog.BUONO: return "consumo buono"; default: return "incasso"; }
     }
 
     static String summary(int receipts, BigDecimal amount, int uncertainReceipts) {

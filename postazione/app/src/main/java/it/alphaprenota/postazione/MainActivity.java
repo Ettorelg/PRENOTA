@@ -375,7 +375,7 @@ public class MainActivity extends Activity {
                 engine.checkPin(op, pin.toString(), (ok, e) -> {
                     b.setEnabled(true);
                     if (Boolean.TRUE.equals(ok)) { d.dismiss(); engine.login(op); }
-                    else { pin.setLength(0); show.run(); msg.setText("PIN errato"); msg.setTextColor(DANGER); }
+                    else { pin.setLength(0); show.run(); msg.setText(e != null ? e.getMessage() : "PIN errato"); msg.setTextColor(DANGER); }
                 });
             });
             g.addView(b, p);

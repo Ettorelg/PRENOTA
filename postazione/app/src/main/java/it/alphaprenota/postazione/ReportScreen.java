@@ -55,10 +55,9 @@ final class ReportScreen {
         JSONObject o = r.optJSONObject("outcomes"), c = r.optJSONObject("customers");
         if (o != null) out.addView(m.row("Esiti", "passati " + o.optInt("past") + " · completati " + o.optInt("completed") + " · annullati " + o.optInt("cancelled") + " · non presentati " + o.optInt("noShow") + " · persi " + o.optInt("lostPercent") + "%"));
         if (c != null) out.addView(m.row("Clienti", "serviti " + c.optInt("served") + " · ricorrenti " + c.optInt("recurring") + " · una visita " + c.optInt("singleVisit") + " · servizi/cliente " + c.optDouble("servicesPerCustomer")));
-        m.sectionTitle(out, "Incassi per metodo (data di pagamento)");
-        JSONArray pm = r.optJSONArray("paymentsByMethod");
-        if (pm == null || pm.length() == 0) out.addView(text(m, "Nessun incasso.", 14, MUTED, false));
-        else for (int i = 0; i < pm.length(); i++) { JSONObject x = pm.optJSONObject(i); out.addView(m.row(Labels.method(x.optString("method")), Money.fmt(x.optString("amount")) + " · " + x.optInt("count") + " pagamenti")); }
+        m.sectionTitle(out, "Cassa del periodo: incassato e consumo buoni");
+        ClosingScreen.fillServerCash(m, out, r);
+        out.addView(text(m, "Incassato = denaro ricevuto (servizi, vendite di pacchetti e gift card, al netto degli storni). Consumo buoni = valore già incassato alla vendita.", 12, MUTED, false));
         table(m, out, "Per collaboratore", r.optJSONArray("byStaff"), "name");
         table(m, out, "Per servizio", r.optJSONArray("byService"), "name");
         table(m, out, "Per categoria", r.optJSONArray("byCategory"), "name");

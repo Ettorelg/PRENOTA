@@ -13,7 +13,7 @@ import java.util.List;
 
 /** SQLite locale: chiave/valore, istantanea sync, outbox, errori operazioni, registro fiscale. */
 public final class Db extends SQLiteOpenHelper implements Outbox.Store, FiscalJournal.Store, FiscalClosing.Store {
-    public Db(Context c) { super(c, "postazione.db", null, 3); }
+    public Db(Context c) { super(c, "postazione.db", null, 4); }
 
     @Override
     public void onConfigure(SQLiteDatabase db) { db.enableWriteAheadLogging(); db.execSQL("PRAGMA synchronous=FULL"); }
@@ -26,12 +26,20 @@ public final class Db extends SQLiteOpenHelper implements Outbox.Store, FiscalJo
         db.execSQL("CREATE TABLE fiscal_journal (id TEXT PRIMARY KEY, appointment_id TEXT, model TEXT, state TEXT, detail TEXT, document_number TEXT, amount TEXT, method TEXT, created_at INTEGER)");
         createV2(db);
         createV3(db);
+        createV4(db);
     }
 
     @Override
     public void onUpgrade(SQLiteDatabase db, int o, int n) {
         if (o < 2) createV2(db);
         if (o < 3) createV3(db);
+        if (o < 4) createV4(db);
+    }
+
+    /** v4 (app 0.9.0): tipo di movimento e stato di conferma del server nel registro cassa locale. */
+    static void createV4(SQLiteDatabase db) {
+        db.execSQL("ALTER TABLE payments_log ADD COLUMN kind TEXT NOT NULL DEFAULT 'INCASSO'");
+        db.execSQL("ALTER TABLE payments_log ADD COLUMN state TEXT NOT NULL DEFAULT 'OK'");
     }
 
     static void createV3(SQLiteDatabase db) {
@@ -59,20 +67,34 @@ public final class Db extends SQLiteOpenHelper implements Outbox.Store, FiscalJo
         db.execSQL("CREATE TABLE IF NOT EXISTS payments_log (id TEXT PRIMARY KEY, appointment_id TEXT, amount TEXT, method TEXT, operator TEXT, at INTEGER)");
     }
 
-    // ---- incassi registrati da questa postazione (chiusura giornaliera) ----
-    public void logPayment(String id, String appointmentId, String amount, String method, String operator) {
+    // ---- registro cassa di questa postazione (chiusura giornaliera), vedi CashLog ----
+    public void logPayment(String id, String appointmentId, String amount, String method, String operator) { logCash(id, appointmentId, amount, method, operator, CashLog.INCASSO, CashLog.OK); }
+
+    public void logCash(String id, String appointmentId, String amount, String method, String operator, String kind, String state) {
         ContentValues cv = new ContentValues();
         cv.put("id", id); cv.put("appointment_id", appointmentId); cv.put("amount", amount); cv.put("method", method); cv.put("operator", operator); cv.put("at", System.currentTimeMillis());
+        cv.put("kind", kind); cv.put("state", state);
         getWritableDatabase().insertWithOnConflict("payments_log", null, cv, SQLiteDatabase.CONFLICT_IGNORE);
     }
 
-    /** Incassi con istante in [from, to): righe {amount, method, operator, at, appointmentId}. */
+    /** Esito del server per un movimento in attesa: confermato (conta in cassa) o rifiutato (cancellato). */
+    public void settleCash(String id, boolean ok) {
+        if (ok) { ContentValues cv = new ContentValues(); cv.put("state", CashLog.OK); getWritableDatabase().update("payments_log", cv, "id=? AND state=?", new String[]{id, CashLog.PENDING}); }
+        else getWritableDatabase().delete("payments_log", "id=? AND state=?", new String[]{id, CashLog.PENDING});
+    }
+
+    /** Movimenti confermati con istante in [from, to): righe {amount, method, operator, at, appointmentId, kind}. */
     public List<String[]> payments(long from, long to) {
         List<String[]> out = new ArrayList<>();
-        try (Cursor c = getReadableDatabase().rawQuery("SELECT amount,method,operator,at,appointment_id FROM payments_log WHERE at>=? AND at<? ORDER BY at", new String[]{String.valueOf(from), String.valueOf(to)})) {
-            while (c.moveToNext()) out.add(new String[]{c.getString(0), c.getString(1), c.getString(2), String.valueOf(c.getLong(3)), c.getString(4)});
+        try (Cursor c = getReadableDatabase().rawQuery("SELECT amount,method,operator,at,appointment_id,kind FROM payments_log WHERE at>=? AND at<? AND state=? ORDER BY at", new String[]{String.valueOf(from), String.valueOf(to), CashLog.OK})) {
+            while (c.moveToNext()) out.add(new String[]{c.getString(0), c.getString(1), c.getString(2), String.valueOf(c.getLong(3)), c.getString(4), c.getString(5)});
         }
         return out;
+    }
+
+    /** Movimenti ancora in attesa di conferma del server. */
+    public int pendingPayments() {
+        try (Cursor c = getReadableDatabase().rawQuery("SELECT count(*) FROM payments_log WHERE state=?", new String[]{CashLog.PENDING})) { return c.moveToFirst() ? c.getInt(0) : 0; }
     }
 
     // ---- kv ----

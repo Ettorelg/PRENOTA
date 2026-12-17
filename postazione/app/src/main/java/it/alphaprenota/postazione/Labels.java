@@ -54,6 +54,7 @@ public final class Labels {
             case "package.sell": return "Vendita pacchetto";
             case "package.consume": return "Seduta da pacchetto";
             case "giftcard.sell": return "Vendita gift card/prepagata";
+            case "payment.reverse": return "Storno incasso";
             case "giftcard.pay": return "Pagamento con gift card/prepagata";
             case "fiscal.receipt": return "Esito scontrino";
             case "appointment.reschedule": return "Spostamento appuntamento";

@@ -25,6 +25,10 @@ public final class Api {
     private Api() {}
 
     public static JSONObject call(String baseUrl, String method, String path, String bearer, JSONObject body) throws Exception {
+        return call(baseUrl, method, path, bearer, body, null);
+    }
+
+    public static JSONObject call(String baseUrl, String method, String path, String bearer, JSONObject body, java.util.Map<String, String> headers) throws Exception {
         HttpURLConnection c = (HttpURLConnection) new URL(baseUrl.replaceAll("/+$", "") + path).openConnection();
         c.setConnectTimeout(10000);
         c.setReadTimeout(30000);
@@ -32,6 +36,7 @@ public final class Api {
         c.setRequestProperty("Accept", "application/json");
         c.setRequestProperty("User-Agent", "AlphaPrenotaPostazione/" + BuildConfig.VERSION_NAME + " Android");
         if (bearer != null) c.setRequestProperty("Authorization", "Bearer " + bearer);
+        if (headers != null) for (java.util.Map.Entry<String, String> h : headers.entrySet()) c.setRequestProperty(h.getKey(), h.getValue());
         try {
             if (body != null) {
                 c.setDoOutput(true);

@@ -152,8 +152,11 @@ describe.skipIf(!run)("revisione cassa e postazione (DB)", () => {
     const a2 = await create();
     expect(await op("giftcard.pay", { appointmentId: a2, code, amount: ctx.main.price })).toMatchObject({ ok: true });
     const used = await computeCashSummary({ businessId: ctx.device.businessId, timezone: "Europe/Rome", from: today, to: today });
-    expect(Number(used.collected.total)).toBeCloseTo(Number(after.collected.total), 2);
-    expect(Number(used.voucherUsage.total) - Number(after.voucherUsage.total)).toBeGreaterThan(0);
+    // Altri file di test DB possono incassare in parallelo sulla stessa attività: si verifica la classificazione.
+    const methods = (m: unknown) => (Array.isArray(m) ? m.map((r: { method: string }) => r.method) : Object.keys(m as object));
+    expect(methods(used.collected.byMethod)).not.toEqual(expect.arrayContaining(["PACKAGE"]));
+    expect(methods(used.collected.byMethod)).not.toEqual(expect.arrayContaining(["GIFT_CARD"]));
+    expect(Number(used.voucherUsage.total) - Number(after.voucherUsage.total)).toBeGreaterThanOrEqual(ctx.main.price);
 
     const pay = async (id: string) => (await q<{ id: string }>(ctx.sql`select id from appointment_payments where appointment_id=${id} and amount > 0`))[0].id;
     expect(await op("payment.reverse", { paymentId: await pay(a1), reason: "Seduta segnata per errore" })).toMatchObject({ ok: true, result: { method: "PACKAGE", sessionsUsed: 0, refundToCustomer: "0.00" } });
