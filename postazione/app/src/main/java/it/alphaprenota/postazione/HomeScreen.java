@@ -72,7 +72,7 @@ final class HomeScreen {
             int req = e.list("rescheduleRequests").length(), wait = e.list("waitlist").length();
             if (req > 0 || wait > 0) {
                 Button b = button(m, "Richieste di spostamento: " + req + " · Lista d'attesa: " + wait, 0xFFFFF3E0, 0xFFE65100);
-                b.setOnClickListener(v -> RequestsScreen.show(m));
+                b.setOnClickListener(v -> m.go("richieste"));
                 box.addView(b, lpm(-1, -2, dp(m, 4)));
             }
             m.sectionTitle(box, "Prossimi arrivi");

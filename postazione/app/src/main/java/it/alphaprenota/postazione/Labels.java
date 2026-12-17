@@ -75,6 +75,16 @@ public final class Labels {
             case "staff.delete": return "Eliminazione collaboratore";
             case "staff.service.assign": case "staff.service.remove": return "Servizi collaboratore";
             case "hours.set": return "Orari di lavoro";
+            case "appointment.note": return "Nota appuntamento";
+            case "customer.reminders": return "Promemoria cliente";
+            case "reminders.settings": return "Impostazioni promemoria";
+            case "fidelity.settings": return "Impostazioni fidelity";
+            case "fidelity.rule.create": case "fidelity.rule.delete": return "Premi fidelity";
+            case "promotion.create": case "promotion.delete": return "Promozioni";
+            case "promotion.send": return "Invio promozione";
+            case "inventory.link.product": case "inventory.link.category": return "Collegamento magazzino";
+            case "appointment.reschedule.propose": return "Proposta spostamento";
+            case "fiscal.closing": return "Chiusura fiscale";
             default: return t;
         }
     }
@@ -117,6 +127,39 @@ public final class Labels {
             case FiscalJournal.NOT_SENT: return "Non inviato";
             case FiscalJournal.VERIFIED_EMITTED: return "Verificato: emesso";
             case FiscalJournal.VERIFIED_NOT_EMITTED: return "Verificato: non emesso";
+            default: return s;
+        }
+    }
+
+    public static String source(String s) {
+        if (s == null) return "";
+        switch (s) {
+            case "PUBLIC": return "Prenotazione online";
+            case "STATION": return "Postazione";
+            case "WAITLIST": return "Lista d'attesa";
+            case "BACKOFFICE": return "Gestionale";
+            default: return s;
+        }
+    }
+
+    public static String channel(String c) {
+        if (c == null) return "";
+        switch (c) {
+            case "EMAIL": return "Email";
+            case "PUSH": return "Notifica app";
+            case "WHATSAPP": return "WhatsApp";
+            case "SMS": return "SMS";
+            default: return c;
+        }
+    }
+
+    public static String reminderStatus(String s) {
+        if (s == null) return "";
+        switch (s) {
+            case "SENT": return "inviato";
+            case "FAILED": return "non riuscito";
+            case "ERROR": return "esito incerto";
+            case "SENDING": return "in invio";
             default: return s;
         }
     }

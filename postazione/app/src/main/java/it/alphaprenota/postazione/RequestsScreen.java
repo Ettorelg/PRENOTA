@@ -17,10 +17,27 @@ import static it.alphaprenota.postazione.Ui.*;
 final class RequestsScreen {
     private RequestsScreen() {}
 
+    /** Finestra (da Oggi/Agenda). */
     static void show(MainActivity m) {
-        Engine e = m.engine;
         MainActivity.Sheet sh = m.newSheet("Richieste e lista d'attesa");
-        LinearLayout box = sh.box;
+        fill(m, sh.box, () -> { sh.dialog.dismiss(); show(m); }, () -> sh.dialog.dismiss());
+        m.closeButton(sh);
+        sh.dialog.show();
+    }
+
+    /** Sezione del menu "Richieste": stessa vista, aggiornata ad ogni sincronizzazione. */
+    static void page(MainActivity m) {
+        LinearLayout box = m.scrollPage();
+        m.refreshTab = () -> {
+            box.removeAllViews();
+            box.addView(text(m, "Richieste e lista d'attesa", 20, TEXT, true), lpm(-1, -2, dp(m, 4)));
+            fill(m, box, () -> m.refreshTab.run(), () -> {});
+        };
+        m.refreshTab.run();
+    }
+
+    static void fill(MainActivity m, LinearLayout box, Runnable reopen, Runnable close) {
+        Engine e = m.engine;
         boolean edit = e.can("agenda.edit");
 
         m.sectionTitle(box, "Richieste di spostamento");
@@ -39,8 +56,8 @@ final class RequestsScreen {
             if (edit && customer && a != null && e.canEditFor(a.optString("staffId"))) {
                 LinearLayout bs = hbox(m);
                 Button ok = primary(m, "Approva"), no = secondary(m, "Rifiuta");
-                ok.setOnClickListener(v -> { if (send(m, "reschedule.approve", r.optString("id"), "Spostamento approvato")) { sh.dialog.dismiss(); show(m); } });
-                no.setOnClickListener(v -> m.confirm("Rifiuta richiesta", "Rifiutare lo spostamento proposto dal cliente?", "Rifiuta", () -> { if (send(m, "reschedule.reject", r.optString("id"), "Richiesta rifiutata")) { sh.dialog.dismiss(); show(m); } }));
+                ok.setOnClickListener(v -> { if (send(m, "reschedule.approve", r.optString("id"), "Spostamento approvato")) { reopen.run(); } });
+                no.setOnClickListener(v -> m.confirm("Rifiuta richiesta", "Rifiutare lo spostamento proposto dal cliente?", "Rifiuta", () -> { if (send(m, "reschedule.reject", r.optString("id"), "Richiesta rifiutata")) { reopen.run(); } }));
                 bs.addView(ok, weight(1)); bs.addView(gap(m, 8)); bs.addView(no, weight(1));
                 c.addView(bs, lpm(-1, -2, dp(m, 2)));
             }
@@ -57,14 +74,14 @@ final class RequestsScreen {
             JSONObject svc = e.find("services", w.optString("serviceId"));
             JSONObject staff = e.find("staff", w.optString("staffId"));
             info.addView(text(m, w.optString("customerName") + " · " + (svc == null ? "" : svc.optString("name")), 16, TEXT, true));
-            String when = !w.optString("startsAt").isEmpty() && !w.isNull("startsAt") ? m.fmtDayTime(w.optString("startsAt")) : w.optString("requestedDay");
+            String when = !w.optString("startsAt").isEmpty() && !w.isNull("startsAt") ? m.fmtDayTime(w.optString("startsAt")) : day(w.optString("requestedDay"));
             info.addView(text(m, when + (w.optBoolean("anyStaff") ? " · qualsiasi collaboratore" : staff == null ? "" : " · " + staff.optString("name"))
                     + " · " + ("OFFERED".equals(w.optString("status")) ? "offerta inviata" : "in attesa") + (w.optString("phone").isEmpty() ? "" : " · " + w.optString("phone")), 14, MUTED, false));
             c.addView(info, weight(1));
             if (edit) {
                 Button rm = secondary(m, "Rimuovi");
                 rm.setOnClickListener(v -> m.confirm("Lista d'attesa", "Rimuovere " + w.optString("customerName") + " dalla lista d'attesa?", "Rimuovi", () -> {
-                    try { m.enqueue("waitlist.remove", new JSONObject().put("entryId", w.getString("id")), "Rimosso dalla lista d'attesa"); sh.dialog.dismiss(); show(m); } catch (Exception ex) { m.toast(ex.getMessage()); }
+                    try { m.enqueue("waitlist.remove", new JSONObject().put("entryId", w.getString("id")), "Rimosso dalla lista d'attesa"); reopen.run(); } catch (Exception ex) { m.toast(ex.getMessage()); }
                 }));
                 c.addView(rm);
             }
@@ -84,7 +101,7 @@ final class RequestsScreen {
             if (edit) {
                 Button rm = secondary(m, "Annulla");
                 rm.setOnClickListener(v -> m.confirm("Annulla sessione", "Annullare questa sessione? Il server la rifiuta se ci sono iscritti.", "Annulla sessione", () -> {
-                    try { m.enqueue("appointment.series.cancel", new JSONObject().put("occurrenceId", o.getString("id")), "Sessione annullata"); sh.dialog.dismiss(); show(m); } catch (Exception ex) { m.toast(ex.getMessage()); }
+                    try { m.enqueue("appointment.series.cancel", new JSONObject().put("occurrenceId", o.getString("id")), "Sessione annullata"); reopen.run(); } catch (Exception ex) { m.toast(ex.getMessage()); }
                 }));
                 c.addView(rm);
             }
@@ -92,11 +109,9 @@ final class RequestsScreen {
         }
         if (edit) {
             Button ns = primary(m, "+ Nuova serie di sessioni");
-            ns.setOnClickListener(v -> { sh.dialog.dismiss(); newSeries(m); });
+            ns.setOnClickListener(v -> { close.run(); newSeries(m); });
             box.addView(ns, lpm(-1, -2, dp(m, 4)));
         }
-        m.closeButton(sh);
-        sh.dialog.show();
     }
 
     static boolean send(MainActivity m, String type, String requestId, String done) {
@@ -143,5 +158,9 @@ final class RequestsScreen {
         box.addView(save, lpm(-1, -2, dp(m, 4)));
         m.closeButton(sh);
         sh.dialog.show();
+    }
+
+    static String day(String iso) {
+        try { return LocalDate.parse(iso).format(java.time.format.DateTimeFormatter.ofPattern("EEE d MMM", java.util.Locale.ITALY)); } catch (Exception e) { return iso == null ? "" : iso; }
     }
 }

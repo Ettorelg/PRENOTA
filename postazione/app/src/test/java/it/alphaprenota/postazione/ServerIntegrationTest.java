@@ -125,7 +125,7 @@ public class ServerIntegrationTest {
 
         // ---- sync v2: tutti i campi
         JSONObject snap = engine.snapshot();
-        assertEquals(3, snap.getInt("apiVersion"));
+        assertEquals(4, snap.getInt("apiVersion"));
         assertTrue("bookingUrl", snap.getJSONObject("business").getString("bookingUrl").endsWith("/s/demo"));
         assertEquals(engine.bookingUrl(), snap.getJSONObject("business").getString("bookingUrl"));
         for (String k : new String[]{"services", "serviceCategories", "staff", "staffServices", "workingHours", "absences", "serviceOccurrences", "operators", "customers", "appointments", "rescheduleRequests", "waitlist"})
@@ -250,6 +250,32 @@ public class ServerIntegrationTest {
         JSONObject cust = engine.find("customers", customerId);
         assertEquals("IT Cliente Rinominato " + tag, cust.getString("name"));
         assertEquals("nota IT", cust.getString("notes"));
+
+        // ---- v4: nota appuntamento, promemoria clienti
+        flushOk(engine.enqueue("appointment.note", j("appointmentId", A2, "note", "Nota IT 1")), engine.enqueue("appointment.note", j("appointmentId", A2, "note", "Nota IT 2")));
+        flushOk(engine.enqueue("customer.reminders", j("customerId", customerId, "optOut", true)));
+        flushOk(engine.enqueue("reminders.settings", j("enabled", true, "mode", "DAY_BEFORE_AT", "hoursBefore", 24, "dayBeforeTime", "19:30", "shortEnabled", true, "shortHoursBefore", 3,
+                "channels", j("EMAIL", true, "PUSH", false, "WHATSAPP", false))));
+        try (PreparedStatement s = pg.prepareStatement("insert into reminder_log(appointment_id,business_id,kind,channel,appointment_starts_at,status,detail,sent_at) select id,business_id,'MAIN','EMAIL',starts_at,'FAILED','IT errore',now() from appointments where id=?::uuid")) { s.setString(1, A2); assertEquals(1, s.executeUpdate()); }
+        assertNull(engine.syncBlocking());
+        assertEquals(4, engine.snapshot().getInt("apiVersion"));
+        assertEquals("Nota IT 1\nNota IT 2", engine.find("appointments", A2).getString("notes"));
+        assertTrue(engine.find("customers", customerId).getBoolean("remindersOptOut"));
+        JSONObject rs = engine.snapshot().getJSONObject("reminders").getJSONObject("settings");
+        assertTrue(rs.getBoolean("enabled")); assertEquals("DAY_BEFORE_AT", rs.getString("mode")); assertEquals("19:30", rs.getString("dayBeforeTime")); assertEquals(3, rs.getInt("shortHoursBefore"));
+        assertTrue(engine.snapshot().getJSONObject("reminders").getJSONObject("available").has("EMAIL"));
+        JSONObject rem = engine.find("appointments", A2).getJSONArray("reminders").getJSONObject(0);
+        assertEquals("FAILED", rem.getString("status")); assertEquals("EMAIL", rem.getString("channel")); assertEquals("IT errore", rem.getString("detail"));
+        engine.login(engine.find("operators", limitedId));
+        engine.enqueue("reminders.settings", j("enabled", false, "mode", "HOURS_BEFORE", "hoursBefore", 24, "dayBeforeTime", "18:00", "shortEnabled", false, "shortHoursBefore", 2, "channels", j("EMAIL", true, "PUSH", true, "WHATSAPP", false)));
+        assertEquals(1, engine.flushBlocking().failed);
+        assertTrue(engine.takeOperationErrors().get(0).contains("amministratori"));
+        engine.login(engine.find("operators", adminId));
+        flushOk(engine.enqueue("customer.reminders", j("customerId", customerId, "optOut", false)),
+                engine.enqueue("reminders.settings", j("enabled", false, "mode", "HOURS_BEFORE", "hoursBefore", 24, "dayBeforeTime", "18:00", "shortEnabled", false, "shortHoursBefore", 2, "channels", j("EMAIL", true, "PUSH", true, "WHATSAPP", false))));
+        assertNull(engine.syncBlocking());
+        assertFalse(engine.find("customers", customerId).getBoolean("remindersOptOut"));
+        assertFalse(engine.snapshot().getJSONObject("reminders").getJSONObject("settings").getBoolean("enabled"));
 
         // ---- letture v2
         JSONObject detail = engine.getBlocking("/api/postazioni/clienti/" + customerId);

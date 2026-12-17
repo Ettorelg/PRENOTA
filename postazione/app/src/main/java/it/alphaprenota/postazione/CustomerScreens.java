@@ -32,6 +32,21 @@ final class CustomerScreens {
             box.addView(m.row("Email", c.optString("email")));
             box.addView(m.row("Punti", String.valueOf(c.optInt("points"))));
             if (!c.optString("notes").isEmpty()) box.addView(m.row("Note", c.optString("notes")));
+            boolean optOut = c.optBoolean("remindersOptOut");
+            if (!e.can("clienti.edit")) box.addView(m.row("Promemoria", optOut ? "Disattivati dal cliente" : "Attivi"));
+            else {
+                android.widget.Switch sw = new android.widget.Switch(m);
+                sw.setTag("reminders-optin");
+                sw.setText("Ricevi promemoria appuntamenti");
+                sw.setTextSize(16);
+                sw.setChecked(!optOut);
+                sw.setMinHeight(dp(m, 48));
+                sw.setOnCheckedChangeListener((v, on) -> {
+                    try { m.enqueue("customer.reminders", new JSONObject().put("customerId", customerId).put("optOut", !on), on ? "Promemoria riattivati" : "Promemoria disattivati per il cliente"); }
+                    catch (Exception ex) { m.toast(ex.getMessage()); }
+                });
+                box.addView(sw, lp(-1, -2));
+            }
         }
         Grid actions = new Grid(m, 140, 6, 4);
         if (c != null && !c.optString("phone").isEmpty()) actions.addView(ApptSheet.btn(m, "📞 Chiama", () -> {
