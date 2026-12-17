@@ -1,0 +1,36 @@
+{
+  "appId": "it.alphasystemsrl.prenota.clienti",
+  "appName": "Alpha Prenota",
+  "webDir": "www",
+  "server": {
+    "url": "https://prenota.alphasystemsrl.it/clienti",
+    "cleartext": false,
+    "errorPath": "offline.html",
+    "allowNavigation": [
+      "prenota.alphasystemsrl.it",
+      "accounts.google.com",
+      "appleid.apple.com"
+    ]
+  },
+  "appendUserAgent": "AlphaPrenotaApp AlphaPrenotaClienti",
+  "backgroundColor": "#f5f6f8",
+  "plugins": {
+    "SplashScreen": {
+      "launchShowDuration": 800,
+      "backgroundColor": "#f5f6f8",
+      "showSpinner": false
+    },
+    "StatusBar": {
+      "style": "LIGHT",
+      "backgroundColor": "#6f5145",
+      "overlaysWebView": false
+    },
+    "PushNotifications": {
+      "presentationOptions": [
+        "badge",
+        "sound",
+        "alert"
+      ]
+    }
+  }
+}

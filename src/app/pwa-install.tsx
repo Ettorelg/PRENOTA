@@ -1,4 +1,5 @@
 "use client";
+import { usePathname } from "next/navigation";
 import { useEffect, useState } from "react";
 import { isNativeApp } from "./native-bridge";
 
@@ -24,6 +25,9 @@ export function PwaInstallButton({ className = "ghost-button" }: { className?: s
 }
 
 export function PwaInstallBanner() {
+  const pathname = usePathname() ?? "";
+  // Le pagine dei saloni hanno un invito dedicato (app del singolo salone); l'area /clienti è già un'app.
+  const salonPage = pathname.startsWith("/s/") || pathname.startsWith("/clienti");
   const [prompt, setPrompt] = useState<InstallPrompt | null>(null);
   const [visible, setVisible] = useState(false);
   const [installed, setInstalled] = useState(false);
@@ -38,7 +42,7 @@ export function PwaInstallBanner() {
     window.addEventListener("appinstalled", done);
     return () => { window.clearTimeout(timer); window.removeEventListener("beforeinstallprompt", ready); window.removeEventListener("appinstalled", done); };
   }, []);
-  if (!visible || installed) return null;
+  if (!visible || installed || salonPage) return null;
   return <aside className="pwa-install-banner" role="dialog" aria-label="Installa Alpha Prenota">
     <img src="/pwa/icon-192.png" width="52" height="52" alt=""/>
     <div><strong>Installa Alpha Prenota</strong><span>Aprila rapidamente dal telefono o da Windows e ricevi le notifiche.</span></div>

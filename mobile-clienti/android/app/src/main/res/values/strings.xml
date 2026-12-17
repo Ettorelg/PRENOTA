@@ -1,0 +1,7 @@
+<?xml version='1.0' encoding='utf-8'?>
+<resources>
+    <string name="app_name">Alpha Prenota</string>
+    <string name="title_activity_main">Alpha Prenota</string>
+    <string name="package_name">it.alphasystemsrl.prenota.clienti</string>
+    <string name="custom_url_scheme">it.alphasystemsrl.prenota.clienti</string>
+</resources>

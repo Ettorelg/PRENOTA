@@ -1,0 +1,75 @@
+apply plugin: 'com.android.application'
+
+def keystorePropertiesFile = rootProject.file("keystore.properties")
+def keystoreProperties = new Properties()
+if (keystorePropertiesFile.exists()) keystoreProperties.load(new FileInputStream(keystorePropertiesFile))
+
+android {
+    namespace "it.alphasystemsrl.prenota.clienti"
+    compileSdk rootProject.ext.compileSdkVersion
+    defaultConfig {
+        applicationId "it.alphasystemsrl.prenota.clienti"
+        minSdkVersion rootProject.ext.minSdkVersion
+        targetSdkVersion rootProject.ext.targetSdkVersion
+        versionCode 1
+        versionName "1.0.0"
+        // Solo telefoni ARM: riduce l'APK (il modello di scansione QR è nativo per ABI).
+        ndk { abiFilters 'arm64-v8a', 'armeabi-v7a' }
+        testInstrumentationRunner "androidx.test.runner.AndroidJUnitRunner"
+        aaptOptions {
+             // Files and dirs to omit from the packaged assets dir, modified to accommodate modern web apps.
+             // Default: https://android.googlesource.com/platform/frameworks/base/+/282e181b58cf72b6ca770dc7ca5f91f135444502/tools/aapt/AaptAssets.cpp#61
+            ignoreAssetsPattern '!.svn:!.git:!.ds_store:!*.scc:.*:!CVS:!thumbs.db:!picasa.ini:!*~'
+        }
+    }
+    buildFeatures { buildConfig true }
+    signingConfigs {
+        release {
+            if (keystorePropertiesFile.exists()) {
+                storeFile file(keystoreProperties['storeFile'])
+                storePassword keystoreProperties['storePassword']
+                keyAlias keystoreProperties['keyAlias']
+                keyPassword keystoreProperties['keyPassword']
+            }
+        }
+    }
+    buildTypes {
+        release {
+            if (keystorePropertiesFile.exists()) signingConfig signingConfigs.release
+            minifyEnabled false
+            proguardFiles getDefaultProguardFile('proguard-android.txt'), 'proguard-rules.pro'
+        }
+    }
+}
+
+repositories {
+    flatDir{
+        dirs '../capacitor-cordova-android-plugins/src/main/libs', 'libs'
+    }
+}
+
+dependencies {
+    implementation fileTree(include: ['*.jar'], dir: 'libs')
+    implementation "androidx.appcompat:appcompat:$androidxAppCompatVersion"
+    implementation "androidx.coordinatorlayout:coordinatorlayout:$androidxCoordinatorLayoutVersion"
+    implementation "androidx.core:core-splashscreen:$coreSplashScreenVersion"
+    implementation project(':capacitor-android')
+    testImplementation "junit:junit:$junitVersion"
+    testImplementation "org.json:json:20240303"
+    androidTestImplementation "androidx.test.ext:junit:$androidxJunitVersion"
+    androidTestImplementation "androidx.test.espresso:espresso-core:$androidxEspressoCoreVersion"
+    implementation project(':capacitor-cordova-android-plugins')
+}
+
+apply from: 'capacitor.build.gradle'
+
+// FCM facoltativo: il plugin google-services si applica solo se google-services.json contiene un client
+// Android per questo package (Firebase → Impostazioni progetto → Aggiungi app Android "it.alphasystemsrl.prenota.clienti").
+// Senza, l'app si compila lo stesso e le notifiche push native restano disattivate. Vedi docs/APP_CLIENTI.md.
+def servicesJSON = file('google-services.json')
+def hasFirebaseClient = servicesJSON.exists() && servicesJSON.text.contains('"package_name": "it.alphasystemsrl.prenota.clienti"')
+if (hasFirebaseClient) {
+    apply plugin: 'com.google.gms.google-services'
+} else {
+    logger.warn("google-services.json senza client per it.alphasystemsrl.prenota.clienti: push FCM disattivate in questa build")
+}

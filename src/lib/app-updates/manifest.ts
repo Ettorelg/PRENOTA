@@ -4,7 +4,7 @@ import path from "node:path";
 import { Readable } from "node:stream";
 
 /** App Android distribuite fuori dal Play Store, aggiornabili dall'app stessa. */
-export const UPDATE_APPS = ["postazione", "staff"] as const;
+export const UPDATE_APPS = ["postazione", "staff", "clienti"] as const;
 export type UpdateApp = (typeof UPDATE_APPS)[number];
 
 export type ManifestEntry = {

@@ -1,10 +1,10 @@
 import { headers } from "next/headers";
 import { auth } from "@/lib/auth";
-
-const APP_SCHEME = "it.alphasystemsrl.prenota";
+import { appScheme } from "@/lib/customer-app/assetlinks";
 
 /** Ultimo passo del login social nel browser di sistema: genera un token monouso e torna all'app. */
-export async function GET() {
+export async function GET(request: Request) {
+  const APP_SCHEME = appScheme(new URL(request.url).searchParams.get("app"));
   const requestHeaders = await headers();
   const session = await auth.api.getSession({ headers: requestHeaders });
   const target = session

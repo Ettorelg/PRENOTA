@@ -37,7 +37,7 @@ export const pushProvider: ReminderProvider = {
   async available() { return pushConfigured(); },
   async send(target) {
     if (!target.userId) return { ok: false, detail: "Cliente senza account" };
-    const ok = await sendPushToUser({ userId: target.userId, title: target.kind === "SHORT" ? "Il tuo appuntamento è tra poco" : "Promemoria appuntamento", body: buildReminderShortText(target), url: target.links.manage });
+    const ok = await sendPushToUser({ userId: target.userId, title: target.kind === "SHORT" ? "Il tuo appuntamento è tra poco" : "Promemoria appuntamento", body: buildReminderShortText(target), url: target.links.manage, audience: "customer" });
     return ok ? { ok } : { ok, detail: "Nessun dispositivo iscritto alle notifiche" };
   },
 };

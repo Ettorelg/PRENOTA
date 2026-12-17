@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 // Pubblica un APK firmato per l'aggiornamento in-app.
-// Uso: node scripts/publish-apk.mjs <postazione|staff> <file.apk> [--notes "testo"] [--min-supported <versionCode>]
+// Uso: node scripts/publish-apk.mjs <postazione|staff|clienti> <file.apk> [--notes "testo"] [--min-supported <versionCode>]
 // Copia l'APK in app-updates/<app>/ (rimuovendo le versioni precedenti), calcola sha256 e
 // aggiorna app-updates/manifest.json leggendo package/versionCode/versionName con aapt.
 import { createHash } from "node:crypto";
@@ -11,13 +11,14 @@ import path from "node:path";
 const APPS = {
   postazione: { packageName: "it.alphasystemsrl.prenota.postazione", prefix: "alpha-prenota-postazione" },
   staff: { packageName: "it.alphasystemsrl.prenota", prefix: "alpha-prenota-staff" },
+  clienti: { packageName: "it.alphasystemsrl.prenota.clienti", prefix: "alpha-prenota-clienti" },
 };
 
 const args = process.argv.slice(2);
 const [app, apkPath] = args;
 const opt = (name) => { const i = args.indexOf(name); return i >= 0 ? args[i + 1] : undefined; };
 if (!APPS[app] || !apkPath || !existsSync(apkPath)) {
-  console.error("Uso: node scripts/publish-apk.mjs <postazione|staff> <file.apk> [--notes \"...\"] [--min-supported N]");
+  console.error("Uso: node scripts/publish-apk.mjs <postazione|staff|clienti> <file.apk> [--notes \"...\"] [--min-supported N]");
   process.exit(1);
 }
 
