@@ -1,14 +1,14 @@
 {
   "postazione": {
     "packageName": "it.alphasystemsrl.prenota.postazione",
-    "versionCode": 11,
-    "versionName": "0.7.1",
-    "file": "alpha-prenota-postazione-0.7.1.apk",
-    "sha256": "09813af041f4a2740243180181cfacd9562d121c914182afc8cb217314b398fe",
-    "size": 6412039,
-    "notes": "Correzione: nei Clienti non compare più la scritta null al posto di telefono, email e note vuoti.",
+    "versionCode": 12,
+    "versionName": "0.8.0",
+    "file": "alpha-prenota-postazione-0.8.0.apk",
+    "sha256": "ee19e86f10db72288973b95ca119c82d1f3172a6ef2fa2daab66dece793cec2e",
+    "size": 6444831,
+    "notes": "Appuntamento con più servizi (durata e prezzo sommati), avviso importante del cliente in evidenza, scheda tecnica con storico e stampa/PDF, pacchetti a sedute, prepagate e gift card in cassa.",
     "minSupportedVersionCode": 0,
-    "publishedAt": "2026-12-17T10:57:14.197Z"
+    "publishedAt": "2026-12-17T11:16:50.775Z"
   },
   "staff": {
     "packageName": "it.alphasystemsrl.prenota",
