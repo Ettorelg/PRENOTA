@@ -6,5 +6,7 @@ export async function register(){
     startAppointmentReminderWorker();
     const {startBillingWorker}=await import("@/lib/billing/worker");
     startBillingWorker();
+    const {startOnlinePaymentWorker}=await import("@/lib/online-payments/worker");
+    startOnlinePaymentWorker();
   }
 }

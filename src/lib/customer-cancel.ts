@@ -4,6 +4,7 @@ import { appointmentEvents, appointmentRescheduleRequests, appointments, custome
 import { ensureRescheduleSchema } from "@/lib/ensure-reschedule-schema";
 import { assertBusinessActive } from "@/lib/licence";
 import { notifyBusinessTeam } from "@/lib/push-notifications";
+import { refundAfterCancellation } from "@/lib/online-payments/payments";
 
 const when = (date: Date, timeZone: string) => date.toLocaleString("it-IT", { dateStyle: "short", timeStyle: "short", timeZone });
 
@@ -66,6 +67,8 @@ export async function cancelAppointmentAsCustomer(id: string, opts: { userId?: s
     });
     return booking;
   });
+  // Pagamento online: rimborso secondo la politica del salone (preavviso minimo), mai bloccante per l'annullamento.
+  await refundAfterCancellation(id);
   await notifyBusinessTeam({ businessId: cancelled.businessId, staffId: cancelled.staffId, title: "Prenotazione annullata", body: `${cancelled.customerName} · ${cancelled.serviceName} · ${when(cancelled.startsAt, cancelled.timezone)}`, url: `/app/lavoro/appuntamenti/${cancelled.id}` }).catch(error => console.error("Team push failed", error));
   return cancelled;
 }

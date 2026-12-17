@@ -13,3 +13,26 @@ export async function setComplimentaryLicence(f:FormData){await requireSuperAdmi
 /** Associa un piano (limiti) a un salone senza passare da Stripe, es. licenze omaggio con limiti. */
 export async function assignPlan(f:FormData){await requireSuperAdmin();await ensureBillingSchema();const id=z.string().uuid().parse(f.get("businessId"));const planId=z.string().uuid().or(z.literal("")).parse(f.get("planId")??"");await db.execute(sql`update business_subscriptions set plan_id=${planId||null}, updated_at=now() where business_id=${id}`);redirect(back(f,`/admin/licenses/${id}`,"saved"))}
 export async function deleteLicense(f:FormData){await requireSuperAdmin();const id=z.string().uuid().parse(f.get("businessId"));await db.delete(businesses).where(eq(businesses.id,id));redirect(back(f,"/admin/licenses","deleted"))}
+
+/** Commissione sui pagamenti online dei clienti (punti base, come AlphaMenu): vale per i nuovi pagamenti, registro delle modifiche. */
+export async function setOnlineCommission(f:FormData){
+  const admin=await requireSuperAdmin();
+  const { parsePercentage, alphaBps } = await import("@/lib/online-payments/fees");
+  const { ensureSettingsRow } = await import("@/lib/online-payments/settings");
+  const { sql } = await import("drizzle-orm");
+  const id=z.string().uuid().parse(f.get("businessId"));
+  const current=z.coerce.number().int().parse(f.get("currentBps"));
+  let wanted=-1;
+  try{wanted=parsePercentage(String(f.get("percent")??""));alphaBps(wanted);}catch{wanted=-1;}
+  if(wanted<0)redirect(back(f,`/admin/licenses/${id}`,"commission-invalid"));
+  await ensureSettingsRow(id);
+  await db.transaction(async tx=>{
+    const [row]=(await tx.execute(sql`select commission_bps from business_online_payments where business_id=${id} for update`)).rows as {commission_bps:number}[];
+    if(!row)throw Error("Salone non trovato.");
+    if(row.commission_bps!==current&&row.commission_bps!==wanted)throw Error("Commissione modificata nel frattempo. Riapri la scheda.");
+    if(row.commission_bps===wanted)return;
+    await tx.execute(sql`update business_online_payments set commission_bps=${wanted}, updated_at=now() where business_id=${id}`);
+    await tx.execute(sql`insert into business_commission_events(business_id,admin_user_id,previous_bps,new_bps) values(${id},${admin.id},${row.commission_bps},${wanted})`);
+  });
+  redirect(back(f,`/admin/licenses/${id}`,"commission"));
+}

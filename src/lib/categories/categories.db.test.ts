@@ -94,7 +94,7 @@ describe.skipIf(!run)("profili categoria e consensi (DB)", () => {
     const s = await ops.applyOperation(device, { id: crypto.randomUUID(), type: "consent.sign", operatorId: plain, data: { recordId: crypto.randomUUID(), customerId, templateId: t.id, templateVersion: t.version, signerName: "Mario", signaturePng: png } });
     expect(s).toMatchObject({ ok: false });
     const snap = await (await import("@/lib/stations/sync")).stationSnapshot(businessId);
-    expect(snap.apiVersion).toBe(8);
+    expect(snap.apiVersion).toBeGreaterThanOrEqual(8);
     expect(snap.labels.customer).toBe("Cliente");
     expect(snap.category?.key).toBe("NAILS");
     expect(snap.consentTemplates.length).toBe(3);

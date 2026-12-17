@@ -13,7 +13,7 @@ import java.util.List;
 
 /** SQLite locale: chiave/valore, istantanea sync, outbox, errori operazioni, registro fiscale. */
 public final class Db extends SQLiteOpenHelper implements Outbox.Store, FiscalJournal.Store, FiscalClosing.Store {
-    public Db(Context c) { super(c, "postazione.db", null, 4); }
+    public Db(Context c) { super(c, "postazione.db", null, 5); }
 
     @Override
     public void onConfigure(SQLiteDatabase db) { db.enableWriteAheadLogging(); db.execSQL("PRAGMA synchronous=FULL"); }
@@ -27,6 +27,7 @@ public final class Db extends SQLiteOpenHelper implements Outbox.Store, FiscalJo
         createV2(db);
         createV3(db);
         createV4(db);
+        createV5(db);
     }
 
     @Override
@@ -34,6 +35,12 @@ public final class Db extends SQLiteOpenHelper implements Outbox.Store, FiscalJo
         if (o < 2) createV2(db);
         if (o < 3) createV3(db);
         if (o < 4) createV4(db);
+        if (o < 5) createV5(db);
+    }
+
+    /** v5 (app 0.12.0): parte prepagata online inclusa nello scontrino come pagamento elettronico. */
+    static void createV5(SQLiteDatabase db) {
+        db.execSQL("ALTER TABLE fiscal_journal ADD COLUMN prepaid TEXT");
     }
 
     /** v4 (app 0.9.0): tipo di movimento e stato di conferma del server nel registro cassa locale. */
@@ -172,11 +179,11 @@ public final class Db extends SQLiteOpenHelper implements Outbox.Store, FiscalJo
 
     private List<FiscalJournal.Entry> query(String where, String[] args) {
         List<FiscalJournal.Entry> out = new ArrayList<>();
-        try (Cursor c = getReadableDatabase().query("fiscal_journal", new String[]{"id", "appointment_id", "model", "state", "detail", "document_number", "amount", "method", "created_at"}, where, args, null, null, "created_at DESC")) {
+        try (Cursor c = getReadableDatabase().query("fiscal_journal", new String[]{"id", "appointment_id", "model", "state", "detail", "document_number", "amount", "method", "created_at", "prepaid"}, where, args, null, null, "created_at DESC")) {
             while (c.moveToNext()) {
                 FiscalJournal.Entry e = new FiscalJournal.Entry();
                 e.id = c.getString(0); e.appointmentId = c.getString(1); e.model = c.getString(2); e.state = c.getString(3); e.detail = c.getString(4);
-                e.documentNumber = c.getString(5); e.amount = c.getString(6); e.method = c.getString(7); e.createdAt = c.getLong(8);
+                e.documentNumber = c.getString(5); e.amount = c.getString(6); e.method = c.getString(7); e.createdAt = c.getLong(8); e.prepaid = c.getString(9);
                 out.add(e);
             }
         }
@@ -187,7 +194,7 @@ public final class Db extends SQLiteOpenHelper implements Outbox.Store, FiscalJo
     public synchronized void save(FiscalJournal.Entry e) {
         ContentValues cv = new ContentValues();
         cv.put("id", e.id); cv.put("appointment_id", e.appointmentId); cv.put("model", e.model); cv.put("state", e.state); cv.put("detail", e.detail);
-        cv.put("document_number", e.documentNumber); cv.put("amount", e.amount); cv.put("method", e.method); cv.put("created_at", e.createdAt);
+        cv.put("document_number", e.documentNumber); cv.put("amount", e.amount); cv.put("method", e.method); cv.put("created_at", e.createdAt); cv.put("prepaid", e.prepaid);
         // insert/replace in WAL: al ritorno la transazione implicita è committata su disco
         getWritableDatabase().insertWithOnConflict("fiscal_journal", null, cv, SQLiteDatabase.CONFLICT_REPLACE);
     }

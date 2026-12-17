@@ -42,6 +42,7 @@ export default async function SettingsPage({ searchParams }: { searchParams: Pro
       <p className="muted">Agenda, servizi, clienti e profilo attività restano sempre disponibili.</p><button className="primary-button">Salva configurazione</button>
     </form></section>
     {whatsappConfigured ? <section className="panel"><h2>Prova il collegamento WhatsApp</h2><p className="muted">Inserisci un numero completo di prefisso internazionale. Verrà utilizzato il template configurato con dati dimostrativi.</p><form action={sendWhatsAppTest} className="compact-form form-row"><input name="recipient" type="tel" autoComplete="tel" placeholder="+39 333 1234567" required/><button className="ghost-button">Invia messaggio di prova</button></form></section> : null}
+    <section className="panel"><h2>Pagamenti online</h2><p className="muted">Acconti o pagamento completo con carta al momento della prenotazione (Stripe).</p><Link className="ghost-button link-button" href="/app/settings/pagamenti">Configura pagamenti online</Link></section>
     <section className="panel"><h2>Account e accesso</h2><div className="button-row"><Link className="ghost-button link-button" href="/account/connections?next=/app/settings">Account e Google</Link><LogoutButton/></div></section>
   </main>;
 }

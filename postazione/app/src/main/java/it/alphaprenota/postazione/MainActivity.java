@@ -1310,6 +1310,11 @@ public class MainActivity extends Activity {
         card(this, box);
         box.addView(text(this, "Incassa · " + a.optString("customerName"), 20, TEXT, true));
         box.addView(text(this, a.optString("serviceName") + " · residuo " + Money.fmt(residual), 15, MUTED, false));
+        // v9: parte pagata online da registrare sullo scontrino come pagamento elettronico
+        final BigDecimal prepaid = engine.prepaidToFiscalize(appointmentId);
+        String online = Labels.onlinePayment(a);
+        if (online != null) box.addView(text(this, online, 15, BRAND, true));
+        if (prepaid.signum() > 0) box.addView(text(this, "Scontrino: totale " + Money.fmt(prepaid.add(residual.max(BigDecimal.ZERO))) + " · elettronico (online) " + Money.fmt(prepaid) + " + incasso ora", 14, MUTED, false));
         JSONObject payer = engine.find("customers", a.optString("customerId"));
         if (payer != null && !Ui.str(payer, "alert").isEmpty()) box.addView(alertBanner(this, Ui.str(payer, "alert")));
         box.addView(label("Importo (€)"));
@@ -1351,15 +1356,21 @@ public class MainActivity extends Activity {
             BigDecimal value;
             try { value = new BigDecimal(amount.getText().toString().trim().replace(',', '.')).setScale(2, java.math.RoundingMode.UNNECESSARY); }
             catch (Exception e) { err.setText("Importo non valido"); return; }
-            if (value.signum() <= 0) { err.setText("Importo non valido"); return; }
             String method = codes[methods.getCheckedRadioButtonId() - 1000];
             boolean emit = fiscal.isChecked() && fiscal.isEnabled();
+            if (value.signum() == 0 && prepaid.signum() > 0 && emit) {
+                // Interamente prepagato: solo scontrino elettronico, nessun incasso.
+                d.dismiss();
+                emitReceipt(appointmentId, a.optString("serviceName"), BigDecimal.ZERO.setScale(2), prepaid, method);
+                return;
+            }
+            if (value.signum() <= 0) { err.setText("Importo non valido"); return; }
             Runnable record = () -> {
                 try {
                     engine.enqueue("payment.record", new JSONObject().put("appointmentId", appointmentId).put("amount", Money.str(value)).put("method", method));
                 } catch (Exception e) { toast(e.getMessage()); return; }
                 d.dismiss();
-                if (emit) emitReceipt(appointmentId, a.optString("serviceName"), value, method);
+                if (emit) emitReceipt(appointmentId, a.optString("serviceName"), value, prepaid, method);
                 else toast("Incasso registrato: " + Money.fmt(value));
             };
             if (value.compareTo(residual) > 0) confirm("Importo superiore al residuo", "Registrare " + Money.fmt(value) + " (residuo " + Money.fmt(residual) + ")?", "Registra", record);
@@ -1373,11 +1384,16 @@ public class MainActivity extends Activity {
 
     @SuppressWarnings("deprecation")
     void emitReceipt(String appointmentId, String description, BigDecimal amount, String method) {
+        emitReceipt(appointmentId, description, amount, BigDecimal.ZERO, method);
+    }
+
+    @SuppressWarnings("deprecation")
+    void emitReceipt(String appointmentId, String description, BigDecimal amount, BigDecimal prepaid, String method) {
         ProgressDialog p = new ProgressDialog(this);
         p.setMessage("Emissione scontrino in corso… non spegnere il registratore");
         p.setCancelable(false);
         track(p).show();
-        engine.emitReceipt(appointmentId, description, amount, method, (e, error) -> {
+        engine.emitReceipt(appointmentId, description, amount, prepaid, method, (e, error) -> {
             p.dismiss();
             if (error != null) { alert("Scontrino non emesso", error.getMessage() + "\n\nL'incasso è stato registrato."); return; }
             switch (e.state) {
@@ -1537,8 +1553,9 @@ public class MainActivity extends Activity {
                     JSONObject a = e.appointmentId == null ? null : engine.find("appointments", e.appointmentId);
                     if (a != null && engine.can("cassa.fiscale") && engine.fiscalUnavailableReason() == null) {
                         Button retry = secondary(this, "Emetti di nuovo");
-                        retry.setOnClickListener(v -> confirm("Nuova emissione", "Emettere uno scontrino di " + Money.fmt(e.amount) + "?", "Emetti",
-                                () -> emitReceipt(e.appointmentId, a.optString("serviceName"), Money.of(e.amount), e.method)));
+                        BigDecimal retryPrepaid = engine.retryPrepaid(e);
+                        retry.setOnClickListener(v -> confirm("Nuova emissione", "Emettere uno scontrino di " + Money.fmt(Money.of(e.amount).add(retryPrepaid)) + "?", "Emetti",
+                                () -> emitReceipt(e.appointmentId, a.optString("serviceName"), Money.of(e.amount), retryPrepaid, e.method)));
                         r.addView(retry, lpm(-1, -2, dp(this, 2)));
                     }
                 }

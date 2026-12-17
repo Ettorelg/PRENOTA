@@ -40,6 +40,9 @@ import { PET_SIZES, PET_SPECIES, type PetSize } from "@/lib/pets/domain";
 import { ensurePetSchema } from "@/lib/pets/schema";
 import { boardingSettings, createStay, servicePriceForSize } from "@/lib/pets/service";
 import { DomainError } from "@/modules/shared/application/actor";
+import { amountDue } from "@/lib/online-payments/fees";
+import { createCheckoutSession, markPendingPayment, releaseHold } from "@/lib/online-payments/payments";
+import { onlinePaymentRuleFor } from "@/lib/online-payments/settings";
 
 const schema = z.object({
   slug: z.string().min(1),
@@ -70,6 +73,8 @@ const schema = z.object({
   petSpecies: z.preprocess(v => v === "" ? undefined : v, z.enum(PET_SPECIES).optional()),
   petBreed: z.preprocess(v => v === "" ? undefined : v, z.string().trim().max(80).optional()),
   petSize: z.preprocess(v => v === "" ? undefined : v, z.enum(PET_SIZES).optional()),
+  // Pagamento online (solo se il salone lo richiede): "DEPOSIT" acconto, "FULL" intero; ignorato se la modalità è fissa.
+  paymentChoice: z.preprocess(v => v === "" ? undefined : v, z.enum(["DEPOSIT", "FULL"]).optional()),
 });
 
 export async function createPublicAppointment(formData: FormData) {
@@ -188,7 +193,8 @@ export async function createPublicAppointment(formData: FormData) {
     )
     .limit(1);
 
-  await db.transaction(async (tx) => {
+  const online = await onlinePaymentRuleFor(selection.businessId, input.serviceId);
+  const booked = await db.transaction(async (tx) => {
     await tx.execute(sql`select pg_advisory_xact_lock(hashtext(${staffId}))`);
     const email = input.email.toLowerCase();
     if (signedIn)
@@ -424,7 +430,23 @@ export async function createPublicAppointment(formData: FormData) {
         toStatus: "BOOKED",
         note: reward ? `Premio Fidelity: ${reward.points} punti` : null,
       });
+    // Pagamento online richiesto: lo slot resta bloccato (BOOKED) fino al pagamento o alla scadenza.
+    const totalCents = priceCents + extras.reduce((sum, item) => sum + Math.round(Number(item.price) * 100), 0);
+    const due = online ? amountDue(totalCents, online.rule, input.paymentChoice) : null;
+    if (online && due) await markPendingPayment(tx, { appointmentId: created.id, businessId: selection.businessId, accountId: online.settings.stripeAccountId!, amountCents: due.cents, kind: due.kind, commissionBps: online.settings.commissionBps });
+    return { id: created.id, pending: Boolean(online && due) };
   });
+
+  if (booked.pending) {
+    let url: string | null = null;
+    try {
+      url = await createCheckoutSession(booked.id, { slug: input.slug, customerEmail: input.email });
+    } catch (error) {
+      console.error("Online checkout", error instanceof Error ? error.message : error);
+      await releaseHold(booked.id, "pagina di pagamento non disponibile");
+    }
+    redirect(url ?? `/s/${input.slug}?service=${input.serviceId}&pagamento=errore`);
+  }
 
   await sendBookingConfirmation({
     businessId: selection.businessId,

@@ -7,6 +7,7 @@ import { ensureAdditionalServicesSchema } from "@/lib/ensure-additional-services
 import { ensureFidelitySchema } from "@/lib/ensure-fidelity-schema";
 import { ensureInventorySchema } from "@/lib/ensure-inventory-schema";
 import { ensurePaymentSchema } from "@/lib/ensure-payment-schema";
+import { ensureOnlinePaymentSchema } from "@/lib/online-payments/schema";
 import { ensureRescheduleSchema } from "@/lib/ensure-reschedule-schema";
 import { ensureServicePricingSchema } from "@/lib/ensure-service-pricing-schema";
 import { ensureCustomerExtrasSchema } from "@/lib/ensure-customer-extras-schema";
@@ -141,8 +142,14 @@ const HANDLERS: Record<string, Handler> = {
     return reversePayment(actor, { paymentId: data.paymentId, reason: data.reason, reversalId: op.id }, options);
   } },
   "fiscal.receipt": { permission: "cassa.fiscale", run: async ({ tx, device, op, actor }) => {
-    const data = z.object({ appointmentId: uuid.nullish(), amount: z.coerce.number().min(0), documentNumber: z.string().max(60).nullish(), documentDate: z.string().max(40).nullish(), outcome: z.enum(["EMITTED", "UNCERTAIN", "FAILED"]), model: z.string().max(40).nullish(), detail: z.string().max(2000).nullish() }).parse(op.data);
+    const data = z.object({ appointmentId: uuid.nullish(), amount: z.coerce.number().min(0), documentNumber: z.string().max(60).nullish(), documentDate: z.string().max(40).nullish(), outcome: z.enum(["EMITTED", "UNCERTAIN", "FAILED"]), model: z.string().max(40).nullish(), detail: z.string().max(2000).nullish(), prepaidOnline: z.coerce.number().min(0).max(100000).nullish() }).parse(op.data);
     if (data.appointmentId) await lockAppointment(tx, actor.businessId, data.appointmentId);
+    // v9: scontrino che include la parte pagata online come pagamento elettronico → non va ripetuta su scontrini successivi.
+    // Anche l'esito INCERTO la considera registrata (mai rischiare un doppio scontrino); un esito FAILED no.
+    // Un FAILED (es. verificato "non emesso") rende di nuovo da scontrinare la parte online.
+    if (data.appointmentId && (data.prepaidOnline ?? 0) > 0) await tx.execute(data.outcome === "FAILED"
+      ? sql`update appointments set online_fiscalized_at=null where id=${data.appointmentId} and business_id=${actor.businessId}`
+      : sql`update appointments set online_fiscalized_at=coalesce(online_fiscalized_at, now()) where id=${data.appointmentId} and business_id=${actor.businessId}`);
     await tx.execute(sql`insert into fiscal_receipts(id,business_id,device_id,operator_id,appointment_id,amount,outcome,model,document_number,document_date,detail) values(${op.id},${device.businessId},${device.id},${op.operatorId ?? null},${data.appointmentId ?? null},${data.amount.toFixed(2)},${data.outcome},${data.model ?? null},${data.documentNumber ?? null},${data.documentDate ?? null},${data.detail ?? null}) on conflict(id) do nothing`);
   } },
   // Chiusura Z: stesso closingId = aggiornamento (es. esito incerto poi verificato), mai una seconda riga.
@@ -392,7 +399,7 @@ export const OPERATION_TYPES = Object.fromEntries(Object.entries(HANDLERS).map((
 
 let schemasReady: Promise<unknown> | undefined;
 function ensureSchemas() {
-  schemasReady ??= Promise.all([ensureStationSchema(), ensurePaymentSchema(), ensureFidelitySchema(), ensureAdditionalServicesSchema(), ensureInventorySchema(), ensureServicePricingSchema(), ensureRescheduleSchema(), ensureReminderSchema(), ensureCustomerExtrasSchema(), ensureBusinessProfileSchema(), ensureBillingSchema(), ensureConsentSchema(), ensureBusinessSettingsSchema(), ensurePetSchema()]).catch(error => { schemasReady = undefined; throw error; });
+  schemasReady ??= Promise.all([ensureStationSchema(), ensurePaymentSchema(), ensureFidelitySchema(), ensureAdditionalServicesSchema(), ensureInventorySchema(), ensureServicePricingSchema(), ensureRescheduleSchema(), ensureReminderSchema(), ensureCustomerExtrasSchema(), ensureBusinessProfileSchema(), ensureBillingSchema(), ensureConsentSchema(), ensureBusinessSettingsSchema(), ensurePetSchema(), ensureOnlinePaymentSchema()]).catch(error => { schemasReady = undefined; throw error; });
   return schemasReady;
 }
 

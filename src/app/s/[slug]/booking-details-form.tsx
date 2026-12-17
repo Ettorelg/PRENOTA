@@ -3,6 +3,7 @@
 import { useMemo, useRef, useState } from "react";
 import { authClient } from "@/lib/auth-client";
 import { calculateBookingPriceCents } from "@/modules/fidelity/domain/booking-price";
+import { amountDue, type PaymentChoice, type PaymentRule } from "@/lib/online-payments/fees";
 
 type Reward = { id: string; points: number; type: string; value: number; serviceId: string | null };
 type Slot = { staffId: string; localStart: string; label: string; operatorsLabel: string; availableSeats: number; totalAvailableSeats: number };
@@ -16,7 +17,7 @@ function rewardLabel(reward: Reward) {
   return `${reward.points} punti · ${euro(reward.value / 100)} di sconto`;
 }
 
-export function BookingDetailsForm({ action, slug, serviceId, slots, name, email, phone, rewards, basePrice, promotionDiscount, allowRewardStacking, additionalServiceIds, additionalPrice, additionalDuration, showAvailableSeats, pet }: {
+export function BookingDetailsForm({ action, slug, serviceId, slots, name, email, phone, rewards, basePrice, promotionDiscount, allowRewardStacking, additionalServiceIds, additionalPrice, additionalDuration, showAvailableSeats, pet, payment }: {
   action: (formData: FormData) => void | Promise<void>;
   slug: string;
   serviceId: string;
@@ -34,7 +35,10 @@ export function BookingDetailsForm({ action, slug, serviceId, slots, name, email
   showAvailableSeats: boolean;
   /** Toelettatura: animali del cliente collegato e taglia scelta (per un nuovo animale). */
   pet?: { pets: { id: string; name: string; species: string; size: string }[]; size: string; selectedId: string | null; breeds: string[] } | null;
+  /** Pagamento online richiesto dal salone (Stripe): regola effettiva del servizio e ore di preavviso per il rimborso. */
+  payment?: (PaymentRule & { refundHours: number }) | null;
 }) {
+  const [choice, setChoice] = useState<PaymentChoice>("DEPOSIT");
   const [selected, setSelected] = useState("");
   const [guest, setGuest] = useState(false);
   const [rewardId, setRewardId] = useState("");
@@ -46,6 +50,9 @@ export function BookingDetailsForm({ action, slug, serviceId, slots, name, email
   const reward = rewards.find((item) => item.id === rewardId);
   const price = useMemo(() => calculateBookingPriceCents(Math.round(basePrice * 100), promotionDiscount, reward, allowRewardStacking) / 100 + additionalPrice, [basePrice, promotionDiscount, reward, allowRewardStacking, additionalPrice]);
   const selectedSlot = slots.find((slot) => slot.localStart === selected);
+  const totalCents = Math.round(price * 100);
+  const due = payment ? amountDue(totalCents, payment, choice) : null;
+  const confirmLabel = due ? `Paga ${euro(due.cents / 100)} e conferma` : "Conferma prenotazione";
 
   async function google() {
     await authClient.signIn.social({ provider: "google", callbackURL: window.location.href });
@@ -86,10 +93,19 @@ export function BookingDetailsForm({ action, slug, serviceId, slots, name, email
         </div> : null}
       </section> : null}
       {selected ? <p className="booking-final-price"><span>Totale prenotazione</span><strong>{euro(price)}</strong></p> : null}
+      {selected && due && payment ? <section className="booking-payment-step" data-testid="booking-payment-step">
+        <strong>Pagamento online</strong>
+        {payment.mode === "CHOICE" ? <div className="booking-payment-choice" role="radiogroup" aria-label="Cosa vuoi pagare ora">
+          {(["DEPOSIT", "FULL"] as const).map(option => { const value = amountDue(totalCents, payment, option); return value ? <label key={option} className="checkbox-row"><input type="radio" name="paymentChoice" value={option} checked={choice === option} onChange={() => setChoice(option)}/>{option === "FULL" ? `Paga tutto ora (${euro(value.cents / 100)})` : `Lascia un acconto (${euro(value.cents / 100)})`}</label> : null; })}
+        </div> : <input type="hidden" name="paymentChoice" value={due.kind}/>}
+        <p className="booking-payment-summary"><span>Paghi ora con carta</span><strong>{euro(due.cents / 100)}</strong></p>
+        {totalCents > due.cents ? <p className="booking-payment-summary"><span>Da saldare in salone</span><strong>{euro((totalCents - due.cents) / 100)}</strong></p> : null}
+        <p className="muted">Pagamento sicuro con Stripe. L’orario resta riservato per 30 minuti. Annullando almeno {payment.refundHours} ore prima ricevi il rimborso completo; dopo, {due.kind === "FULL" ? "l’importo" : "l’acconto"} viene trattenuto.</p>
+      </section> : null}
       {selected && additionalServiceIds.length ? <p className="muted">{additionalServiceIds.length} servizi aggiuntivi · {additionalDuration ? `+${additionalDuration} minuti` : "nessun tempo aggiuntivo"}</p> : null}
 
       {selected && !guest ? <section className="booking-confirm-actions">
-        {canAuto ? <><p className="muted">Prenoti come <strong>{accountName}</strong>.</p><button className="primary-button">Conferma prenotazione</button></> : <>
+        {canAuto ? <><p className="muted">Prenoti come <strong>{accountName}</strong>.</p><button className="primary-button">{confirmLabel}</button></> : <>
           <button type="button" className="primary-button" onClick={() => setGuest(true)}>{logged ? "Inserisci telefono e conferma" : "Prenota come ospite"}</button>
           {!logged ? <button type="button" className="ghost-button" onClick={google}>Accedi con Google</button> : null}
         </>}
@@ -100,7 +116,7 @@ export function BookingDetailsForm({ action, slug, serviceId, slots, name, email
         <input style={inputStyle} name="customerName" defaultValue={logged ? accountName : ""} placeholder="Nome e cognome" required readOnly={logged}/>
         <input style={inputStyle} name="email" type="email" defaultValue={email} placeholder="Email" required readOnly={logged}/>
         <input style={inputStyle} name="phone" type="tel" defaultValue={phone} placeholder="Telefono" required/>
-        <button className="primary-button">Conferma prenotazione</button>
+        <button className="primary-button">{confirmLabel}</button>
         {!logged ? <button type="button" className="ghost-button" onClick={google}>Accedi con Google e conferma</button> : null}
       </section> : null}
     </aside>

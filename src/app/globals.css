@@ -452,6 +452,10 @@ button { cursor: pointer; }
 .booking-reward-picker select { width: 100%; min-height: 48px; padding: 10px 12px; border: 1px solid #cdb9ae; border-radius: 11px; background: white; }
 .booking-final-price { display: flex; align-items: center; justify-content: space-between; gap: 18px; padding-top: 12px; border-top: 1px solid #eaded8; }
 .booking-final-price strong { color: var(--accent); font-size: 1.35rem; }
+.booking-payment-step { display: grid; gap: 8px; padding: 12px; border: 1px solid #d9e8dd; border-radius: 12px; background: #f4fbf6; }
+.booking-payment-choice { display: grid; gap: 6px; }
+.booking-payment-summary { display: flex; align-items: center; justify-content: space-between; gap: 14px; margin: 0; }
+.booking-payment-summary strong { font-size: 1.1rem; }
 .agenda-price { width: max-content; margin-top: 3px; padding: 4px 7px; border-radius: 8px; background: #ede3dd; color: #5c4136 !important; font-size: .8rem; font-weight: 900; }
 /* Booking flow: disponibilità a sinistra, conferma a destra */
 .booking-layout { grid-template-columns: minmax(280px, .8fr) minmax(520px, 1.2fr); }
@@ -727,3 +731,5 @@ body:has(.agenda-shell) > .site-footer { display:none; }
 .booking-pet-new{display:grid;gap:8px}
 .boarding-request{margin-bottom:20px}
 .boarding-request form{display:grid;gap:10px;max-width:560px}
+.agenda-online-badge { grid-column: 1 / -1; width: max-content; max-width: 100%; padding: 4px 7px; border-radius: 8px; background: #e3f4e8; color: #1d5b32 !important; font-weight: 800; }
+.agenda-online-badge.pending { background: #eef0ff; color: #3a3f8f !important; }

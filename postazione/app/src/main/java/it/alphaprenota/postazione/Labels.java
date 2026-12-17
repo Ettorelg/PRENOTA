@@ -174,4 +174,16 @@ public final class Labels {
             default: return s;
         }
     }
+
+    /** v9: "Pagato online € X · Da saldare € Y" (null se l'appuntamento non ha pagamenti online). */
+    public static String onlinePayment(org.json.JSONObject a) {
+        String status = a.optString("onlinePaymentStatus", "");
+        if (status.isEmpty() || "null".equals(status)) return null;
+        if ("PENDING".equals(status)) return "In attesa di pagamento online";
+        if ("EXPIRED".equals(status)) return "Pagamento online non completato";
+        java.math.BigDecimal due = Money.of(a.optString("total")).subtract(Money.of(a.optString("amountPaid")));
+        if (due.signum() < 0) due = java.math.BigDecimal.ZERO;
+        String out = "Pagato online " + Money.fmt(a.optString("onlinePaid")) + " · Da saldare " + Money.fmt(due);
+        return "REFUNDED".equals(status) ? out + " · rimborsato" : "PARTIALLY_REFUNDED".equals(status) ? out + " · rimborso parziale" : out;
+    }
 }

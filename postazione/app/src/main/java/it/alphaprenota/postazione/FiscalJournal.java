@@ -14,6 +14,8 @@ public final class FiscalJournal {
 
     public static final class Entry {
         public String id, appointmentId, model, state, detail, documentNumber, amount, method;
+        /** (app 0.12.0) parte prepagata online registrata come pagamento elettronico; null/"0.00" se assente. */
+        public String prepaid;
         public long createdAt;
     }
 

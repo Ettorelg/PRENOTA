@@ -1,4 +1,5 @@
 import { and, desc, eq, gt, isNull } from "drizzle-orm";
+import { onlinePaymentInfo, onlinePaymentLabel } from "@/lib/online-payments/settings";
 import { headers } from "next/headers";
 import Link from "next/link";
 import { redirect } from "next/navigation";
@@ -88,6 +89,8 @@ export default async function CustomerAccountPage() {
 
   const pendingChanges = await db.select({ appointmentId: appointmentRescheduleRequests.appointmentId }).from(appointmentRescheduleRequests).innerJoin(appointments, eq(appointments.id, appointmentRescheduleRequests.appointmentId)).innerJoin(customerRelations, eq(customerRelations.id, appointments.customerRelationId)).where(and(eq(customerRelations.userId, session.user.id), eq(appointmentRescheduleRequests.status, "PENDING"), gt(appointmentRescheduleRequests.expiresAt, new Date())));
   const pendingChangeIds = new Set(pendingChanges.map(item => item.appointmentId));
+  // Pagamenti online in una sola query per tutte le prenotazioni dell'utente.
+  const onlineById = await onlinePaymentInfo(null, bookings.map(booking => booking.id));
 
   const now = new Date();
   const pendingBookings = bookings.filter((booking) => !concludedStatuses.has(booking.status));
@@ -139,7 +142,7 @@ export default async function CustomerAccountPage() {
           {items.map((booking) => {
             const cancellable = booking.startsAt.getTime() - now.getTime() >= 60 * 60 * 1000 && ["BOOKED", "CONFIRMED"].includes(booking.status);
             return <article className="data-row customer-booking-row" key={booking.id}>
-              <div><p className="eyebrow">{labels[booking.status] ?? booking.status}</p><h3>{booking.serviceName} · {booking.businessName}</h3><p className="muted">{booking.startsAt.toLocaleString("it-IT", { dateStyle: "long", timeStyle: "short", timeZone: booking.timezone })}</p><strong>€ {Number(booking.price).toFixed(2)}</strong></div>
+              <div><p className="eyebrow">{labels[booking.status] ?? booking.status}</p><h3>{booking.serviceName} · {booking.businessName}</h3><p className="muted">{booking.startsAt.toLocaleString("it-IT", { dateStyle: "long", timeStyle: "short", timeZone: booking.timezone })}</p><strong>€ {Number(booking.price).toFixed(2)}</strong>{onlineById.get(booking.id) ? <p className="agenda-online-badge" data-testid="account-online-payment">{onlinePaymentLabel(onlineById.get(booking.id)!)}</p> : null}</div>
               <div className="customer-booking-actions">
                 {booking.startsAt > now ? <a className="ghost-button link-button" href={googleCalendarUrl(booking)} target="_blank" rel="noreferrer">Aggiungi al calendario</a> : null}
                 {pendingChangeIds.has(booking.id) ? <span className="status-pill">Modifica in attesa di approvazione</span> : null}
