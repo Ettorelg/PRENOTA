@@ -1,3 +1,4 @@
+import { randomInt } from "node:crypto";
 /**
  * Regole pure di pacchetti, prepagate e gift card (nessun accesso al DB: testate con vitest).
  *
@@ -66,11 +67,14 @@ export function packageCoverage(servicePrice: number | string, residual: number 
   return (Math.max(0, Math.min(cents(servicePrice), cents(residual))) / 100).toFixed(2);
 }
 
-/** Codice gift card leggibile (senza 0/O/1/I), es. "GC-7KQ4-M2XP". */
-export function giftCardCode(random: (n: number) => number = n => Math.floor(Math.random() * n)) {
+/**
+ * Codice gift card leggibile (senza 0/O/1/I), es. "GC-7KQ4-M2XP-9HDA": 12 simboli su 32 = 60 bit da CSPRNG
+ * (crypto.randomInt). Le ricerche fallite sono comunque limitate per dispositivo (vedi operations.ts).
+ */
+export function giftCardCode(random: (n: number) => number = n => randomInt(n)) {
   const alphabet = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789";
   const block = () => Array.from({ length: 4 }, () => alphabet[random(alphabet.length)]).join("");
-  return `GC-${block()}-${block()}`;
+  return `GC-${block()}-${block()}-${block()}`;
 }
 
 export const normalizeCode = (code: string) => code.trim().toUpperCase().replace(/\s+/g, "");

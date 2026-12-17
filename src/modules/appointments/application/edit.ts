@@ -1,15 +1,21 @@
 import { and, eq, sql } from "drizzle-orm";
 import { appointmentAdditionalServices, appointmentEvents, appointmentProducts, appointments, inventoryMovements, inventoryProducts, services, staffServices } from "@/db/schema";
-import { adjustPointsForPriceChange } from "@/modules/fidelity/application/points";
+import { syncAppointmentPoints } from "@/modules/fidelity/application/points";
 import { actorNote, assertStaffScope, DomainError, isActiveStatus, runUnit, type ActorContext, type Tx, type UnitOptions } from "@/modules/shared/application/actor";
 import { servicePricingFor } from "../domain/pricing";
-import { findStaffConflict, hasCompletedService } from "./booking";
+import { assertSlotAvailable, hasCompletedService, lockStaffSchedule } from "./booking";
 import { lockAppointment } from "./status";
 
 const OWN = "Puoi modificare solo i tuoi appuntamenti.";
 
-/** Cambio servizio principale (prezzo/durata ripetizione; nessun controllo orario, come in agenda). */
-export async function changeAppointmentService(actor: ActorContext, input: { appointmentId: string; serviceId: string; durationMinutes?: number }, options?: UnitOptions) {
+/**
+ * Controlli sulla nuova durata: lock per operatore, turno, assenze e sovrapposizioni (come lo spostamento).
+ * `schedule: "overlap"` (solo postazione, su conferma esplicita dell'operatore) consente di sforare turno/assenze come un walk-in.
+ */
+export type ScheduleOption = { schedule?: "full" | "overlap" };
+
+/** Cambio servizio principale (prezzo/durata ripetizione) con verifica della nuova durata. */
+export async function changeAppointmentService(actor: ActorContext, input: { appointmentId: string; serviceId: string; durationMinutes?: number } & ScheduleOption, options?: UnitOptions) {
   return runUnit(options, async tx => {
     const current = await lockAppointment(tx, actor.businessId, input.appointmentId);
     assertStaffScope(actor, current.staffId, OWN);
@@ -19,14 +25,18 @@ export async function changeAppointmentService(actor: ActorContext, input: { app
     if (!service) throw new DomainError("Servizio non disponibile.");
     const pricing = servicePricingFor(service, await hasCompletedService(tx, actor.businessId, current.customerRelationId, service.id, current.id), input.durationMinutes);
     const endsAt = new Date(current.startsAt.getTime() + pricing.durationMinutes * 60_000);
+    if (endsAt > current.endsAt) {
+      await lockStaffSchedule(tx, current.staffId);
+      await assertSlotAvailable(tx, { businessId: actor.businessId, staffId: current.staffId, startsAt: current.startsAt, endsAt, timezone: current.timezone, excludeAppointmentId: current.id, schedule: input.schedule });
+    }
     await tx.update(appointments).set({ serviceId: service.id, serviceName: service.name, durationMinutes: pricing.durationMinutes, price: pricing.price, endsAt, version: sql`${appointments.version} + 1`, updatedAt: new Date() }).where(eq(appointments.id, current.id));
-    await tx.insert(appointmentEvents).values({ appointmentId: current.id, businessId: actor.businessId, type: "SERVICE_CHANGED", actorId: actor.actorUserId ?? null, note: actorNote(actor, `${current.serviceName} → ${service.name} · cambio manuale senza controllo orario`) });
+    await tx.insert(appointmentEvents).values({ appointmentId: current.id, businessId: actor.businessId, type: "SERVICE_CHANGED", actorId: actor.actorUserId ?? null, note: actorNote(actor, `${current.serviceName} → ${service.name}${input.schedule === "overlap" ? " · fuori turno confermato" : ""}`) });
     return { price: pricing.price, durationMinutes: pricing.durationMinutes, endsAt: endsAt.toISOString() };
   });
 }
 
 /** Servizio aggiuntivo: allunga l'appuntamento di `durationMinutes` (0 = in parallelo) controllando l'appuntamento successivo. */
-export async function addAdditionalService(actor: ActorContext, input: { appointmentId: string; serviceId: string; durationMinutes: number; price: number; extraId?: string }, options?: UnitOptions) {
+export async function addAdditionalService(actor: ActorContext, input: { appointmentId: string; serviceId: string; durationMinutes: number; price: number; extraId?: string } & ScheduleOption, options?: UnitOptions) {
   return runUnit(options, async tx => {
     const [current] = await tx.select().from(appointments).where(and(eq(appointments.id, input.appointmentId), eq(appointments.businessId, actor.businessId))).limit(1).for("update");
     if (!current || !isActiveStatus(current.status)) throw new DomainError("La prenotazione non può essere estesa.");
@@ -36,7 +46,15 @@ export async function addAdditionalService(actor: ActorContext, input: { appoint
       .where(and(eq(services.id, input.serviceId), eq(services.businessId, actor.businessId), eq(services.active, true))).limit(1);
     if (!service) throw new DomainError("Servizio non compatibile con questo operatore.");
     const newEnd = new Date(current.endsAt.getTime() + input.durationMinutes * 60_000);
-    if (input.durationMinutes && await findStaffConflict(tx, actor.businessId, current.staffId, current.endsAt, newEnd, current.id)) throw new DomainError("Il tempo aggiunto si sovrappone all’appuntamento successivo.");
+    if (input.durationMinutes) {
+      await lockStaffSchedule(tx, current.staffId);
+      try {
+        await assertSlotAvailable(tx, { businessId: actor.businessId, staffId: current.staffId, startsAt: current.startsAt, endsAt: newEnd, timezone: current.timezone, excludeAppointmentId: current.id, schedule: input.schedule });
+      } catch (error) {
+        if (error instanceof DomainError && (error.details as { code?: string } | undefined)?.code === "OVERLAP") throw new DomainError("Il tempo aggiunto si sovrappone all’appuntamento successivo.", error.details);
+        throw error;
+      }
+    }
     const [extra] = await tx.insert(appointmentAdditionalServices).values({ ...(input.extraId ? { id: input.extraId } : {}), businessId: actor.businessId, appointmentId: current.id, serviceId: service.id, serviceName: service.name, durationMinutes: input.durationMinutes, price: input.price.toFixed(2) }).returning({ id: appointmentAdditionalServices.id });
     await tx.update(appointments).set({ endsAt: newEnd, durationMinutes: current.durationMinutes + input.durationMinutes, version: sql`${appointments.version} + 1`, updatedAt: new Date() }).where(eq(appointments.id, current.id));
     await tx.insert(appointmentEvents).values({ appointmentId: current.id, businessId: actor.businessId, type: "ADDITIONAL_SERVICE_ADDED", actorId: actor.actorUserId ?? null, note: actorNote(actor, `${service.name} · ${input.durationMinutes ? `${input.durationMinutes} min` : "in parallelo"} · € ${input.price.toFixed(2)}`) });
@@ -74,6 +92,7 @@ export async function addInventoryProductToAppointment(actor: ActorContext, inpu
     await tx.update(inventoryProducts).set({ stock: sql`${inventoryProducts.stock} - ${input.quantity}`, updatedAt: new Date() }).where(eq(inventoryProducts.id, product.id));
     await tx.insert(inventoryMovements).values({ businessId: actor.businessId, productId: product.id, quantity: -input.quantity, reason: "PRENOTAZIONE", note: `Prenotazione ${appointment.id}` });
     await tx.insert(appointmentEvents).values({ appointmentId: appointment.id, businessId: actor.businessId, type: "PRODUCT_ADDED", actorId: actor.actorUserId ?? null, note: actorNote(actor, `${product.name} × ${input.quantity}`) });
+    await syncAppointmentPoints(tx, actor.businessId, appointment.id);
     return { lineId: line.id };
   });
 }
@@ -84,6 +103,7 @@ export async function addCustomProductToAppointment(actor: ActorContext, input: 
     const appointment = await productTarget(tx, actor, input.appointmentId);
     const [line] = await tx.insert(appointmentProducts).values({ ...(input.lineId ? { id: input.lineId } : {}), businessId: actor.businessId, appointmentId: appointment.id, productId: null, description: input.description, quantity: input.quantity, unitPrice: input.unitPrice.toFixed(2) }).returning({ id: appointmentProducts.id });
     await tx.insert(appointmentEvents).values({ appointmentId: appointment.id, businessId: actor.businessId, type: "CUSTOM_PRODUCT_ADDED", actorId: actor.actorUserId ?? null, note: actorNote(actor, `${input.description} × ${input.quantity} · € ${input.unitPrice.toFixed(2)}`) });
+    await syncAppointmentPoints(tx, actor.businessId, appointment.id);
     return { lineId: line.id };
   });
 }
@@ -117,7 +137,7 @@ export async function updateAppointmentPrice(actor: ActorContext, input: { appoi
     const updated = await tx.update(appointments).set({ price, version: sql`${appointments.version} + 1`, updatedAt: new Date() })
       .where(and(eq(appointments.id, input.appointmentId), eq(appointments.businessId, actor.businessId), eq(appointments.version, input.expectedVersion ?? current.version))).returning({ id: appointments.id });
     if (!updated.length) throw new DomainError("L’appuntamento è stato modificato. Aggiorna l’agenda e riprova.");
-    if (current.status === "COMPLETED") await adjustPointsForPriceChange(tx, actor.businessId, current.customerId, Number(current.price), input.price);
+    await syncAppointmentPoints(tx, actor.businessId, input.appointmentId, { previous: Number(current.price), next: input.price });
     await tx.insert(appointmentEvents).values({ appointmentId: input.appointmentId, businessId: actor.businessId, type: "PRICE_CHANGED", actorId: actor.actorUserId ?? null, note: actorNote(actor, `${Number(current.price).toFixed(2)} → ${price}`) });
     return { price };
   });

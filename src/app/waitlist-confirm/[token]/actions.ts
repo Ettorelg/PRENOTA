@@ -1,6 +1,6 @@
 "use server";
 
-import { and, eq, gt, sql } from "drizzle-orm";
+import { and, eq, gt } from "drizzle-orm";
 import { redirect } from "next/navigation";
 import { z } from "zod";
 import { db } from "@/db/client";
@@ -15,6 +15,8 @@ import {
 import { ensureServicePricingSchema } from "@/lib/ensure-service-pricing-schema";
 import { sendBookingConfirmation } from "@/lib/staff-invitations";
 import { hashWaitlistToken, offerNextWaitlist } from "@/lib/waitlist";
+import { assertBusinessActive } from "@/lib/licence";
+import { assertSlotAvailable, lockStaffSchedule } from "@/modules/appointments/application/booking";
 
 export async function confirmWaitlistOffer(formData: FormData) {
   const token = z.string().min(20).parse(formData.get("token"));
@@ -44,7 +46,8 @@ export async function confirmWaitlistOffer(formData: FormData) {
   }
 
   const result = await db.transaction(async (tx) => {
-    await tx.execute(sql`select pg_advisory_xact_lock(hashtext(${`${candidate.staffId}:${candidate.startsAt.toISOString()}`}))`);
+    // Stesso lock per operatore della prenotazione online/manuale: niente doppie prenotazioni concorrenti.
+    await lockStaffSchedule(tx, candidate.staffId);
     const [row] = await tx
       .select({
         id: serviceWaitlist.id,
@@ -70,11 +73,10 @@ export async function confirmWaitlistOffer(formData: FormData) {
       .where(and(eq(serviceWaitlist.offerTokenHash, tokenHash), eq(serviceWaitlist.status, "OFFERED"), gt(serviceWaitlist.offerExpiresAt, now)))
       .limit(1);
     if (!row || !row.customerRelationId) throw new Error("Offerta non più disponibile.");
-    const [occupied] = await tx
-      .select({ total: sql<number>`count(*)::int` })
-      .from(appointments)
-      .where(and(eq(appointments.businessId, row.businessId), eq(appointments.serviceId, row.serviceId), eq(appointments.staffId, row.staffId), eq(appointments.startsAt, row.startsAt), sql`${appointments.status} in ('BOOKED','CONFIRMED','ARRIVED')`));
-    if ((occupied?.total ?? 0) >= row.capacity) throw new Error("Il posto è già stato occupato.");
+    if (row.staffId !== candidate.staffId) throw new Error("Offerta non più disponibile.");
+    await assertBusinessActive(row.businessId, tx);
+    // Verifica completa come booking.ts: turno, assenze e sovrapposizioni sull'intera durata (capienza per i servizi di gruppo).
+    await assertSlotAvailable(tx, { businessId: row.businessId, staffId: row.staffId, startsAt: row.startsAt, endsAt: new Date(row.startsAt.getTime() + row.duration * 60_000), timezone: row.timezone, capacity: row.capacity });
     const [location] = await tx.select({ id: locations.id }).from(locations).where(eq(locations.businessId, row.businessId)).limit(1);
     if (!location) throw new Error("Sede non configurata.");
     const [appointment] = await tx.insert(appointments).values({

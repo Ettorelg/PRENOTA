@@ -13,6 +13,7 @@ import { createRescheduleRequest } from "@/lib/reschedule-requests";
 import { ensureRescheduleSchema } from "@/lib/ensure-reschedule-schema";
 import { notifyBusinessTeam } from "@/lib/push-notifications";
 import { cancelAppointmentAsCustomer } from "@/lib/customer-cancel";
+import { assertBusinessActive } from "@/lib/licence";
 
 const when = (date: Date, timeZone: string) => date.toLocaleString("it-IT", { dateStyle: "short", timeStyle: "short", timeZone });
 
@@ -34,6 +35,7 @@ export async function rescheduleCustomerAppointment(formData: FormData) {
   await db.transaction(async (tx) => {
     const [booking] = await tx.select({ id: appointments.id, businessId: appointments.businessId, serviceId: appointments.serviceId, duration: appointments.durationMinutes, timezone: appointments.timezone, status: appointments.status, startsAt: appointments.startsAt, version: appointments.version }).from(appointments).innerJoin(customerRelations, eq(customerRelations.id, appointments.customerRelationId)).where(and(eq(appointments.id, input.id), eq(customerRelations.userId, session.user.id))).limit(1);
     if (!booking || !["BOOKED", "CONFIRMED"].includes(booking.status) || booking.startsAt.getTime() - Date.now() < 60 * 60 * 1000) throw new Error("Questa prenotazione non può più essere modificata online.");
+    await assertBusinessActive(booking.businessId, tx);
     const [enabled] = await tx.select({ id: staffMembers.id }).from(staffServices).innerJoin(staffMembers, and(eq(staffMembers.id, staffServices.staffId), eq(staffMembers.active, true), eq(staffMembers.businessId, booking.businessId))).where(and(eq(staffServices.businessId, booking.businessId), eq(staffServices.staffId, input.staffId), eq(staffServices.serviceId, booking.serviceId))).limit(1);
     if (!enabled) throw new Error("Operatore non disponibile per questo servizio.");
     const startsAt = zonedLocalToUtc(input.startsAt, booking.timezone); const endsAt = new Date(startsAt.getTime() + booking.duration * 60000);

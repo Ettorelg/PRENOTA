@@ -15,3 +15,9 @@ export function zonedLocalToUtc(localValue: string, timeZone: string): Date {
 
   return new Date(candidate);
 }
+
+/** Fuso orario IANA valido (es. "Europe/Rome"): accettato da Intl e in forma Area/Luogo o "UTC". */
+export function isValidTimeZone(value: unknown): value is string {
+  if (typeof value !== "string" || !/^(UTC|[A-Za-z]+(?:\/[A-Za-z0-9_+-]+){1,2})$/.test(value)) return false;
+  try { new Intl.DateTimeFormat("en-US", { timeZone: value }); return true; } catch { return false; }
+}

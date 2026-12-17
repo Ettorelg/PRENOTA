@@ -27,7 +27,8 @@ function upload(file: File | null, headers: Record<string, string> = { "x-operat
   if (file) form.set("file", file);
   return POST(new Request("http://localhost/api/postazioni/media", { method: "POST", body: form, headers: { authorization: "Bearer x", ...headers } }));
 }
-const image = (bytes: number, type = "image/jpeg", name = "foto.jpg") => new File([new Uint8Array(bytes)], name, { type });
+const JPEG = [0xff, 0xd8, 0xff, 0xe0];
+const image = (bytes: number, type = "image/jpeg", name = "foto.jpg", magic: number[] = JPEG) => { const data = new Uint8Array(bytes); data.set(magic.slice(0, bytes)); return new File([data], name, { type }); };
 
 describe("POST /api/postazioni/media", () => {
   beforeEach(() => { admin = true; authorized = true; configured = true; stored.length = 0; });
@@ -50,6 +51,9 @@ describe("POST /api/postazioni/media", () => {
     expect((await upload(image(10, "image/gif", "a.gif"))).status).toBe(400);
     expect((await upload(image(10, "application/pdf", "a.pdf"))).status).toBe(400);
     expect((await upload(image(0))).status).toBe(400);
+    // Tipo dichiarato ammesso ma contenuto diverso (HTML/SVG/eseguibile rinominato): rifiutato.
+    expect((await upload(image(100, "image/jpeg", "a.jpg", [0x3c, 0x73, 0x76, 0x67]))).status).toBe(400);
+    expect((await upload(image(100, "image/png", "a.png", JPEG.map(() => 0)))).status).toBe(400);
     expect((await upload(null)).status).toBe(400);
     expect((await upload(image(5 * 1024 * 1024 + 1))).status).toBeGreaterThanOrEqual(400);
     expect(stored).toHaveLength(0);

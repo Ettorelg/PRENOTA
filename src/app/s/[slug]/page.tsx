@@ -1,3 +1,4 @@
+import { SUSPENDED_PUBLIC_MESSAGE } from "@/lib/licence";
 import type { Metadata } from "next";
 import { and, asc, eq, gte, lt, inArray } from "drizzle-orm";
 import { headers } from "next/headers";
@@ -61,7 +62,8 @@ export default async function Page({
     .from(businesses)
     .where(eq(businesses.slug, slug))
     .limit(1);
-  if (!b || !b.active) notFound();
+  if (!b) notFound();
+  if (!b.active) return <main className="customer-shell"><section className="panel"><p className="eyebrow">Prenotazioni online</p><h1>{b.name}</h1><p>{SUSPENDED_PUBLIC_MESSAGE}</p></section></main>;
   await ensureFidelitySchema();
   await ensureServicePricingSchema();
   const session = await auth.api.getSession({ headers: await headers() });

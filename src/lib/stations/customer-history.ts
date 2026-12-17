@@ -22,7 +22,7 @@ export async function stationCustomerHistory(businessId: string, customerId: str
     q(sql`select a.id, a.staff_id, s.name as staff_name, a.service_id, a.service_name, a.starts_at, a.ends_at, a.status, a.price, a.amount_paid, a.payment_status, a.notes, a.source,
       a.price::numeric + coalesce((select sum(x.price::numeric) from appointment_additional_services x where x.appointment_id=a.id),0) + coalesce((select sum(p.quantity*p.unit_price) from appointment_products p where p.appointment_id=a.id),0) as total
       from appointments a left join staff_members s on s.id=a.staff_id where a.business_id=${businessId} and a.customer_relation_id=${customerId} order by a.starts_at desc limit 500`),
-    q(sql`select p.id, p.appointment_id, p.amount, p.method, p.note, p.paid_at from appointment_payments p join appointments a on a.id=p.appointment_id where p.business_id=${businessId} and a.customer_relation_id=${customerId} order by p.paid_at desc limit 500`),
+    q(sql`select p.id, p.appointment_id, p.amount, p.method, p.note, p.paid_at, p.reversal_of, p.reversed_at, p.reversal_reason from appointment_payments p join appointments a on a.id=p.appointment_id where p.business_id=${businessId} and a.customer_relation_id=${customerId} order by p.paid_at desc limit 500`),
     q(sql`select card_number, points, points_expires_at from fidelity_cards where business_id=${businessId} and customer_relation_id=${customerId}`),
     q(sql`select id, rule_id, appointment_id, points_spent, reward_type, reward_value, service_id, reversed_at, created_at from fidelity_redemptions where business_id=${businessId} and customer_relation_id=${customerId} order by created_at desc`),
     techEntries(businessId, customerId),
@@ -42,7 +42,7 @@ export async function stationCustomerHistory(businessId: string, customerId: str
     },
     fidelity: card[0] ? { cardNumber: card[0].card_number, points: Number(card[0].points), pointsExpiresAt: iso(card[0].points_expires_at) } : { cardNumber: null, points: 0, pointsExpiresAt: null },
     appointments: appointments.map(a => ({ id: a.id, staffId: a.staff_id, staffName: a.staff_name ?? null, serviceId: a.service_id, serviceName: a.service_name, startsAt: iso(a.starts_at), endsAt: iso(a.ends_at), status: a.status, price: money(a.price), total: money(a.total), amountPaid: money(a.amount_paid), paymentStatus: a.payment_status, notes: a.notes ?? null, source: a.source })),
-    payments: payments.map(p => ({ id: p.id, appointmentId: p.appointment_id, amount: money(p.amount), method: p.method, note: p.note ?? null, paidAt: iso(p.paid_at) })),
+    payments: payments.map(p => ({ id: p.id, appointmentId: p.appointment_id, amount: money(p.amount), method: p.method, note: p.note ?? null, paidAt: iso(p.paid_at), reversalOf: p.reversal_of ?? null, reversedAt: iso(p.reversed_at), reversalReason: p.reversal_reason ?? null })),
     redemptions: redemptions.map(r => ({ id: r.id, ruleId: r.rule_id ?? null, appointmentId: r.appointment_id ?? null, pointsSpent: Number(r.points_spent), rewardType: r.reward_type, rewardValue: Number(r.reward_value), serviceId: r.service_id ?? null, reversed: Boolean(r.reversed_at), createdAt: iso(r.created_at) })),
   };
 }

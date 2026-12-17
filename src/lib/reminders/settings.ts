@@ -16,10 +16,11 @@ export async function getReminderSettings(businessId: string) {
   return rowToSettings(result.rows[0] as Row | undefined);
 }
 
-export async function saveReminderSettings(businessId: string, input: ReminderSettings) {
+/** `executor`: transazione dell'operazione (postazione) oppure il pool (dashboard). */
+export async function saveReminderSettings(businessId: string, input: ReminderSettings, executor: Pick<typeof db, "execute"> = db) {
   await ensureReminderSchema();
   const s = normalizeSettings(input);
-  await db.execute(sql`insert into reminder_settings (business_id, enabled, mode, hours_before, day_before_time, short_enabled, short_hours_before, channel_email, channel_push, channel_whatsapp, channel_sms, updated_at)
+  await executor.execute(sql`insert into reminder_settings (business_id, enabled, mode, hours_before, day_before_time, short_enabled, short_hours_before, channel_email, channel_push, channel_whatsapp, channel_sms, updated_at)
     values (${businessId}, ${s.enabled}, ${s.mode}, ${s.hoursBefore}, ${s.dayBeforeTime}, ${s.shortEnabled}, ${s.shortHoursBefore}, ${s.channels.EMAIL}, ${s.channels.PUSH}, ${s.channels.WHATSAPP}, ${s.channels.SMS}, now())
     on conflict (business_id) do update set enabled = excluded.enabled, mode = excluded.mode, hours_before = excluded.hours_before, day_before_time = excluded.day_before_time, short_enabled = excluded.short_enabled, short_hours_before = excluded.short_hours_before, channel_email = excluded.channel_email, channel_push = excluded.channel_push, channel_whatsapp = excluded.channel_whatsapp, channel_sms = excluded.channel_sms, updated_at = now()`);
   return s;

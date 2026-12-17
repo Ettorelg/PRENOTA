@@ -63,11 +63,13 @@ export async function changeAppointmentStatus(formData: FormData) {
   const id = z.string().uuid().parse(formData.get("id"));
   const next = z.string().parse(formData.get("status"));
   const completionNote = z.string().trim().max(500).optional().parse(formData.get("completionNote") || undefined);
-  const requestedPayment = z.enum(["PAID", "UNPAID"]).optional().parse(formData.get("paymentStatus") || undefined);
+  // "Pagato" richiede sempre un metodo: si registra un incasso reale del residuo (mai PAID senza riga di pagamento).
+  const settlement = z.enum(["UNPAID", "CASH", "CARD", "TRANSFER", "OTHER"]).optional().parse(formData.get("paymentMethod") || undefined);
   if (!isAppointmentStatus(next) || !(finalStatuses as readonly string[]).includes(next)) throw new Error("Stato non valido.");
   if (context.role === "STAFF" && !ownStaffId) throw new Error("Profilo operatore non collegato.");
-  if (next === "COMPLETED") { await ensureFidelitySchema(); await ensurePaymentSchema(); }
-  await changeStatus(actor, { appointmentId: id, status: next, completionNote, payment: context.role === "OWNER" ? requestedPayment ?? "UNPAID" : "UNPAID", strict: false });
+  await ensureFidelitySchema(); await ensurePaymentSchema();
+  const settleWith = next === "COMPLETED" && context.role === "OWNER" && settlement && settlement !== "UNPAID" ? settlement : undefined;
+  await changeStatus(actor, { appointmentId: id, status: next, completionNote, payment: "UNPAID", settleWith, strict: true });
   revalidatePath("/app/agenda"); revalidatePath("/app/customers"); revalidatePath("/app/fidelity");
 }
 

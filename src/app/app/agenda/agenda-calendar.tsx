@@ -67,6 +67,8 @@ type Entry = {
   available: number;
   waiting: number;
 };
+type CompletionPayment = "UNPAID" | "CASH" | "CARD" | "TRANSFER" | "OTHER";
+
 type Data = {
   date: string;
   startDate: string;
@@ -775,8 +777,8 @@ export function AgendaCalendar({ today, readOnly = false }: { today: string; rea
   const [editFor, setEditFor] = useState("");
   const openEditor = (id: string) => { if (!readOnly) setEditFor(id); };
   const [completionNote, setCompletionNote] = useState("");
-  const [completionPayment, setCompletionPayment] = useState<"PAID" | "UNPAID">(
-    "PAID",
+  const [completionPayment, setCompletionPayment] = useState<CompletionPayment>(
+    "CASH",
   );
   const [error, setError] = useState("");
   const [reschedulePending, setReschedulePending] = useState("");
@@ -883,13 +885,13 @@ export function AgendaCalendar({ today, readOnly = false }: { today: string; rea
     id: string,
     status: "COMPLETED" | "CANCELLED" | "NO_SHOW",
     note?: string,
-    paymentStatus?: "PAID" | "UNPAID",
+    paymentMethod?: CompletionPayment,
   ) {
     const formData = new FormData();
     formData.set("id", id);
     formData.set("status", status);
     if (note?.trim()) formData.set("completionNote", note.trim());
-    if (paymentStatus) formData.set("paymentStatus", paymentStatus);
+    if (paymentMethod) formData.set("paymentMethod", paymentMethod);
     try {
       await changeAppointmentStatus(formData);
       setFailureFor("");
@@ -1321,7 +1323,7 @@ export function AgendaCalendar({ today, readOnly = false }: { today: string; rea
                                     setCompletionNote(
                                       entry.rememberedNote ?? "",
                                     );
-                                    setCompletionPayment("PAID");
+                                    setCompletionPayment("CASH");
                                     setFailureFor("");
                                   }}
                                 >
@@ -1553,12 +1555,14 @@ export function AgendaCalendar({ today, readOnly = false }: { today: string; rea
                                       value={completionPayment}
                                       onChange={(event) =>
                                         setCompletionPayment(
-                                          event.target.value as
-                                            "PAID" | "UNPAID",
+                                          event.target.value as CompletionPayment,
                                         )
                                       }
                                     >
-                                      <option value="PAID">Pagato</option>
+                                      <option value="CASH">Pagato in contanti</option>
+                                      <option value="CARD">Pagato con carta</option>
+                                      <option value="TRANSFER">Pagato con bonifico</option>
+                                      <option value="OTHER">Pagato (altro metodo)</option>
                                       <option value="UNPAID">In sospeso</option>
                                     </select>
                                   </label>
@@ -1590,7 +1594,7 @@ export function AgendaCalendar({ today, readOnly = false }: { today: string; rea
                                     onClick={() => {
                                       setCompletionFor("");
                                       setCompletionNote("");
-                                      setCompletionPayment("PAID");
+                                      setCompletionPayment("CASH");
                                     }}
                                   >
                                     Annulla
