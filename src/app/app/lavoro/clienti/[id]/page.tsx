@@ -1,4 +1,5 @@
-import { and, desc, eq } from "drizzle-orm";
+import { and, desc, eq, sql } from "drizzle-orm";
+import { ensureCustomerExtrasSchema } from "@/lib/ensure-customer-extras-schema";
 import Link from "next/link";
 import { notFound } from "next/navigation";
 import { db } from "@/db/client";
@@ -18,10 +19,13 @@ export default async function WorkCustomerPage({ params }: { params: Promise<{ i
     .from(appointments).innerJoin(staffMembers, eq(staffMembers.id, appointments.staffId))
     .where(and(eq(appointments.customerRelationId, customer.id), eq(appointments.businessId, app.context.businessId), scopeCondition(app))).orderBy(desc(appointments.startsAt)).limit(50);
   if (!app.isOwner && !history.length) notFound();
+  await ensureCustomerExtrasSchema();
+  const alert = ((await db.execute(sql`select alert from customer_relations where id=${customer.id}`)).rows[0] as { alert: string | null } | undefined)?.alert;
   return <main className="dashboard-shell work-shell"><AppNav businessName={app.context.businessName} role={app.context.role} agendaAccess/>
     <p style={{ margin: "0 0 8px" }}><Link href="/app/lavoro/clienti">← Clienti</Link></p>
     <div className="work-detail">
       <section className="dash-card"><div className="work-head"><div><h1>{customer.name}</h1><p>{customer.phone ?? ""}{app.isOwner && customer.email ? ` · ${customer.email}` : ""}</p></div></div>
+        {alert ? <p className="work-notes" role="alert" style={{ background: "#fdecea", color: "#8a1c1c", fontWeight: 600 }}>⚠ {alert}</p> : null}
         {customer.notes ? <p className="work-notes">{customer.notes}</p> : null}
         {customer.phone ? <div className="work-contact"><a className="primary-button link-button" href={`tel:${customer.phone.replace(/\s/g, "")}`}>Chiama</a><a className="ghost-button link-button" href={`https://wa.me/${whatsappNumber(customer.phone)}`} target="_blank" rel="noreferrer">WhatsApp</a></div> : null}
       </section>

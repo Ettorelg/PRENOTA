@@ -30,3 +30,14 @@ export async function redeemFidelityReward(formData: FormData) {
   revalidatePath(`/app/customers/${input.customerId}`);
   revalidatePath("/app/fidelity");
 }
+
+export async function saveCustomerAlert(formData: FormData) {
+  const actor = await ownerActor();
+  const input = z.object({ customerId: z.string().uuid(), alert: z.string().trim().max(300) }).parse(Object.fromEntries(formData));
+  const { ensureCustomerExtrasSchema } = await import("@/lib/ensure-customer-extras-schema");
+  const { db } = await import("@/db/client");
+  const { sql } = await import("drizzle-orm");
+  await ensureCustomerExtrasSchema();
+  await db.execute(sql`update customer_relations set alert=${input.alert || null}, updated_at=now() where id=${input.customerId} and business_id=${actor.businessId}`);
+  revalidatePath(`/app/customers/${input.customerId}`);
+}

@@ -9,6 +9,7 @@ import { ensureInventorySchema } from "@/lib/ensure-inventory-schema";
 import { ensurePaymentSchema } from "@/lib/ensure-payment-schema";
 import { ensureRescheduleSchema } from "@/lib/ensure-reschedule-schema";
 import { ensureServicePricingSchema } from "@/lib/ensure-service-pricing-schema";
+import { ensureCustomerExtrasSchema } from "@/lib/ensure-customer-extras-schema";
 import { ensureReminderSchema } from "@/lib/reminders/schema";
 import { saveReminderSettings } from "@/lib/reminders/settings";
 import { addAppointmentNote } from "@/modules/appointments/application/staff-app";
@@ -19,6 +20,8 @@ import { changeAppointmentStatus, lockAppointment, recordAppointmentPayment } fr
 import { parseTimeToMinutes } from "@/modules/availability/domain/time-slots";
 import { createService, createServiceCategory, deleteService, updateService } from "@/modules/catalog/application/catalog";
 import { mergeDuplicateCustomers, updateCustomer } from "@/modules/customers/application/customers";
+import { deleteTechEntry, saveTechEntry, saveTechTypes } from "@/modules/customers/application/tech-card";
+import { consumePackageSession, payWithVoucher, savePackageTemplate, saveWalletSettings, sellGiftCard, sellPackage, setGiftCardActive } from "@/modules/wallet/application/wallet";
 import { createFidelityRule, createPromotion, deleteFidelityRule, deletePromotion, saveFidelitySettings, sendPromotionToAllCustomers } from "@/modules/fidelity/application/config";
 import { redeemFidelityReward } from "@/modules/fidelity/application/points";
 import { createInventoryCategory, createInventoryProduct, linkInventoryCategoryToService, linkInventoryCategoryToServiceCategory, linkProductToService, moveStock } from "@/modules/inventory/application/inventory";
@@ -59,14 +62,19 @@ async function requireInventory(ctx: Ctx) {
   if (!(await ctx.business()).modules.includes("INVENTORY")) throw new DomainError("Modulo magazzino non attivo.");
 }
 
+const ctxTx = (options: UnitOptions) => { if (!options.tx) throw new Error("transazione mancante"); return options.tx; };
+const saleMethod = z.enum(["CASH", "CARD", "TRANSFER", "OTHER"]);
+
 const HANDLERS: Record<string, Handler> = {
   // ---- v1 ----
   "appointment.status": { permission: "agenda.edit", run: async ({ actor, op, options }) => {
     const data = z.object({ appointmentId: uuid, status: z.enum(["CONFIRMED", "ARRIVED", "COMPLETED", "NO_SHOW", "CANCELLED"]).catch(() => { throw new DomainError("Stato non valido."); }) }).parse(op.data);
     await changeAppointmentStatus(actor, { appointmentId: data.appointmentId, status: data.status, payment: "PRESERVE", strict: true }, options);
   } },
-  "appointment.create": { permission: "agenda.edit", run: async ({ actor, op, options, business }) => {
-    const data = z.object({ appointmentId: uuid, staffId: uuid, serviceId: uuid, startsAt: isoInstant, durationMinutes: z.coerce.number().int().min(5).max(480).nullish(), customerId: uuid.nullish(), customer: z.object({ name: z.string().trim().min(2).max(100), phone: z.string().trim().max(30).nullish(), email: z.string().trim().email().nullish().or(z.literal("")) }).nullish(), notes: z.string().max(500).nullish() }).parse(op.data);
+  "appointment.create": { permission: "agenda.edit", run: async ({ tx, actor, op, options, business }) => {
+    const data = z.object({ appointmentId: uuid, staffId: uuid, serviceId: uuid, startsAt: isoInstant, durationMinutes: z.coerce.number().int().min(5).max(480).nullish(), customerId: uuid.nullish(), customer: z.object({ name: z.string().trim().min(2).max(100), phone: z.string().trim().max(30).nullish(), email: z.string().trim().email().nullish().or(z.literal("")) }).nullish(), notes: z.string().max(500).nullish(),
+      // v6: servizi aggiuntivi in sequenza, creati nella stessa transazione (tutto o niente)
+      extras: z.array(z.object({ extraId: uuid.nullish(), serviceId: uuid, durationMinutes: z.coerce.number().int().min(0).max(480).nullish(), price: money.nullish() })).max(10).default([]) }).parse(op.data);
     if (!data.customerId && !data.customer) throw new DomainError("Cliente mancante.");
     const result = await bookAppointment(actor, {
       appointmentId: data.appointmentId, staffId: data.staffId, serviceId: data.serviceId, startsAt: data.startsAt, durationMinutes: data.durationMinutes ?? undefined, notes: data.notes,
@@ -74,7 +82,20 @@ const HANDLERS: Record<string, Handler> = {
       customer: data.customerId ? { id: data.customerId } : { name: data.customer!.name, phone: data.customer!.phone, email: data.customer!.email || null },
       rules: { requireAssignment: false, requireFuture: false, ambiguousCustomer: "first", updateKnownCustomer: false, missingCustomerMessage: "Cliente non trovato.", notifyStoredEmail: true },
     }, options);
-    return { appointmentId: result.appointmentId, customerId: result.customerId };
+    const extraIds: string[] = [];
+    for (const [index, extra] of (result.created ? data.extras : []).entries()) {
+      const [service] = (await tx.execute(sql`select name, duration_minutes, price, adds_duration from services where id=${extra.serviceId} and business_id=${actor.businessId} and active`)).rows as { name: string; duration_minutes: number; price: string; adds_duration: boolean | null }[];
+      if (!service) throw new DomainError(`Servizio aggiuntivo ${index + 1} non trovato: nessun appuntamento creato.`);
+      try {
+        const added = await addAdditionalService(actor, { appointmentId: data.appointmentId, serviceId: extra.serviceId, extraId: extra.extraId ?? undefined,
+          durationMinutes: extra.durationMinutes ?? (service.adds_duration === false ? 0 : Number(service.duration_minutes)), price: extra.price ?? Number(service.price) }, options);
+        extraIds.push(added.extraId);
+      } catch (error) {
+        if (error instanceof DomainError) throw new DomainError(`${service.name}: ${error.message} Nessun appuntamento creato.`);
+        throw error;
+      }
+    }
+    return { appointmentId: result.appointmentId, customerId: result.customerId, extraIds };
   } },
   "payment.record": { permission: "cassa.incassa", run: async ({ actor, op, options }) => {
     const data = z.object({ appointmentId: uuid, amount: z.coerce.number().positive().max(100000), method: z.enum(["CASH", "CARD", "TRANSFER", "OTHER"]), note: z.string().max(300).nullish() }).parse(op.data);
@@ -140,8 +161,11 @@ const HANDLERS: Record<string, Handler> = {
   } },
   // ---- v2: clienti / fidelity ----
   "customer.update": { permission: "clienti.edit", run: async ({ actor, op, options }) => {
-    const data = z.object({ customerId: uuid, name: z.string().trim().min(2).max(100).optional(), phone: z.string().trim().max(30).nullable().optional(), email: z.string().trim().email().or(z.literal("")).nullable().optional(), notes: z.string().max(2000).nullable().optional() }).parse(op.data);
-    return updateCustomer(actor, data, options);
+    const data = z.object({ customerId: uuid, name: z.string().trim().min(2).max(100).optional(), phone: z.string().trim().max(30).nullable().optional(), email: z.string().trim().email().or(z.literal("")).nullable().optional(), notes: z.string().max(2000).nullable().optional(), alert: z.string().trim().max(300).nullable().optional() }).parse(op.data);
+    const { alert, ...fields } = data;
+    await updateCustomer(actor, fields, options);
+    // v6: avviso importante mostrato in agenda/nuovo appuntamento (colonna fuori dallo schema Drizzle, vedi ensure-customer-extras-schema)
+    if (alert !== undefined) await ctxTx(options).execute(sql`update customer_relations set alert=${alert || null} where id=${data.customerId} and business_id=${actor.businessId}`);
   } },
   "customer.merge": { permission: "clienti.edit", run: async ({ actor, op, options }) => mergeDuplicateCustomers(actor, z.object({ customerId: uuid }).parse(op.data), options) },
   "fidelity.redeem": { permission: "cassa.incassa", run: async ({ actor, op, options }) => redeemFidelityReward(actor, z.object({ customerId: uuid, ruleId: uuid, appointmentId: uuid.nullish() }).parse(op.data), options) },
@@ -230,6 +254,36 @@ const HANDLERS: Record<string, Handler> = {
     await saveBusinessProfileFor(actor.businessId, profile);
     return { saved: true };
   } },
+  // ---- v6: scheda tecnica, pacchetti, prepagate e gift card ----
+  "customer.tech.save": { permission: "clienti.edit", run: async ({ actor, op, options }) => {
+    const data = z.object({ entryId: uuid.nullish(), customerId: uuid, type: z.string().trim().min(2).max(60), date: z.string().regex(/^\d{4}-\d{2}-\d{2}$/), text: z.string().trim().min(1).max(4000) }).parse(op.data);
+    return saveTechEntry(actor, { ...data, entryId: data.entryId ?? undefined }, options);
+  } },
+  "customer.tech.delete": { permission: "clienti.edit", run: async ({ actor, op, options }) => deleteTechEntry(actor, z.object({ entryId: uuid }).parse(op.data), options) },
+  "customer.tech.types": { permission: ADMIN, run: async ({ actor, op, options }) => saveTechTypes(actor, z.object({ names: z.array(z.string().trim().min(2).max(60)).min(1).max(30) }).parse(op.data), options) },
+  "package.template.save": { permission: ADMIN, run: async ({ actor, op, options }) => {
+    const data = z.object({ templateId: uuid.nullish(), name: z.string().trim().min(2).max(100), serviceId: uuid, sessions: z.coerce.number().int().min(1).max(100), price: money, validityDays: z.coerce.number().int().min(1).max(3650), active: z.boolean().default(true) }).parse(op.data);
+    return savePackageTemplate(actor, { ...data, templateId: data.templateId ?? undefined }, options);
+  } },
+  "package.sell": { permission: "cassa.incassa", run: async ({ actor, op, options }) => {
+    const data = z.object({ packageId: uuid.nullish(), customerId: uuid, templateId: uuid, method: saleMethod }).parse(op.data);
+    return sellPackage(actor, { ...data, packageId: data.packageId ?? undefined }, options);
+  } },
+  "package.consume": { permission: "cassa.incassa", run: async ({ actor, op, options }) => {
+    const data = z.object({ appointmentId: uuid, packageId: uuid.nullish() }).parse(op.data);
+    return consumePackageSession(actor, { appointmentId: data.appointmentId, packageId: data.packageId ?? undefined }, options);
+  } },
+  "giftcard.sell": { permission: "cassa.incassa", run: async ({ actor, op, options }) => {
+    const data = z.object({ cardId: uuid.nullish(), kind: z.enum(["GIFT", "PREPAID"]), code: z.string().trim().max(40).nullish(), customerId: uuid.nullish(), beneficiary: z.string().trim().max(100).nullish(), amount: z.coerce.number().positive().max(10000), method: saleMethod, validityDays: z.coerce.number().int().min(1).max(3650).nullish() }).parse(op.data);
+    return sellGiftCard(actor, { ...data, cardId: data.cardId ?? undefined }, options);
+  } },
+  "giftcard.pay": { permission: "cassa.incassa", run: async ({ actor, op, options }) => {
+    const data = z.object({ appointmentId: uuid, code: z.string().trim().max(40).nullish(), cardId: uuid.nullish(), amount: z.coerce.number().positive().max(100000) }).parse(op.data);
+    if (!data.code && !data.cardId) throw new DomainError("Indica il codice della carta.");
+    return payWithVoucher(actor, data, options);
+  } },
+  "giftcard.active": { permission: ADMIN, run: async ({ actor, op, options }) => setGiftCardActive(actor, z.object({ cardId: uuid, active: z.boolean() }).parse(op.data), options) },
+  "wallet.settings": { permission: ADMIN, run: async ({ actor, op, options }) => saveWalletSettings(actor, z.object({ packageReceiptAtSale: z.boolean() }).parse(op.data), options) },
   // ---- v2: amministrazione (solo operatori admin) ----
   "category.create": { permission: ADMIN, run: async ({ actor, op, options }) => {
     const data = z.object({ categoryId: uuid.nullish(), name: z.string().trim().min(2).max(60) }).parse(op.data);
@@ -262,7 +316,7 @@ export const OPERATION_TYPES = Object.fromEntries(Object.entries(HANDLERS).map((
 
 let schemasReady: Promise<unknown> | undefined;
 function ensureSchemas() {
-  schemasReady ??= Promise.all([ensureStationSchema(), ensurePaymentSchema(), ensureFidelitySchema(), ensureAdditionalServicesSchema(), ensureInventorySchema(), ensureServicePricingSchema(), ensureRescheduleSchema(), ensureReminderSchema()]).catch(error => { schemasReady = undefined; throw error; });
+  schemasReady ??= Promise.all([ensureStationSchema(), ensurePaymentSchema(), ensureFidelitySchema(), ensureAdditionalServicesSchema(), ensureInventorySchema(), ensureServicePricingSchema(), ensureRescheduleSchema(), ensureReminderSchema(), ensureCustomerExtrasSchema()]).catch(error => { schemasReady = undefined; throw error; });
   return schemasReady;
 }
 
