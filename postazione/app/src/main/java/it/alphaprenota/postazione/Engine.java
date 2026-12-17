@@ -545,7 +545,11 @@ public final class Engine {
                 if (!can("cassa.fiscale")) throw new FiscalErrors.NotSent(new Exception("Operatore senza permesso cassa.fiscale"));
                 String reason = fiscalUnavailableReason();
                 if (reason != null) throw new FiscalErrors.NotSent(new Exception(reason));
-                try { FiscalJournal.requireClear(db); } catch (Exception blocked) { deliver(cb, null, blocked); return; }
+                try {
+                    FiscalJournal.requireClear(db);
+                    FiscalClosing.Entry zb = FiscalClosing.blocking(db);
+                    if (zb != null) throw new Exception("Chiusura " + zb.kind + " con esito da verificare: risolvila in Chiusura prima di emettere scontrini.");
+                } catch (Exception blocked) { deliver(cb, null, blocked); return; }
                 boolean dcr13 = "AXON_DCR13".equals(e.model);
                 FiscalSale sale = new FiscalSale(e.id, appointmentId, description, amount, method, department(),
                         localInt("fiscal_cash_index", 1), localInt("fiscal_card_index", 2));
@@ -577,6 +581,118 @@ public final class Engine {
             String detail = (note == null ? "" : note + " · ") + (e.detail == null ? "" : e.detail);
             if (!detail.isEmpty()) d.put("detail", detail);
             enqueue("fiscal.receipt", d);
+        } catch (Exception ignored) {}
+    }
+
+    // ------------------------------------------------------------ chiusura fiscale Z / lettura X
+    public String today() { return LocalDate.now(zone()).toString(); }
+
+    private void closeWire(AxonProtocol.Wire w) { if (w instanceof AutoCloseable) try { ((AutoCloseable) w).close(); } catch (Exception ignored) {} }
+
+    private FiscalClosing.Entry newClosing(String kind, String total, int receipts) {
+        FiscalClosing.Entry e = new FiscalClosing.Entry();
+        e.id = Crypto.uuid(); e.kind = kind; e.model = fiscalModel(); e.createdAt = System.currentTimeMillis(); e.day = today();
+        e.total = total; e.receipts = receipts; e.operator = operator == null ? "" : operator.optString("name");
+        return e;
+    }
+
+    /**
+     * Chiusura Z / lettura X su Axon Dado: intento salvato prima dell'invio, nessun reinvio automatico.
+     * DCR13: rifiutata (la Z si esegue dal Fiscal Core, poi {@link #registerDcr13Closing}).
+     */
+    public void runClosing(String kind, boolean confirmSecondZ, String total, int receipts, Callback<FiscalClosing.Entry> cb) {
+        fiscalIo.execute(() -> {
+            FiscalClosing.Entry e = newClosing(kind, total, receipts);
+            AxonProtocol.Wire w = null;
+            try {
+                if (!can("chiusure")) throw new Exception("Operatore senza permesso chiusure");
+                String reason = fiscalUnavailableReason();
+                if (reason != null) throw new Exception(reason);
+                if ("AXON_DCR13".equals(e.model)) throw new Exception("DCR13: la chiusura Z si esegue dal programma Fiscal Core (come AlphaMenu). Poi usa \"Registra chiusura DCR13\".");
+                FiscalClosing.requireCanSend(db, kind, e.day, confirmSecondZ);
+            } catch (Exception blocked) { deliver(cb, null, blocked); return; }
+            try {
+                try { w = openWire(false); } catch (Exception offline) { throw new FiscalErrors.NotSent(offline); }
+                if (FiscalClosing.Z.equals(kind) && w instanceof AxonHttpWire) {
+                    try { e.zNumber = ((AxonHttpWire) w).snapshot().getJSONObject("ej").getJSONObject("lastdoc").getInt("zno"); } catch (Exception ignored) { e.zNumber = 0; }
+                }
+                e.docBefore = FiscalClosing.sendDado(w, kind, () -> { e.state = FiscalClosing.STARTED; db.saveClosing(e); });
+                e.state = FiscalClosing.DONE; db.saveClosing(e);
+            } catch (FiscalErrors.NotSent ns) {
+                e.state = FiscalClosing.NOT_SENT; e.detail = ns.getMessage(); db.saveClosing(e);
+            } catch (Exception uncertain) {
+                e.state = FiscalClosing.UNCERTAIN; e.detail = uncertain.getMessage(); db.saveClosing(e);
+            } finally { closeWire(w); }
+            if (FiscalClosing.Z.equals(kind)) sendClosing(e);
+            deliver(cb, e, null);
+        });
+    }
+
+    /** DCR13: registra una Z eseguita dal Fiscal Core se il contatore "i/" è aumentato rispetto all'ultima registrata. */
+    public void registerDcr13Closing(String total, int receipts, Callback<FiscalClosing.Entry> cb) {
+        fiscalIo.execute(() -> {
+            AxonProtocol.Wire w = null;
+            try {
+                if (!can("chiusure")) throw new Exception("Operatore senza permesso chiusure");
+                if (!"AXON_DCR13".equals(fiscalModel())) throw new Exception("Solo per DCR13");
+                String reason = fiscalUnavailableReason();
+                if (reason != null) throw new Exception(reason);
+                w = openWire(true);
+                int n = FiscalClosing.dcr13Completed(w);
+                int last = FiscalClosing.lastZNumber(db);
+                if (n <= last) throw new Exception("Nessuna nuova chiusura Z rilevata sul Fiscal Core (ultima registrata n. " + last + ", contatore " + n + ").");
+                FiscalClosing.Entry e = newClosing(FiscalClosing.Z, total, receipts);
+                e.zNumber = n; e.state = FiscalClosing.DONE; e.detail = "Eseguita dal Fiscal Core, letta dal contatore i/";
+                db.saveClosing(e);
+                sendClosing(e);
+                deliver(cb, e, null);
+            } catch (Exception err) { deliver(cb, null, err); }
+            finally { closeWire(w); }
+        });
+    }
+
+    /** Sola lettura per la verifica manuale di un esito incerto. */
+    public void readClosingState(Callback<String> cb) {
+        fiscalIo.execute(() -> {
+            AxonProtocol.Wire w = null;
+            try {
+                String reason = fiscalUnavailableReason();
+                if (reason != null) throw new Exception(reason);
+                boolean dcr13 = "AXON_DCR13".equals(fiscalModel());
+                w = openWire(dcr13);
+                if (dcr13) { deliver(cb, "Chiusure Z completate (Fiscal Core): " + FiscalClosing.dcr13Completed(w), null); return; }
+                String[] f = AxonProtocol.read(w, "X/");
+                StringBuilder b = new StringBuilder("Stato: " + (f.length > 3 && "0".equals(f[3]) ? "nessun documento aperto" : "documento aperto/occupato"));
+                if (f.length > 4) b.append("\nNumero ultimo documento: ").append(f[4]);
+                if (w instanceof AxonHttpWire) try {
+                    JSONObject last = ((AxonHttpWire) w).snapshot().getJSONObject("ej").getJSONObject("lastdoc");
+                    b.append("\nGiornale elettronico: ultimo documento ").append(last.optString("docno")).append(" del periodo Z ").append(last.optString("zno"));
+                } catch (Exception ignored) { b.append("\nGiornale elettronico non leggibile"); }
+                deliver(cb, b.toString(), null);
+            } catch (Exception err) { deliver(cb, null, err); }
+            finally { closeWire(w); }
+        });
+    }
+
+    public void reviewClosing(String id, boolean done, int zNumber, Callback<Void> cb) {
+        fiscalIo.execute(() -> {
+            try {
+                if (!can("chiusure")) throw new Exception("Operatore senza permesso chiusure");
+                FiscalClosing.review(db, id, done, zNumber, operator == null ? "" : operator.optString("name"));
+                for (FiscalClosing.Entry e : db.closings()) if (e.id.equals(id) && FiscalClosing.Z.equals(e.kind)) sendClosing(e);
+                deliver(cb, null, null);
+            } catch (Exception e) { deliver(cb, null, e); }
+        });
+    }
+
+    private void sendClosing(FiscalClosing.Entry e) {
+        try {
+            String outcome = e.done() ? "DONE" : FiscalClosing.needsReview(e) ? "UNCERTAIN" : "FAILED";
+            JSONObject d = new JSONObject().put("closingId", e.id).put("kind", e.kind).put("outcome", outcome).put("model", e.model)
+                    .put("closingDate", e.day).put("total", e.total == null ? "0.00" : e.total).put("receiptsCount", e.receipts);
+            if (e.zNumber > 0) d.put("zNumber", e.zNumber);
+            if (e.detail != null) d.put("detail", e.detail);
+            enqueue("fiscal.closing", d);
         } catch (Exception ignored) {}
     }
 

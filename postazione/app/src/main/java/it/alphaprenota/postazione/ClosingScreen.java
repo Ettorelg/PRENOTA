@@ -16,9 +16,8 @@ import java.util.Map;
 import static it.alphaprenota.postazione.Ui.*;
 
 /**
- * Chiusura giornaliera (permesso "chiusure"): riepilogo incassi di oggi per metodo (questa postazione e,
- * online, tutto il salone) ed esiti degli scontrini. Nessun comando fiscale di chiusura Z dall'app:
- * la chiusura Z si esegue sul registratore; per DCR13 si legge solo il contatore Z.
+ * Chiusura giornaliera (permesso "chiusure"): riepilogo incassi di oggi, esiti degli scontrini e
+ * chiusura fiscale Z / lettura X (Axon Dado: comando dall'app; DCR13: Z dal Fiscal Core, registrata qui).
  */
 final class ClosingScreen {
     private ClosingScreen() {}
@@ -84,13 +83,8 @@ final class ClosingScreen {
             go.setOnClickListener(v -> m.go("fiscale"));
             fiscal.addView(go, lpm(-1, -2, dp(m, 2)));
         }
-        if ("AXON_DCR13".equals(e.fiscalModel())) {
-            Button z = secondary(m, "Leggi contatore chiusure Z (DCR13)");
-            z.setOnClickListener(v -> e.readZCounter((n, err) -> m.alert("Contatore Z", err != null ? err.getMessage() : "Chiusure Z completate: " + n + "\nLa prossima chiusura sarà la n. " + (n + 1) + ".")));
-            fiscal.addView(z, lpm(-1, -2, dp(m, 2)));
-        }
-        fiscal.addView(text(m, "La chiusura fiscale Z va eseguita sul registratore telematico (dal menu del registratore o della DCR13): l'app non invia comandi di chiusura.", 13, MUTED, false));
         box.addView(fiscal, lpm(-1, -2, dp(m, 4)));
+        box.addView(zCard(m, emitted, emittedAmount, review), lpm(-1, -2, dp(m, 4)));
 
         m.sectionTitle(box, "Dettaglio incassi di questa postazione");
         for (String[] r : rows) {
@@ -99,5 +93,111 @@ final class ClosingScreen {
                     + (a == null ? "" : " · " + a.optString("customerName")), 14, TEXT, false));
         }
         if (rows.isEmpty()) box.addView(text(m, "Nessun incasso registrato oggi da questa postazione.", 14, MUTED, false));
+    }
+
+    static String summary(int receipts, BigDecimal amount, int uncertainReceipts) {
+        String t = "Totale scontrini emessi oggi: " + Money.fmt(amount) + "\nNumero scontrini: " + receipts;
+        if (uncertainReceipts > 0) t += "\n\nATTENZIONE: " + uncertainReceipts + " scontrin" + (uncertainReceipts == 1 ? "o" : "i")
+                + " con esito incerto. Ti consigliamo di verificarl" + (uncertainReceipts == 1 ? "o" : "i") + " in Fiscale prima della chiusura: dopo la Z non potranno più essere inclusi in questa giornata.";
+        return t;
+    }
+
+    static LinearLayout zCard(MainActivity m, int receipts, BigDecimal amount, int uncertainReceipts) {
+        Engine e = m.engine;
+        LinearLayout z = vbox(m);
+        card(m, z);
+        z.addView(text(m, "Chiusura fiscale giornaliera", 17, TEXT, true));
+        String day = e.today();
+        String model = e.fiscalModel();
+        String reason = e.fiscalUnavailableReason();
+        FiscalClosing.Entry pending = FiscalClosing.blocking(e.db);
+        if (pending != null) {
+            z.addView(text(m, "Chiusura " + pending.kind + " delle " + m.fmtTime(Instant.ofEpochMilli(pending.createdAt).toString()) + " con esito INCERTO: non viene reinviata. "
+                    + "Verifica sul registratore se è stata stampata." + (pending.detail == null ? "" : "\n" + pending.detail), 14, 0xFFE65100, false));
+            Button v = button(m, "Verifica chiusura", 0xFFFFF3E0, 0xFFE65100);
+            v.setOnClickListener(x -> verify(m, pending));
+            z.addView(v, lpm(-1, -2, dp(m, 2)));
+        }
+        FiscalClosing.Entry local = FiscalClosing.doneZ(e.db, day);
+        FiscalClosing.Entry doneToday = local != null ? local : serverZ(e, day);
+        if (doneToday != null) z.addView(text(m, "Chiusura Z già eseguita oggi" + (doneToday.zNumber > 0 ? " (n. " + doneToday.zNumber + ")" : "") + ".", 14, 0xFF2E7D32, true));
+        if (reason != null) {
+            z.addView(text(m, reason, 14, MUTED, false));
+        } else if ("AXON_DCR13".equals(model)) {
+            z.addView(text(m, "DCR13: esegui la chiusura Z dal programma Fiscal Core del dispositivo, poi registrala qui (l'app legge il contatore Z, non invia il comando).", 13, MUTED, false));
+            Button c = secondary(m, "Leggi contatore chiusure Z");
+            c.setOnClickListener(v -> e.readZCounter((n, err) -> m.alert("Contatore Z", err != null ? err.getMessage() : "Chiusure Z completate: " + n + "\nLa prossima chiusura sarà la n. " + (n + 1) + ".")));
+            z.addView(c, lpm(-1, -2, dp(m, 2)));
+            Button r = button(m, "Registra chiusura Z eseguita", 0xFFB92630, WHITE);
+            r.setOnClickListener(v -> m.confirm("Registra chiusura Z", summary(receipts, amount, uncertainReceipts) + "\n\nHai già eseguito la Z dal Fiscal Core?", "Registra",
+                    () -> e.registerDcr13Closing(Money.str(amount), receipts, (x, err) -> { if (err != null) m.alert("Chiusura non registrata", err.getMessage()); else { m.alert("Chiusura registrata", "Chiusura Z n. " + x.zNumber + " registrata."); m.go("chiusura"); } })));
+            z.addView(r, lpm(-1, -2, dp(m, 2)));
+        } else {
+            Button x = secondary(m, "Lettura giornaliera X");
+            x.setOnClickListener(v -> m.confirm("Lettura giornaliera X", "Stampa il riepilogo X (non fiscale, non azzera la giornata).", "Stampa",
+                    () -> e.runClosing(FiscalClosing.X, false, Money.str(amount), receipts, (r, err) -> outcome(m, r, err))));
+            z.addView(x, lpm(-1, -2, dp(m, 2)));
+            Button go = button(m, "CHIUSURA FISCALE Z", 0xFFB92630, WHITE);
+            go.setEnabled(pending == null);
+            go.setOnClickListener(v -> {
+                String msg = summary(receipts, amount, uncertainReceipts) + "\n\nLa chiusura Z azzera la giornata fiscale e invia i corrispettivi. Non è annullabile.";
+                Runnable send = () -> e.runClosing(FiscalClosing.Z, doneToday != null, Money.str(amount), receipts, (r, err) -> outcome(m, r, err));
+                m.confirm("Eseguire la chiusura fiscale Z?", msg, "Esegui chiusura Z", doneToday == null ? send
+                        : () -> m.confirm("Seconda chiusura Z oggi", "Una chiusura Z risulta già eseguita oggi" + (doneToday.zNumber > 0 ? " (n. " + doneToday.zNumber + ")" : "") + ". Eseguirne un'altra?", "Sì, esegui un'altra Z", send));
+            });
+            z.addView(go, lpm(-1, dp(m, 60), dp(m, 4)));
+        }
+        java.util.List<FiscalClosing.Entry> list = FiscalClosing.of(e.db, day);
+        for (FiscalClosing.Entry c : list) z.addView(text(m, m.fmtTime(Instant.ofEpochMilli(c.createdAt).toString()) + " · " + (FiscalClosing.Z.equals(c.kind) ? "Chiusura Z" : "Lettura X")
+                + (c.zNumber > 0 ? " n. " + c.zNumber : "") + " · " + stateLabel(c.state) + (c.operator == null || c.operator.isEmpty() ? "" : " · " + c.operator), 13, TEXT, false));
+        return z;
+    }
+
+    /** Z di oggi registrata da un'altra postazione (sync fiscal.closings). */
+    static FiscalClosing.Entry serverZ(Engine e, String day) {
+        JSONObject f = e.fiscalConfig();
+        JSONArray a = f == null ? null : f.optJSONArray("closings");
+        if (a != null) for (int i = 0; i < a.length(); i++) {
+            JSONObject c = a.optJSONObject(i);
+            if (c != null && day.equals(c.optString("closingDate")) && "DONE".equals(c.optString("outcome"))) {
+                FiscalClosing.Entry x = new FiscalClosing.Entry(); x.kind = FiscalClosing.Z; x.state = FiscalClosing.DONE; x.zNumber = c.optInt("zNumber"); return x;
+            }
+        }
+        return null;
+    }
+
+    static String stateLabel(String s) {
+        switch (s) {
+            case FiscalClosing.DONE: return "eseguita";
+            case FiscalClosing.VERIFIED_DONE: return "eseguita (verificata)";
+            case FiscalClosing.VERIFIED_NOT_DONE: return "non eseguita (verificata)";
+            case FiscalClosing.NOT_SENT: return "non inviata";
+            default: return "esito incerto";
+        }
+    }
+
+    static void outcome(MainActivity m, FiscalClosing.Entry r, Exception err) {
+        if (err != null) { m.alert("Nessun comando inviato", err.getMessage()); return; }
+        String what = FiscalClosing.Z.equals(r.kind) ? "Chiusura Z" : "Lettura X";
+        if (r.done()) m.alert(what + " eseguita", what + " confermata dal registratore" + (r.zNumber > 0 ? " (periodo Z " + r.zNumber + ")" : "") + ".");
+        else if (FiscalClosing.NOT_SENT.equals(r.state)) m.alert(what + " non inviata", r.detail + "\nNessun comando inviato: puoi riprovare.");
+        else m.alert(what + ": esito incerto", "Il comando potrebbe essere stato eseguito. NON ripeterlo: usa \"Verifica chiusura\" e controlla sul registratore.\n" + r.detail);
+        m.go("chiusura");
+    }
+
+    static void verify(MainActivity m, FiscalClosing.Entry c) {
+        m.engine.readClosingState((state, err) -> {
+            LinearLayout f = vbox(m);
+            f.addView(text(m, (err != null ? "Registratore non leggibile: " + err.getMessage() : state)
+                    + "\n\nControlla anche lo scontrino di chiusura stampato. Indica l'esito:", 14, TEXT, false));
+            android.widget.EditText num = input(m, "Numero chiusura Z (se noto)", android.text.InputType.TYPE_CLASS_NUMBER);
+            if (FiscalClosing.Z.equals(c.kind)) f.addView(num);
+            Engine.Callback<Void> done = (v, e2) -> { if (e2 != null) m.alert("Errore", e2.getMessage()); else m.go("chiusura"); };
+            m.track(new android.app.AlertDialog.Builder(m).setTitle("Verifica " + (FiscalClosing.Z.equals(c.kind) ? "chiusura Z" : "lettura X")).setView(f)
+                    .setNeutralButton("Indietro", null)
+                    .setNegativeButton("Non eseguita", (d, w) -> m.engine.reviewClosing(c.id, false, 0, done))
+                    .setPositiveButton("Eseguita", (d, w) -> { int n = 0; try { n = Integer.parseInt(num.getText().toString().trim()); } catch (Exception ignored) {} m.engine.reviewClosing(c.id, true, n, done); })
+                    .show());
+        });
     }
 }

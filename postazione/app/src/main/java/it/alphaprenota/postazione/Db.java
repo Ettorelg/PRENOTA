@@ -12,8 +12,8 @@ import java.util.ArrayList;
 import java.util.List;
 
 /** SQLite locale: chiave/valore, istantanea sync, outbox, errori operazioni, registro fiscale. */
-public final class Db extends SQLiteOpenHelper implements Outbox.Store, FiscalJournal.Store {
-    public Db(Context c) { super(c, "postazione.db", null, 2); }
+public final class Db extends SQLiteOpenHelper implements Outbox.Store, FiscalJournal.Store, FiscalClosing.Store {
+    public Db(Context c) { super(c, "postazione.db", null, 3); }
 
     @Override
     public void onConfigure(SQLiteDatabase db) { db.enableWriteAheadLogging(); db.execSQL("PRAGMA synchronous=FULL"); }
@@ -25,11 +25,34 @@ public final class Db extends SQLiteOpenHelper implements Outbox.Store, FiscalJo
         db.execSQL("CREATE TABLE op_errors (seq INTEGER PRIMARY KEY AUTOINCREMENT, id TEXT, type TEXT, error TEXT, at INTEGER, seen INTEGER DEFAULT 0)");
         db.execSQL("CREATE TABLE fiscal_journal (id TEXT PRIMARY KEY, appointment_id TEXT, model TEXT, state TEXT, detail TEXT, document_number TEXT, amount TEXT, method TEXT, created_at INTEGER)");
         createV2(db);
+        createV3(db);
     }
 
     @Override
     public void onUpgrade(SQLiteDatabase db, int o, int n) {
         if (o < 2) createV2(db);
+        if (o < 3) createV3(db);
+    }
+
+    static void createV3(SQLiteDatabase db) {
+        db.execSQL("CREATE TABLE IF NOT EXISTS fiscal_closings (id TEXT PRIMARY KEY, data TEXT NOT NULL, created_at INTEGER)");
+    }
+
+    // ---- registro chiusure fiscali Z/X ----
+    @Override
+    public List<FiscalClosing.Entry> closings() {
+        List<FiscalClosing.Entry> out = new ArrayList<>();
+        try (Cursor c = getReadableDatabase().query("fiscal_closings", new String[]{"data"}, null, null, null, null, "created_at DESC")) {
+            while (c.moveToNext()) try { out.add(FiscalClosing.Entry.of(new JSONObject(c.getString(0)))); } catch (Exception ignored) {}
+        }
+        return out;
+    }
+
+    @Override
+    public synchronized void saveClosing(FiscalClosing.Entry e) {
+        ContentValues cv = new ContentValues();
+        cv.put("id", e.id); cv.put("data", e.json().toString()); cv.put("created_at", e.createdAt);
+        getWritableDatabase().insertWithOnConflict("fiscal_closings", null, cv, SQLiteDatabase.CONFLICT_REPLACE);
     }
 
     static void createV2(SQLiteDatabase db) {
@@ -66,7 +89,7 @@ public final class Db extends SQLiteOpenHelper implements Outbox.Store, FiscalJo
     public void wipe() {
         SQLiteDatabase db = getWritableDatabase();
         db.beginTransaction();
-        try { for (String t : new String[]{"kv", "outbox", "op_errors", "fiscal_journal", "payments_log"}) db.delete(t, null, null); db.setTransactionSuccessful(); }
+        try { for (String t : new String[]{"kv", "outbox", "op_errors", "fiscal_journal", "payments_log", "fiscal_closings"}) db.delete(t, null, null); db.setTransactionSuccessful(); }
         finally { db.endTransaction(); }
     }
 

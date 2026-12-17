@@ -2,6 +2,7 @@ import { sql } from "drizzle-orm";
 import { redirect } from "next/navigation";
 import { db } from "@/db/client";
 import { requireBusinessContext } from "@/lib/business-context";
+import { closingOutcomeLabel } from "@/lib/stations/fiscal-closing";
 import { ensureStationSchema } from "@/lib/stations/schema";
 import { AppNav } from "../app-nav";
 import { StationNotice } from "../station-notice";
@@ -25,6 +26,10 @@ export default async function ReceiptsPage({ searchParams }: { searchParams: Pro
     where r.business_id=${c.businessId} and (r.created_at at time zone ${c.timezone})::date between ${from}::date and ${to}::date
     order by r.created_at desc limit 500`);
   const receipts = result.rows as Receipt[];
+  const closingRows = await db.execute(sql`select z.id, z.created_at, to_char(z.closing_date,'DD/MM/YYYY') as day, z.outcome, z.z_number, z.total, z.receipts_count, z.model, d.name as device, o.name as operator
+    from fiscal_closings z join station_devices d on d.id=z.device_id left join station_operators o on o.id=z.operator_id
+    where z.business_id=${c.businessId} and z.closing_date between ${from}::date and ${to}::date order by z.closing_date desc, z.created_at desc limit 200`);
+  const closings = closingRows.rows as { id: string; created_at: Date; day: string; outcome: string; z_number: number | null; total: string; receipts_count: number; model: string | null; device: string; operator: string | null }[];
   const emitted = receipts.filter(r => r.outcome === "EMITTED");
   const total = emitted.reduce((sum, r) => sum + Number(r.amount), 0);
   const issues = receipts.filter(r => r.outcome !== "EMITTED").length;
@@ -41,6 +46,10 @@ export default async function ReceiptsPage({ searchParams }: { searchParams: Pro
     <section className="dash-card">
       <h2>Elenco scontrini</h2>
       {receipts.length ? <ul className="dash-list">{receipts.map(r => <li key={r.id}><span><strong>{money(Number(r.amount))}</strong>{r.customer ? ` · ${r.customer}` : ""}<small>{fmt(r.created_at)} · {r.device}{r.document_number ? ` · n. ${r.document_number}` : ""}</small></span><em>{outcomeLabel[r.outcome] ?? r.outcome}</em></li>)}</ul> : <div className="empty-state">Nessuno scontrino nel periodo selezionato.</div>}
+    </section>
+    <section className="dash-card" style={{ marginTop: 18 }}>
+      <h2>Chiusure fiscali Z</h2>
+      {closings.length ? <ul className="dash-list">{closings.map(z => <li key={z.id}><span><strong>{z.day}{z.z_number ? ` · Z n. ${z.z_number}` : ""}</strong> · {money(Number(z.total))} · {z.receipts_count} scontrini<small>{fmt(z.created_at)} · {z.device}{z.operator ? ` · ${z.operator}` : ""}{z.model ? ` · ${z.model}` : ""}</small></span><em>{closingOutcomeLabel[z.outcome] ?? z.outcome}</em></li>)}</ul> : <div className="empty-state">Nessuna chiusura Z registrata nel periodo selezionato.</div>}
     </section>
   </main>;
 }

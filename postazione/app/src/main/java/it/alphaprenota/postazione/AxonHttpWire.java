@@ -38,8 +38,15 @@ public final class AxonHttpWire implements AxonProtocol.Wire {
 
     @Override
     public String request(String packet) throws Exception {
+        return get("cmd=4&js=1&pkt=" + URLEncoder.encode(packet, "UTF-8").replace("+", "%20")).getString("response");
+    }
+
+    /** Istantanea in sola lettura (GET /_io?cmd=0, come AlphaMenu Axon.request(config,null)): ej.lastdoc.{zno,docno}. */
+    public JSONObject snapshot() throws Exception { return get("cmd=0"); }
+
+    private JSONObject get(String query) throws Exception {
         String h = host.contains(":") ? "[" + host + "]" : host;
-        String req = "GET /_io?cmd=4&js=1&pkt=" + URLEncoder.encode(packet, "UTF-8").replace("+", "%20") + " HTTP/1.1\r\nHost: " + h + ":" + port
+        String req = "GET /_io?" + query + " HTTP/1.1\r\nHost: " + h + ":" + port
                 + "\r\nAccept: application/json\r\nCache-Control: no-store\r\nConnection: close\r\n\r\n";
         try (Socket socket = new Socket()) {
             socket.connect(new InetSocketAddress(host, port), 7000);
@@ -50,7 +57,7 @@ public final class AxonHttpWire implements AxonProtocol.Wire {
             String raw;
             try { raw = StandardCharsets.UTF_8.newDecoder().decode(ByteBuffer.wrap(bytes)).toString(); }
             catch (CharacterCodingException legacy) { raw = new String(bytes, Charset.forName("windows-1252")); }
-            return new JSONObject(raw.replace("﻿", "")).getString("response");
+            return new JSONObject(raw.replace("\uFEFF", ""));
         }
     }
 
