@@ -11,6 +11,7 @@ import { ensureAdditionalServicesSchema } from "@/lib/ensure-additional-services
 import { ensureServicePricingSchema } from "@/lib/ensure-service-pricing-schema";
 import { addCalendarDays, addCalendarMonths, addCalendarYears, startOfCalendarMonth, startOfCalendarWeek, startOfCalendarYear, type AgendaView } from "@/modules/agenda/domain/calendar";
 import { zonedLocalToUtc } from "@/modules/availability/domain/timezone";
+import { expireStaleRescheduleRequests } from "@/lib/ensure-reschedule-schema";
 
 export async function GET(request: NextRequest) {
   await ensureFidelitySchema();
@@ -170,6 +171,7 @@ export async function GET(request: NextRequest) {
   const productTotals=new Map<string,number>();for(const item of usedProducts)productTotals.set(item.appointmentId,(productTotals.get(item.appointmentId)??0)+Number(item.unitPrice)*item.quantity);
   const enrichedEntries=entries.map(entry=>{const categoryIds=new Set([...categoryServiceLinks.filter(link=>link.serviceId===entry.serviceId).map(link=>link.categoryId),...categoryGroupLinks.filter(link=>link.serviceCategoryId===entry.serviceCategoryId).map(link=>link.categoryId)]);const extras=additionalServices.filter(item=>item.appointmentId===entry.id);return {...entry,productTotal:productTotals.get(entry.id)??0,additionalServiceTotal:extras.reduce((sum,item)=>sum+Number(item.price),0),additionalServices:extras,recommendedProductIds:[...new Set([...directProductLinks.filter(link=>link.serviceId===entry.serviceId).map(link=>link.productId),...inventoryCatalog.filter(product=>product.categoryId&&categoryIds.has(product.categoryId)).map(product=>product.id)])]};});
 
+  await expireStaleRescheduleRequests(context.businessId);
   const rescheduleRequests = await db.select({ id: appointmentRescheduleRequests.id, appointmentId: appointmentRescheduleRequests.appointmentId, proposedStartsAt: appointmentRescheduleRequests.proposedStartsAt, customerName: customerRelations.name, serviceName: appointments.serviceName, currentStaffId: appointments.staffId, proposedStaffId: appointmentRescheduleRequests.proposedStaffId })
     .from(appointmentRescheduleRequests).innerJoin(appointments, eq(appointments.id, appointmentRescheduleRequests.appointmentId)).leftJoin(customerRelations, eq(customerRelations.id, appointments.customerRelationId)).where(and(eq(appointmentRescheduleRequests.businessId, context.businessId), eq(appointmentRescheduleRequests.proposerType, "CUSTOMER"), eq(appointmentRescheduleRequests.status, "PENDING"), gt(appointmentRescheduleRequests.expiresAt, new Date()), isOwner ? undefined : eq(appointments.staffId, ownStaff!.id)));
   const staffNames = new Map(staff.map(member => [member.id, member.name]));
