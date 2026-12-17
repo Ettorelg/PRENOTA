@@ -178,6 +178,17 @@ describe.skipIf(!run)("revisione cassa e postazione (DB)", () => {
     expect(await op("reminders.settings", { enabled: true, mode: "HOURS_BEFORE", hoursBefore: 24, dayBeforeTime: "18:00", shortEnabled: false, shortHoursBefore: 2, channels: { EMAIL: true, PUSH: false, WHATSAPP: false } })).toMatchObject({ ok: true });
   });
 
+  it("spostamento richiesto dal link del promemoria senza account", async () => {
+    const { requestCustomerReschedule } = await import("@/lib/customer-reschedule");
+    const appointmentId = await create();
+    const start = new Date(String((await appointment(appointmentId)).starts_at));
+    const local = new Intl.DateTimeFormat("sv-SE", { timeZone: "Europe/Rome", year: "numeric", month: "2-digit", day: "2-digit", hour: "2-digit", minute: "2-digit" }).format(new Date(start.getTime() + 2 * 3600_000)).replace(" ", "T");
+    await requestCustomerReschedule({ appointmentId, staffId: ctx.staffId, startsAtLocal: local, userId: null });
+    const requests = await q<{ status: string; proposer_type: string; proposed_by: string | null }>(ctx.sql`select status, proposer_type, proposed_by from appointment_reschedule_requests where appointment_id=${appointmentId}`);
+    expect(requests).toEqual([{ status: "PENDING", proposer_type: "CUSTOMER", proposed_by: null }]);
+    await expect(requestCustomerReschedule({ appointmentId, staffId: ctx.staffId, startsAtLocal: local.slice(0, 11) + "22:00", userId: null })).rejects.toThrow(/turno/);
+  });
+
   it("licenza sospesa: assertBusinessActive rifiuta", async () => {
     const { assertBusinessActive, isBusinessActive } = await import("@/lib/licence");
     expect(await isBusinessActive(ctx.device.businessId)).toBe(true);
