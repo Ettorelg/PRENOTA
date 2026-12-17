@@ -7,7 +7,7 @@ import { ensureAdditionalServicesSchema } from "@/lib/ensure-additional-services
 import { ensureFidelitySchema } from "@/lib/ensure-fidelity-schema";
 import { ensureInventorySchema } from "@/lib/ensure-inventory-schema";
 import { ensurePaymentSchema } from "@/lib/ensure-payment-schema";
-import { ensureRescheduleSchema } from "@/lib/ensure-reschedule-schema";
+import { ensureRescheduleSchema, expireStaleRescheduleRequests } from "@/lib/ensure-reschedule-schema";
 import { ensureServicePricingSchema } from "@/lib/ensure-service-pricing-schema";
 import { channelAvailability } from "@/lib/reminders/channels";
 import { ensureReminderSchema } from "@/lib/reminders/schema";
@@ -39,6 +39,7 @@ type Row = Record<string, unknown>;
 /** Istantanea completa per la postazione (vedi docs/API_POSTAZIONE.md). */
 export async function stationSnapshot(businessId: string) {
   await Promise.all([ensureStationSchema(), ensurePaymentSchema(), ensureFidelitySchema(), ensureAdditionalServicesSchema(), ensureInventorySchema(), ensureServicePricingSchema(), ensureRescheduleSchema(), ensureReminderSchema(), ensureBusinessProfileSchema(), ensureCustomerExtrasSchema(), ensureBusinessSettingsSchema(), ensureConsentSchema(), ensurePetSchema()]);
+  await expireStaleRescheduleRequests(businessId);
   const q = async (query: ReturnType<typeof sql>) => (await db.execute(query)).rows as Row[];
   // Moduli disponibili limitati dal piano dell'abbonamento (la postazione nasconde quelli non inclusi).
   const limits = await planLimits(businessId);
