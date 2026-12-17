@@ -11,6 +11,9 @@ import { auth } from "@/lib/auth";
 import { zonedLocalToUtc } from "@/modules/availability/domain/timezone";
 import { createRescheduleRequest } from "@/lib/reschedule-requests";
 import { ensureRescheduleSchema } from "@/lib/ensure-reschedule-schema";
+import { notifyBusinessTeam } from "@/lib/push-notifications";
+
+const when = (date: Date, timeZone: string) => date.toLocaleString("it-IT", { dateStyle: "short", timeStyle: "short", timeZone });
 
 export async function cancelCustomerAppointment(formData: FormData) {
   await ensureRescheduleSchema();
@@ -18,11 +21,15 @@ export async function cancelCustomerAppointment(formData: FormData) {
   if (!session) redirect("/account/login");
   const id = z.string().uuid().parse(formData.get("id"));
 
-  await db.transaction(async (tx) => {
+  const cancelled = await db.transaction(async (tx) => {
     const [booking] = await tx
       .select({
         id: appointments.id,
         businessId: appointments.businessId,
+        staffId: appointments.staffId,
+        serviceName: appointments.serviceName,
+        timezone: appointments.timezone,
+        customerName: customerRelations.name,
         status: appointments.status,
         startsAt: appointments.startsAt,
         customerId: appointments.customerRelationId,
@@ -67,7 +74,9 @@ export async function cancelCustomerAppointment(formData: FormData) {
       actorId: session.user.id,
       note: "Cancellato dal cliente",
     });
+    return booking;
   });
+  await notifyBusinessTeam({ businessId: cancelled.businessId, staffId: cancelled.staffId, title: "Prenotazione annullata", body: `${cancelled.customerName} · ${cancelled.serviceName} · ${when(cancelled.startsAt, cancelled.timezone)}`, url: `/app/lavoro/appuntamenti/${cancelled.id}` }).catch(error => console.error("Team push failed", error));
 
   revalidatePath("/account");
 }
@@ -100,7 +109,10 @@ export async function rescheduleCustomerAppointment(formData: FormData) {
     if (absence) throw new Error("L’operatore non è disponibile nell’orario scelto.");
     const [conflict] = await tx.select({ id: appointments.id }).from(appointments).where(and(eq(appointments.businessId, booking.businessId), eq(appointments.staffId, input.staffId), ne(appointments.id, booking.id), lt(appointments.startsAt, endsAt), gt(appointments.endsAt, startsAt), sql`"status" in ('BOOKED','CONFIRMED','ARRIVED')`)).limit(1);
     if (conflict) throw new Error("Lo slot è stato appena occupato. Scegline un altro.");
-    return { businessId: booking.businessId, staffId: input.staffId, startsAt, endsAt, version: booking.version };
-  }).then(proposal => createRescheduleRequest({ appointmentId: input.id, businessId: proposal.businessId, staffId: proposal.staffId, startsAt: proposal.startsAt, endsAt: proposal.endsAt, version: proposal.version, proposerType: "CUSTOMER", proposedBy: session.user.id }));
+    return { businessId: booking.businessId, staffId: input.staffId, startsAt, endsAt, version: booking.version, timezone: booking.timezone };
+  }).then(async proposal => {
+    await createRescheduleRequest({ appointmentId: input.id, businessId: proposal.businessId, staffId: proposal.staffId, startsAt: proposal.startsAt, endsAt: proposal.endsAt, version: proposal.version, proposerType: "CUSTOMER", proposedBy: session.user.id });
+    await notifyBusinessTeam({ businessId: proposal.businessId, staffId: proposal.staffId, title: "Richiesta di spostamento", body: `Un cliente chiede di spostare l’appuntamento al ${when(proposal.startsAt, proposal.timezone)}`, url: `/app/lavoro/appuntamenti/${input.id}` }).catch(error => console.error("Team push failed", error));
+  });
   revalidatePath("/account"); revalidatePath("/app/agenda"); redirect("/account");
 }

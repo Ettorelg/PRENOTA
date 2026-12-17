@@ -5,7 +5,7 @@ import { headers } from "next/headers";
 import { redirect } from "next/navigation";
 import { z } from "zod";
 import { db } from "@/db/client";
-import { businessMemberships, staffMembers } from "@/db/schema";
+import { businessMemberships, staffMembers, users } from "@/db/schema";
 import { staffInvitations } from "@/db/schema/staff-invitations";
 import { auth } from "@/lib/auth";
 import { hashStaffInvitationToken } from "@/lib/staff-invitations";
@@ -20,6 +20,7 @@ export async function acceptStaffInvitation(formData: FormData) {
     staffId: staffInvitations.staffId,
     email: staffInvitations.email,
     expiresAt: staffInvitations.expiresAt,
+    staffName: staffMembers.name,
   }).from(staffInvitations).innerJoin(staffMembers, and(
     eq(staffMembers.id, staffInvitations.staffId),
     eq(staffMembers.businessId, staffInvitations.businessId),
@@ -38,8 +39,9 @@ export async function acceptStaffInvitation(formData: FormData) {
     await tx.insert(businessMemberships).values({ businessId: invitation.businessId, userId: session.user.id, role: "STAFF" }).onConflictDoNothing();
     await tx.update(staffMembers).set({ userId: session.user.id, updatedAt: new Date() })
       .where(and(eq(staffMembers.id, invitation.staffId), eq(staffMembers.businessId, invitation.businessId)));
+    if (!session.user.name?.trim()) await tx.update(users).set({ name: invitation.staffName }).where(eq(users.id, session.user.id));
     await tx.update(staffInvitations).set({ acceptedAt: new Date(), lastError: null, updatedAt: new Date() })
       .where(and(eq(staffInvitations.id, invitation.id), isNull(staffInvitations.acceptedAt)));
   });
-  redirect("/app");
+  redirect("/app/lavoro");
 }

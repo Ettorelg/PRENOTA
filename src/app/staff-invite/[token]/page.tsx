@@ -10,6 +10,7 @@ import { SocialAuthButtons } from "@/app/(auth)/social-auth-buttons";
 import { LogoutButton } from "@/app/app/logout-button";
 import { acceptStaffInvitation } from "./actions";
 import { InviteAuthForm } from "./invite-auth-form";
+import { PasswordlessLogin } from "@/app/account/passwordless-login";
 
 export default async function StaffInvitePage({ params }: { params: Promise<{ token: string }> }) {
   const { token } = await params;
@@ -31,10 +32,11 @@ export default async function StaffInvitePage({ params }: { params: Promise<{ to
   const session = await auth.api.getSession({ headers: await headers() });
   const callbackURL = `/staff-invite/${token}`;
 
-  return <main className="auth-shell"><section className="auth-card wide-card"><p className="eyebrow">Alpha Prenota · Invito staff</p><h1>Entra in {invitation.businessName}.</h1><p className="muted">Ciao {invitation.staffName}, completa l’accesso con l’indirizzo {invitation.email}.</p>
+  return <main className="auth-shell"><section className="auth-card wide-card"><p className="eyebrow">Alpha Prenota · Invito staff</p><h1>Entra in {invitation.businessName}.</h1><p className="muted">Ciao {invitation.staffName}, completa l’accesso con l’indirizzo {invitation.email}. Poi potrai usare l’app Alpha Prenota Staff per vedere i tuoi appuntamenti.</p>
     {session ? session.user.email.toLowerCase() === invitation.email ? <div className="panel"><p>Hai effettuato l’accesso come <strong>{session.user.email}</strong>.</p><form action={acceptStaffInvitation}><input type="hidden" name="token" value={token}/><button className="primary-button">Accetta invito ed entra</button></form></div> : <div className="panel"><p>Sei collegato come <strong>{session.user.email}</strong>. Devi usare {invitation.email}.</p><LogoutButton redirectTo={callbackURL}/></div> : <>
       <SocialAuthButtons appleEnabled={Boolean(process.env.APPLE_CLIENT_ID && process.env.APPLE_CLIENT_SECRET)} callbackURL={callbackURL} googleEnabled={Boolean(process.env.GOOGLE_CLIENT_ID && process.env.GOOGLE_CLIENT_SECRET)}/>
-      <InviteAuthForm email={invitation.email} name={invitation.staffName}/>
+      <PasswordlessLogin redirectTo={callbackURL} initialEmail={invitation.email} title="Entra con un codice via email"/>
+      <details className="auth-password-login"><summary>Preferisci una password?</summary><InviteAuthForm email={invitation.email} name={invitation.staffName}/></details>
     </>}
   </section></main>;
 }

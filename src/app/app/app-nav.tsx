@@ -3,9 +3,17 @@ import { AppNavLinks, type NavGroup } from "./app-nav-links";
 import { requireBusinessContext } from "@/lib/business-context";
 import { terminology } from "@/lib/business-settings";
 
+const STAFF_TABS = [
+  { href: "/app/lavoro", icon: "☀", label: "Oggi" },
+  { href: "/app/lavoro/agenda", icon: "▤", label: "Agenda" },
+  { href: "/app/lavoro/clienti", icon: "●", label: "Clienti" },
+  { href: "/app/staff", icon: "◷", label: "Assenze" },
+  { href: "/app/lavoro/profilo", icon: "☺", label: "Profilo" },
+];
+
 export async function AppNav({ businessName, role, agendaAccess = false, staffAccess = false }: { businessName: string; role: string; agendaAccess?: boolean; staffAccess?: boolean }) {
   const staffOnly = role === "STAFF";
-  if (staffOnly && !agendaAccess && !staffAccess) redirect("/app/agenda");
+  if (staffOnly && !agendaAccess && !staffAccess) redirect("/app/lavoro");
   const context = await requireBusinessContext();
   const words = terminology(context.businessType);
   const has = (module: string) => context.modules.includes(module as never);
@@ -19,6 +27,10 @@ export async function AppNav({ businessName, role, agendaAccess = false, staffAc
         ...(has("STAFF") ? [{ href: "/app/staff", icon: "♟", label: words.staff }] : []),
         { href: "/app/services", icon: "✦", label: words.services },
         { href: "/app/prenotazione-online", icon: "⌘", label: "Prenotazione online" },
+      ] },
+      { title: "Il lavoro di oggi", items: [
+        { href: "/app/lavoro", icon: "☀", label: "Oggi" },
+        { href: "/app/lavoro/agenda", icon: "▤", label: "Settimana" },
       ] },
       { title: "Clienti", items: [
         { href: "/app/customers", icon: "●", label: words.customers },
@@ -38,5 +50,6 @@ export async function AppNav({ businessName, role, agendaAccess = false, staffAc
       { title: "Account", items: [{ href: "/app/settings", icon: "⚙", label: "Account e funzioni" }] },
     ];
 
+  if (staffOnly) return <AppNavLinks groups={[]} businessName={businessName} roleLabel="App Staff" tabs={STAFF_TABS}/>;
   return <AppNavLinks groups={groups} businessName={businessName} roleLabel={role === "OWNER" ? "Titolare" : "Staff"}/>;
 }

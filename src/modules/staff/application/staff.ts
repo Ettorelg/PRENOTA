@@ -1,4 +1,5 @@
 import { and, eq, sql } from "drizzle-orm";
+import { staffInvitations } from "@/db/schema/staff-invitations";
 import { appointments, businessMemberships, customerRelations, locations, services, staffAbsences, staffMembers, staffServices, workingHours } from "@/db/schema";
 import { sendAbsenceConflictNotification } from "@/lib/staff-invitations";
 import { validateDailyShifts, type DailyShift } from "@/modules/availability/domain/staff-shifts";
@@ -84,5 +85,21 @@ export async function addStaffAbsence(actor: ActorContext, input: { staffId: str
     const [absence] = await tx.insert(staffAbsences).values({ ...(input.absenceId ? { id: input.absenceId } : {}), businessId: actor.businessId, staffId: staff.id, startsAt: input.startsAt, endsAt: input.endsAt, reason: input.reason ?? undefined }).returning({ id: staffAbsences.id });
     if (input.force && rows.length) defer(() => Promise.allSettled(rows.filter(item => item.email).map(item => sendAbsenceConflictNotification({ businessId: actor.businessId, email: item.email!, businessName: input.businessName, serviceName: item.serviceName, startsAt: item.startsAt, timezone: input.timezone, appointmentId: item.id }))));
     return { absenceId: absence.id, conflicts };
+  });
+}
+
+/** Revoca l'accesso all'app Staff: scollega l'account dal profilo operatore, rimuove il ruolo STAFF e l'invito. Il titolare non è revocabile. */
+export async function revokeStaffAccess(actor: ActorContext, input: { staffId: string }, options?: UnitOptions) {
+  return runUnit(options, async tx => {
+    const [member] = await tx.select({ userId: staffMembers.userId }).from(staffMembers).where(and(eq(staffMembers.id, input.staffId), eq(staffMembers.businessId, actor.businessId))).limit(1);
+    if (!member) throw new DomainError("Operatore non trovato.");
+    if (member.userId) {
+      const [membership] = await tx.select({ role: businessMemberships.role }).from(businessMemberships).where(and(eq(businessMemberships.businessId, actor.businessId), eq(businessMemberships.userId, member.userId))).limit(1);
+      if (membership?.role === "OWNER") throw new DomainError("Non puoi revocare l'accesso del titolare.");
+      await tx.delete(businessMemberships).where(and(eq(businessMemberships.businessId, actor.businessId), eq(businessMemberships.userId, member.userId), eq(businessMemberships.role, "STAFF")));
+      await tx.update(staffMembers).set({ userId: null, updatedAt: new Date() }).where(and(eq(staffMembers.id, input.staffId), eq(staffMembers.businessId, actor.businessId)));
+    }
+    await tx.delete(staffInvitations).where(and(eq(staffInvitations.staffId, input.staffId), eq(staffInvitations.businessId, actor.businessId)));
+    return { revoked: true };
   });
 }

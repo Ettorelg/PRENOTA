@@ -80,3 +80,58 @@
   .dash-kpi strong { font-size:1.35rem; }
   .dash-kpi:last-child:nth-child(odd) { grid-column:1 / -1; }
 }
+
+/* App Staff (operatore): intestazione compatta + barra a schede in basso */
+.staff-topbar { gap:10px; margin-bottom:12px; padding:6px 10px; }
+.staff-topbar .dash-brand-mark { width:32px; height:32px; flex-basis:32px; border-radius:9px; }
+@media (min-width:1024px) { .dash-topbar.staff-topbar { display:flex; } }
+body:has(.staff-tabbar) { padding-bottom:calc(68px + env(safe-area-inset-bottom)); }
+.staff-tabbar { position:fixed; z-index:60; inset:auto 0 0 0; display:grid; grid-template-columns:repeat(5,1fr); padding:4px 4px calc(4px + env(safe-area-inset-bottom)); background:#fff; border-top:1px solid #e9e1dc; box-shadow:0 -6px 20px rgba(41,34,30,.06); }
+.staff-tabbar a { display:grid; justify-items:center; gap:1px; min-height:54px; padding:6px 2px; border-radius:12px; color:#7a6b64; font-size:.7rem; font-weight:800; text-decoration:none; }
+.staff-tabbar a span { font-size:1.2rem; line-height:1.3; }
+.staff-tabbar a[aria-current="page"] { color:var(--accent); background:#f6efeb; }
+@media (min-width:760px) { .staff-tabbar { left:50%; right:auto; width:560px; transform:translateX(-50%); bottom:12px; border:1px solid #e9e1dc; border-radius:18px; padding-bottom:4px; } }
+
+/* Il mio lavoro */
+.work-shell { width:min(760px, calc(100% - 20px)); }
+.work-head { display:flex; align-items:flex-end; justify-content:space-between; gap:10px; margin:2px 0 12px; }
+.work-head h1 { margin:0; font-size:1.5rem; }
+.work-head p { margin:2px 0 0; color:#756a65; font-size:.88rem; }
+.work-filter { display:flex; gap:6px; overflow-x:auto; margin:0 0 12px; padding-bottom:2px; }
+.work-filter a { flex:0 0 auto; padding:7px 12px; border:1px solid #e3d9d3; border-radius:999px; background:#fff; color:#4d3d35; font-size:.82rem; font-weight:700; text-decoration:none; }
+.work-filter a[aria-current="true"] { background:var(--accent); border-color:var(--accent); color:#fff; }
+.work-day { margin:0 0 14px; }
+.work-day h2 { margin:0 0 6px; color:#857770; font-size:.78rem; letter-spacing:.06em; text-transform:uppercase; }
+.work-list { display:grid; gap:8px; margin:0; padding:0; list-style:none; }
+.work-card { display:flex; gap:12px; align-items:center; padding:12px; border:1px solid #ebe5e1; border-radius:14px; background:#fff; color:inherit; text-decoration:none; box-shadow:0 3px 10px rgba(41,34,30,.04); }
+.work-card time { min-width:50px; font-size:1.05rem; font-weight:800; }
+.work-card time small { display:block; color:#9a8c85; font-size:.72rem; font-weight:700; }
+.work-card > div { flex:1; min-width:0; }
+.work-card strong { display:block; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+.work-card p { margin:1px 0 0; color:#756a65; font-size:.84rem; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+.work-card.is-done { opacity:.62; }
+.work-status { flex:0 0 auto; padding:3px 8px; border-radius:999px; background:#f1ebe7; color:#5d473d; font-size:.7rem; font-weight:800; }
+.work-status.s-ARRIVED { background:#e3f1e6; color:#2d6a3c; }
+.work-status.s-COMPLETED { background:#e6eef9; color:#2e4f7d; }
+.work-status.s-NO_SHOW, .work-status.s-CANCELLED { background:#fbe9e7; color:#9b3b2e; }
+.work-empty { padding:22px 16px; border:1px dashed #dccfc8; border-radius:14px; background:#fcfaf9; color:#756a65; text-align:center; }
+.work-detail { display:grid; gap:12px; }
+.work-detail .dash-card { padding:14px 16px; }
+.work-contact { display:flex; gap:8px; flex-wrap:wrap; margin-top:10px; }
+.work-contact a { flex:1; min-width:120px; justify-content:center; }
+.work-actions { display:grid; grid-template-columns:repeat(auto-fit,minmax(140px,1fr)); gap:8px; }
+.work-actions button { width:100%; min-height:48px; }
+.work-meta { display:grid; grid-template-columns:auto 1fr; gap:4px 12px; margin:8px 0 0; font-size:.9rem; }
+.work-meta dt { color:#857770; }
+.work-meta dd { margin:0; font-weight:700; }
+.work-note-form { display:grid; gap:8px; }
+.work-note-form textarea { min-height:76px; padding:10px; border:1px solid #ddd3cd; border-radius:10px; font:inherit; }
+.work-search { display:flex; gap:8px; margin-bottom:12px; }
+.work-search input { flex:1; min-width:0; min-height:44px; padding:8px 12px; border:1px solid #ddd3cd; border-radius:12px; }
+.work-notes { white-space:pre-line; }
+/* App: niente barra marchio e piè di pagina sulle schermate operative */
+html.native-app body:has(.dash-topbar) .product-brand-bar,
+html.native-app body:has(.dash-topbar) .site-footer,
+body:has(.staff-tabbar) .product-brand-bar,
+body:has(.staff-tabbar) .site-footer { display:none; }
+html.native-app .dash-topbar { margin-top:env(safe-area-inset-top); }

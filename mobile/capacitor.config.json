@@ -1,6 +1,6 @@
 {
   "appId": "it.alphasystemsrl.prenota",
-  "appName": "Alpha Prenota",
+  "appName": "Alpha Prenota Staff",
   "webDir": "www",
   "server": {
     "url": "https://prenota.alphasystemsrl.it/app",
