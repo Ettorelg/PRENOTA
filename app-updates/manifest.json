@@ -1,24 +1,24 @@
 {
   "postazione": {
     "packageName": "it.alphasystemsrl.prenota.postazione",
-    "versionCode": 13,
-    "versionName": "0.8.1",
-    "file": "alpha-prenota-postazione-0.8.1.apk",
-    "sha256": "4ed1d7280c30d31064939558f2f8fd31a14ba4193305ee0fdb87438a87b581c1",
-    "size": 6444907,
-    "notes": "Correzione: l'aggiornamento non viene più rimandato dopo semplici letture del registratore.",
+    "versionCode": 14,
+    "versionName": "0.9.0",
+    "file": "alpha-prenota-postazione-0.9.0.apk",
+    "sha256": "43f949415df57a65d829381f75508e17a586425a819799da54e7a3cf1674a2cc",
+    "size": 6459063,
+    "notes": "Cassa: incassato separato dal consumo di buoni e pacchetti. Storno di incassi, pacchetti e gift card (permesso cassa.storno) con istruzioni per l'annullo sul registratore. Attesa crescente dopo PIN errati. Forzatura orario solo dove consentita. Aggiornamenti solo via https.",
     "minSupportedVersionCode": 0,
-    "publishedAt": "2026-12-17T12:05:07.148Z"
+    "publishedAt": "2026-12-17T12:34:08.292Z"
   },
   "staff": {
     "packageName": "it.alphasystemsrl.prenota",
-    "versionCode": 5,
-    "versionName": "1.4.0",
-    "file": "alpha-prenota-staff-1.4.0.apk",
-    "sha256": "8ea6ea2a5dee8603d45bd10db436aeddefb25408c27a3b0057464a2733038f79",
-    "size": 6597461,
-    "notes": "Aggiornamento in-app: le prossime versioni si installano direttamente dall'app.",
+    "versionCode": 6,
+    "versionName": "1.4.1",
+    "file": "alpha-prenota-staff-1.4.1.apk",
+    "sha256": "bf3164847bf24f0ef108b3fca34f8d0661617761750a088d0b224b7e80d6841f",
+    "size": 6597464,
+    "notes": "Aggiornamenti in-app solo tramite connessione https.",
     "minSupportedVersionCode": 0,
-    "publishedAt": "2026-12-17T08:56:31.267Z"
+    "publishedAt": "2026-12-17T12:35:06.031Z"
   }
 }
