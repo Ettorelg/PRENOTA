@@ -512,9 +512,11 @@ public final class Engine {
     private final java.util.concurrent.atomic.AtomicInteger fiscalRunning = new java.util.concurrent.atomic.AtomicInteger();
     private volatile long lastFiscalStart;
     /** Esegue un'operazione fiscale tracciandola: l'aggiornamento in-app non si installa mentre è in corso. */
-    private void fiscal(Runnable r) {
+    private void fiscal(Runnable r) { fiscal(r, false); }
+    /** commands = invia documenti/chiusure al registratore: solo questi bloccano l'aggiornamento per 2 minuti dopo l'avvio. */
+    private void fiscal(Runnable r, boolean commands) {
         fiscalRunning.incrementAndGet();
-        lastFiscalStart = System.currentTimeMillis();
+        if (commands) lastFiscalStart = System.currentTimeMillis();
         try {
             fiscalIo.execute(() -> { try { r.run(); } finally { fiscalRunning.decrementAndGet(); } });
         } catch (RuntimeException e) { fiscalRunning.decrementAndGet(); throw e; }
@@ -637,7 +639,7 @@ public final class Engine {
             }
             sendFiscalOutcome(e, null);
             deliver(cb, e, null);
-        });
+        }, true);
     }
 
     private void sendFiscalOutcome(FiscalJournal.Entry e, String note) {
@@ -695,7 +697,7 @@ public final class Engine {
             } finally { closeWire(w); }
             if (FiscalClosing.Z.equals(kind)) sendClosing(e);
             deliver(cb, e, null);
-        });
+        }, true);
     }
 
     /** DCR13: registra una Z eseguita dal Fiscal Core se il contatore "i/" è aumentato rispetto all'ultima registrata. */

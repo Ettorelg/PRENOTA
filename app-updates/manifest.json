@@ -1,14 +1,14 @@
 {
   "postazione": {
     "packageName": "it.alphasystemsrl.prenota.postazione",
-    "versionCode": 12,
-    "versionName": "0.8.0",
-    "file": "alpha-prenota-postazione-0.8.0.apk",
-    "sha256": "ee19e86f10db72288973b95ca119c82d1f3172a6ef2fa2daab66dece793cec2e",
-    "size": 6444831,
-    "notes": "Appuntamento con più servizi (durata e prezzo sommati), avviso importante del cliente in evidenza, scheda tecnica con storico e stampa/PDF, pacchetti a sedute, prepagate e gift card in cassa.",
+    "versionCode": 13,
+    "versionName": "0.8.1",
+    "file": "alpha-prenota-postazione-0.8.1.apk",
+    "sha256": "4ed1d7280c30d31064939558f2f8fd31a14ba4193305ee0fdb87438a87b581c1",
+    "size": 6444907,
+    "notes": "Correzione: l'aggiornamento non viene più rimandato dopo semplici letture del registratore.",
     "minSupportedVersionCode": 0,
-    "publishedAt": "2026-12-17T11:16:50.775Z"
+    "publishedAt": "2026-12-17T12:05:07.148Z"
   },
   "staff": {
     "packageName": "it.alphasystemsrl.prenota",
