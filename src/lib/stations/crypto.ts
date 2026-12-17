@@ -4,7 +4,8 @@ import { db } from "@/db/client";
 import { ensureStationSchema } from "./schema";
 
 export const sha256 = (value: string) => createHash("sha256").update(value).digest("hex");
-export const PIN_ITERATIONS = 210_000;
+/** PBKDF2-SHA256 per i PIN operatore (OWASP 2023: 600k). I PIN già salvati restano validi con le proprie iterazioni (la postazione accetta 100k-1M). */
+export const PIN_ITERATIONS = 600_000;
 
 export function hashPin(pin: string) {
   const salt = randomBytes(16);
