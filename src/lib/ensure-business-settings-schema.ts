@@ -11,5 +11,5 @@ export function ensureBusinessSettingsSchema(){
     await client.query(`ALTER TABLE businesses ADD COLUMN IF NOT EXISTS whatsapp_access_token_encrypted text`);
     await client.query(`ALTER TABLE businesses ADD COLUMN IF NOT EXISTS whatsapp_reminder_template text`);
     await client.query(`ALTER TABLE businesses ADD COLUMN IF NOT EXISTS whatsapp_template_language text NOT NULL DEFAULT 'it'`);
-  }finally{await client.end();}})(); return ready;
+  }finally{await client.end();}})().catch(error => { ready = undefined; throw error; }); return ready;
 }

@@ -16,6 +16,6 @@ export function ensurePaymentSchema() {
     )`));
     await db.execute(sql.raw("CREATE INDEX IF NOT EXISTS appointment_payments_appointment_idx ON appointment_payments(appointment_id)"));
     await db.execute(sql.raw("CREATE INDEX IF NOT EXISTS appointments_customer_payment_idx ON appointments(business_id, customer_relation_id, payment_status)"));
-  })();
+  })().catch(error => { ready = undefined; throw error; });
   return ready;
 }

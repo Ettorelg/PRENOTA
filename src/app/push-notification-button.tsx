@@ -27,8 +27,8 @@ export function PushNotificationButton() {
       return;
     }
     const available = "serviceWorker" in navigator && "PushManager" in window && "Notification" in window;
-    setSupported(available);
     if (!available) return;
+    void Promise.resolve().then(() => setSupported(true));
     void navigator.serviceWorker.ready.then(registration => registration.pushManager.getSubscription()).then(async subscription => {
       if (!subscription) return;
       const response = await fetch(`/api/push/subscription?endpoint=${encodeURIComponent(subscription.endpoint)}`);

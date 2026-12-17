@@ -14,4 +14,4 @@ await c.query(`UPDATE appointment_products ap SET description=COALESCE(ap.descri
 await c.query(`UPDATE appointment_products SET description='Articolo' WHERE description IS NULL`);
 await c.query(`ALTER TABLE appointment_products ALTER COLUMN description SET NOT NULL`);
 await c.query(`ALTER TABLE appointment_products ALTER COLUMN product_id DROP NOT NULL`);
-}finally{await c.end();}})();return ready;}
+}finally{await c.end();}})().catch(error => { ready = undefined; throw error; });return ready;}
