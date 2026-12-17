@@ -4,7 +4,7 @@ import { redirect } from "next/navigation";
 import { auth } from "@/lib/auth";
 import { GoogleAccountConnection } from "./google-account-connection";
 
-const allowedDestinations = new Set(["/account", "/app", "/admin/licenses", "/onboarding"]);
+const allowedDestinations = new Set(["/account", "/app", "/admin", "/admin/licenses", "/onboarding"]);
 
 export default async function AccountConnectionsPage({
   searchParams,
