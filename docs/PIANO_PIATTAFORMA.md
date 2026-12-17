@@ -66,3 +66,29 @@ Dicembre 2026: `/app` è diventata una dashboard di configurazione e consultazio
 - **Dispositivi**: Postazioni, Registratore fiscale. **Account**: funzioni e accesso.
 
 Agenda, incassi/sospesi e movimenti di magazzino sono online **in sola lettura** (UI di modifica nascosta, server action invariate); configurazione (servizi, staff, orari, fidelity, promozioni, catalogo magazzino, dispositivi, fiscale, account) resta modificabile.
+
+## Promemoria appuntamenti ai clienti
+
+**Impostazioni** (titolare): Dashboard → Account → *Promemoria clienti* (`/app/settings/promemoria`). **Disattivati di default**: finché il titolare non li attiva non parte nulla (nessuna riga in `reminder_settings` = disattivati). Opzioni: N ore prima (3–72, default 24) oppure "il giorno prima alle HH:MM" nel fuso dell'attività; secondo promemoria breve 1–6 ore prima (opzionale); canali.
+
+**Contenuto**: attività, servizio, data/ora, operatore, indirizzo e telefono del salone; pulsanti *Confermo* (BOOKED → CONFIRMED, evento in storico, push al team), *Chiedi di spostarlo* (`/account/appointments/[id]`, accesso senza password con codice email), *Annulla* (stessa logica dell'area clienti: `src/lib/customer-cancel.ts`), *Disattiva i promemoria*. I link puntano a `/promemoria/<id>.<hmac>` (firma HMAC con `REMINDER_LINK_SECRET` o `BETTER_AUTH_SECRET`); le azioni richiedono un clic (POST), così anteprime/antivirus che aprono i link non confermano né annullano nulla.
+
+**Canali**
+| Canale | Stato | Requisiti |
+|---|---|---|
+| Email | invia | `RESEND_API_KEY`, `RESEND_FROM_EMAIL` (già su Railway). Header `Idempotency-Key` e `List-Unsubscribe`. |
+| Push (app del salone / PWA, FCM nativo) | invia | chiavi VAPID (`NEXT_PUBLIC_VAPID_PUBLIC_KEY`, `VAPID_PRIVATE_KEY`) e/o FCM; solo clienti con account e dispositivo iscritto. |
+| WhatsApp | invia se collegato | WhatsApp Cloud API di Meta (stesso approccio di AlphaMenu): numero collegato da Account e funzioni, "Notifiche WhatsApp attive", template approvato `promemoria_prenotazione`, `WHATSAPP_CREDENTIALS_KEY`. Il template approvato non contiene i link (modificarlo richiede una nuova approvazione Meta). |
+| SMS | non disponibile | Interfaccia `ReminderProvider` in `src/lib/reminders/channels.ts`; `smsProvider.available()` restituisce `false`. Per attivarlo serve un gateway (es. Twilio: `TWILIO_ACCOUNT_SID`, `TWILIO_AUTH_TOKEN`, `TWILIO_FROM`) e implementare `send`. AlphaMenu invia SMS tramite SIM di un dispositivo Android del negozio: non riusato qui. |
+
+**Scheduler**: worker interno avviato da `src/instrumentation.ts` (primo giro dopo 30 s, poi ogni 2 min); nessuna infrastruttura aggiuntiva su Railway. Ogni ciclo prende `pg_try_advisory_lock` di sessione: con più istanze ne lavora una sola, le altre saltano il giro. Resta disponibile `POST /api/internal/reminders` (Bearer `CRON_SECRET`) per un eventuale Railway Cron di riserva: stesso lock, nessun doppio invio. `REMINDER_WORKER_DISABLED=1` spegne il worker interno.
+
+**Idempotenza e regole** (`src/lib/reminders/schedule.ts`, logica pura testata):
+- `reminder_log` con indice unico `(appointment_id, kind, channel, appointment_starts_at)`: l'invio è "prenotato" con `INSERT … ON CONFLICT` prima di chiamare il provider. Uno spostamento cambia `starts_at` e genera un nuovo promemoria. Un esito negativo certo (HTTP non 2xx) viene ritentato fino a 3 volte; un errore di rete (esito incerto) diventa `ERROR` e non viene ritentato.
+- Solo stati BOOKED/CONFIRMED e appuntamenti futuri; mai CANCELLED/NO_SHOW/COMPLETED/ARRIVED.
+- Non si invia se l'appuntamento è stato creato dopo l'istante del promemoria, né oltre 6 h (principale) / 45 min (breve) di ritardo (server fermo).
+- Clienti senza recapito per il canale vengono saltati (es. clienti DEMO senza email). Disiscrizione per cliente/attività in `customer_relations.reminders_opt_out_at`.
+- Stato dei promemoria visibile nel dettaglio appuntamento (`/app/lavoro/appuntamenti/[id]`) e nella pagina impostazioni (ultimi 15).
+- Postazione: nessuna modifica; le impostazioni non sono sincronizzate.
+
+**Cambio di comportamento**: prima esisteva un worker che inviava a tutti, senza opt-in, email + push + WhatsApp circa 24 h prima (`reminder_sent_at`). Ora tutto è sotto l'interruttore del titolare: dopo il deploy nessun salone riceve promemoria finché non li attiva.

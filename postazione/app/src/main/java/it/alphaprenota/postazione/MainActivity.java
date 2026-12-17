@@ -452,12 +452,17 @@ public class MainActivity extends Activity {
         List<String[]> out = new ArrayList<>();
         boolean admin = engine.isAdmin();
         if (engine.can("agenda.view")) { out.add(new String[]{"home", "Oggi"}); out.add(new String[]{"agenda", "Agenda"}); }
+        if (engine.can("agenda.view")) {
+            int n = engine.list("rescheduleRequests").length() + engine.list("waitlist").length();
+            out.add(new String[]{"richieste", n > 0 ? "Richieste (" + n + ")" : "Richieste"});
+        }
         if (engine.can("cassa.incassa")) out.add(new String[]{"sospesi", "Sospesi"});
         if (engine.can("clienti.view")) out.add(new String[]{"clienti", "Clienti"});
         if (engine.can("agenda.view") || admin) out.add(new String[]{"staff", "Staff"});
         if (admin) out.add(new String[]{"servizi", "Servizi"});
         if (engine.can("magazzino")) out.add(new String[]{"magazzino", "Magazzino"});
         if (admin) out.add(new String[]{"fidelity", "Fidelity"});
+        if (admin) out.add(new String[]{"promemoria", "Promemoria"});
         if (engine.can("report.view")) out.add(new String[]{"report", "Report"});
         if (engine.can("chiusure")) out.add(new String[]{"chiusura", "Chiusura"});
         if (engine.can("cassa.fiscale") || admin) out.add(new String[]{"fiscale", "Fiscale"});
@@ -566,6 +571,8 @@ public class MainActivity extends Activity {
             case "servizi": if (engine.isAdmin()) { ServicesScreen.show(this); return; } break;
             case "magazzino": if (engine.can("magazzino")) { InventoryScreen.show(this); return; } break;
             case "fidelity": if (engine.isAdmin()) { FidelityScreen.show(this); return; } break;
+            case "promemoria": if (engine.isAdmin()) { RemindersScreen.show(this); return; } break;
+            case "richieste": if (engine.can("agenda.view")) { RequestsScreen.page(this); return; } break;
             case "report": if (engine.can("report.view")) { ReportScreen.show(this); return; } break;
             case "chiusura": if (engine.can("chiusure")) { ClosingScreen.show(this); return; } break;
             case "fiscale": if (engine.can("cassa.fiscale") || engine.isAdmin()) { fiscaleTab(); return; } break;

@@ -18,7 +18,7 @@ echo "sdk.dir=/opt/android-sdk" > local.properties   # non versionato
 POSTAZIONE_IT_URL=http://localhost:3178 POSTAZIONE_IT_DB=postgresql://beauty@localhost:5432/beauty ./gradlew testDebugUnitTest
 ```
 
-Versione 0.3.0 (versionCode 3): API postazione v3. I test girano senza emulatore (Robolectric 4.14, SDK 34):
+Versione 0.5.0 (versionCode 7): API postazione v4. I test girano senza emulatore (Robolectric 4.14, SDK 34):
 `SecureStore` ha un'implementazione sostituibile (`SecureStore.impl`), nei test `FakeSealer` sostituisce l'Android Keystore.
 Le dipendenze Maven Central sono scaricate anche dal mirror Google (`settings.gradle`) perché repo.maven.apache.org
 risponde 429 dalla rete di build.

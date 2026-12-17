@@ -355,6 +355,30 @@ public final class LocalApply {
             case "appointment.series.cancel":
                 removeById(arr(snap, "serviceOccurrences"), d.getString("occurrenceId"));
                 break;
+            // ---- v4 ----
+            case "appointment.note": {
+                JSONObject a = appt(snap, d);
+                String note = d.optString("note").trim();
+                if (a != null && !note.isEmpty()) {
+                    String prev = a.isNull("notes") ? "" : a.optString("notes");
+                    a.put("notes", result != null && result.has("notes") ? result.optString("notes") : prev.isEmpty() ? note : prev + "\n" + note);
+                    bump(a);
+                }
+                break;
+            }
+            case "customer.reminders": {
+                JSONObject c = find(arr(snap, "customers"), d.getString("customerId"));
+                if (c != null) c.put("remindersOptOut", d.getBoolean("optOut"));
+                break;
+            }
+            case "reminders.settings": {
+                JSONObject r = snap.optJSONObject("reminders");
+                if (r == null) { r = new JSONObject(); snap.put("reminders", r); }
+                JSONObject s = new JSONObject(d.toString());
+                s.getJSONObject("channels").put("SMS", false);
+                r.put("settings", s);
+                break;
+            }
             // ---- v3 ----
             case "fidelity.settings": {
                 JSONObject f = fidelity(snap);

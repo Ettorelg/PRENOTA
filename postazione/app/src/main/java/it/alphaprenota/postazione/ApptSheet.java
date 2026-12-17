@@ -80,7 +80,8 @@ final class ApptSheet {
         box.addView(m.row("Totale", Money.fmt(a.optString("total"))));
         box.addView(m.row("Pagato", Money.fmt(a.optString("amountPaid"))));
         if (!a.optString("notes").isEmpty()) box.addView(m.row("Note", a.optString("notes")));
-        if (!a.optString("source").isEmpty()) box.addView(m.row("Origine", a.optString("source")));
+        if (!a.optString("source").isEmpty()) box.addView(m.row("Origine", Labels.source(a.optString("source"))));
+        reminders(m, box, a);
         String phone = a.optString("customerPhone");
         LinearLayout tools = hbox(m);
         if (!phone.isEmpty()) {
@@ -116,6 +117,7 @@ final class ApptSheet {
         if (edit && act) buttons.add(btn(m, "Cambia servizio", () -> { d.dismiss(); changeService(m, id); }));
         if (edit && act) buttons.add(btn(m, "+ Aggiuntivo", () -> { d.dismiss(); addExtra(m, id); }));
         if (edit && productsEditable && e.inventory().optBoolean("enabled")) buttons.add(btn(m, "+ Articolo", () -> { d.dismiss(); addProduct(m, id); }));
+        if (edit) buttons.add(btn(m, "+ Nota", () -> { d.dismiss(); addNote(m, id); }));
         if (cash && !"CANCELLED".equals(status)) buttons.add(btn(m, "Modifica prezzo", () -> { d.dismiss(); editPrice(m, id); }));
         if (cash && !a.optString("customerId").isEmpty() && LocalApply.fidelityRules(e.snapshot()).length() > 0)
             buttons.add(btn(m, "Riscatta premio", () -> { d.dismiss(); CustomerScreens.redeem(m, a.optString("customerId"), id); }));
@@ -414,6 +416,47 @@ final class ApptSheet {
             } catch (Exception ex) { m.toast(ex.getMessage()); }
         });
         sh.box.addView(save, lpm(-1, -2, dp(m, 4)));
+        m.closeButton(sh);
+        sh.dialog.show();
+    }
+
+    /** Stato dei promemoria inviati al cliente (da sync: appointments[].reminders). */
+    static void reminders(MainActivity m, LinearLayout box, JSONObject a) {
+        JSONArray r = a.optJSONArray("reminders");
+        JSONObject cfg = m.engine.snapshot() == null ? null : m.engine.snapshot().optJSONObject("reminders");
+        boolean on = cfg != null && cfg.optJSONObject("settings") != null && cfg.optJSONObject("settings").optBoolean("enabled");
+        JSONObject c = m.engine.find("customers", a.optString("customerId"));
+        boolean optOut = c != null && c.optBoolean("remindersOptOut");
+        if ((r == null || r.length() == 0) && !on) return;
+        StringBuilder sb = new StringBuilder();
+        if (r != null) for (int i = 0; i < r.length(); i++) {
+            JSONObject x = r.optJSONObject(i);
+            if (sb.length() > 0) sb.append("\n");
+            sb.append(Labels.channel(x.optString("channel"))).append("SHORT".equals(x.optString("kind")) ? " (breve)" : "").append(": ")
+              .append(Labels.reminderStatus(x.optString("status")));
+            String at = x.optString("at");
+            if (!at.isEmpty() && !x.isNull("at")) sb.append(" · ").append(m.fmtDayTime(at));
+            if (!x.isNull("detail") && !x.optString("detail").isEmpty() && !"SENT".equals(x.optString("status"))) sb.append(" · ").append(x.optString("detail"));
+        }
+        if (sb.length() == 0) sb.append(optOut ? "Disattivati dal cliente" : "Non ancora inviati");
+        else if (optOut) sb.append("\nIl cliente ha disattivato i promemoria");
+        box.addView(m.row("Promemoria", sb.toString()));
+    }
+
+    static void addNote(MainActivity m, String id) {
+        MainActivity.Sheet sh = m.newSheet("Aggiungi nota");
+        sh.box.addView(text(m, "La nota viene aggiunta in coda a quelle esistenti (max 500 caratteri).", 14, MUTED, false));
+        android.widget.EditText note = m.field(sh.box, "Nota", "", MainActivity.T_TEXT | android.text.InputType.TYPE_TEXT_FLAG_MULTI_LINE);
+        note.setMinLines(2);
+        note.setFilters(new android.text.InputFilter[]{new android.text.InputFilter.LengthFilter(500)});
+        Button save = primary(m, "Salva nota");
+        save.setOnClickListener(v -> {
+            String t = note.getText().toString().trim();
+            if (t.isEmpty()) { note.setError("Scrivi la nota"); return; }
+            try { if (m.enqueue("appointment.note", new JSONObject().put("appointmentId", id).put("note", t), "Nota salvata")) { sh.dialog.dismiss(); show(m, id); } }
+            catch (Exception ex) { m.toast(ex.getMessage()); }
+        });
+        sh.box.addView(save, lpm(-1, -2, dp(m, 8)));
         m.closeButton(sh);
         sh.dialog.show();
     }

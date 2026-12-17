@@ -85,7 +85,7 @@ public class PortraitPhoneTest extends UiSmokeTest {
 
     @Test public void screenshots() throws Exception {
         String dir = System.getProperty("postazione.screenshots", System.getenv("POSTAZIONE_SCREENSHOTS"));
-        for (String s : new String[]{"home", "agenda", "sospesi", "clienti", "staff", "servizi", "magazzino", "fidelity", "report", "chiusura", "fiscale"}) {
+        for (String s : new String[]{"home", "agenda", "sospesi", "clienti", "staff", "servizi", "magazzino", "fidelity", "promemoria", "richieste", "report", "chiusura", "fiscale"}) {
             nav(s);
             if ("report".equals(s)) {
                 LinearLayout out = (LinearLayout) ((LinearLayout) ((android.widget.ScrollView) m.content.getChildAt(0)).getChildAt(0)).getChildAt(1);
@@ -107,6 +107,7 @@ public class PortraitPhoneTest extends UiSmokeTest {
         sheetShot(dir, "sheet-appointment", () -> m.appointmentSheet("a1"));
         sheetShot(dir, "sheet-customer", () -> CustomerScreens.detail(m, "c1"));
         sheetShot(dir, "sheet-requests", () -> RequestsScreen.show(m));
+        sheetShot(dir, "sheet-note", () -> ApptSheet.addNote(m, "a1"));
     }
 
     static android.widget.Button button(View v, String label) {

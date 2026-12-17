@@ -53,11 +53,13 @@ public class UiSmokeTest {
                 "absences", new JSONArray().put(j("id", "ab1", "staffId", "t2", "startsAt", at(today, 9, 0), "endsAt", at(today.plusDays(1), 0, 0), "reason", "Ferie")),
                 "serviceOccurrences", new JSONArray().put(j("id", "o1", "serviceId", "s2", "staffId", "t1", "startsAt", at(today.plusDays(2), 18, 0), "endsAt", at(today.plusDays(2), 19, 0), "capacity", 8)),
                 "operators", new JSONArray().put(j("id", "op1", "name", "Titolare", "pinSalt", "AAAA", "pinHash", "AAAA", "iterations", 210000, "permissions", perms, "admin", true)),
-                "customers", new JSONArray().put(j("id", "c1", "name", "Anna Rossi", "phone", "3331234567", "email", "anna@example.test", "points", 12, "notes", "")),
+                "customers", new JSONArray().put(j("id", "c1", "name", "Anna Rossi", "phone", "3331234567", "email", "anna@example.test", "points", 12, "notes", "", "remindersOptOut", false)),
                 "appointments", new JSONArray()
                         .put(j("id", "a1", "staffId", "t1", "serviceId", "s1", "serviceName", "Piega", "customerId", "c1", "customerName", "Anna Rossi", "customerPhone", "3331234567",
                                 "startsAt", at(today, 23, 0), "endsAt", at(today, 23, 30), "status", "BOOKED", "price", "20.00", "total", "33.00", "amountPaid", "0.00", "paymentStatus", "UNPAID",
-                                "notes", "", "source", "ONLINE", "version", 2, "durationMinutes", 30,
+                                "notes", "", "source", "PUBLIC", "version", 2, "durationMinutes", 30,
+                                "reminders", new JSONArray().put(j("kind", "MAIN", "channel", "EMAIL", "status", "SENT", "detail", JSONObject.NULL, "at", Instant.now().minusSeconds(3600).toString()))
+                                        .put(j("kind", "MAIN", "channel", "WHATSAPP", "status", "FAILED", "detail", "Numero non valido", "at", Instant.now().minusSeconds(3500).toString())),
                                 "extras", new JSONArray().put(j("id", "x1", "serviceId", "s2", "serviceName", "Maschera", "durationMinutes", 0, "price", "10.00")),
                                 "products", new JSONArray().put(j("id", "l1", "productId", "p1", "description", "Shampoo", "quantity", 1, "unitPrice", "3.00"))))
                         .put(j("id", "a2", "staffId", "t1", "serviceId", "s1", "serviceName", "Piega", "customerId", "c1", "customerName", "Anna Rossi", "customerPhone", "",
@@ -76,6 +78,8 @@ public class UiSmokeTest {
                 "fidelity", j("settings", JSONObject.NULL, "rules", new JSONArray().put(j("id", "rule1", "points", 10, "type", "DISCOUNT_EUR", "value", 500, "serviceId", JSONObject.NULL)),
                         "promotions", new JSONArray().put(j("id", "pr1", "serviceId", "s1", "discountPercent", 20, "startsAt", at(today, 0, 0), "endsAt", at(today.plusDays(7), 23, 59))),
                         "broadcasts", new JSONArray().put(j("id", "b1", "promotionId", "pr1", "status", "PARTIAL", "recipients", 10, "sent", 8, "failed", 2, "sentAt", Instant.now().toString(), "createdAt", Instant.now().toString()))),
+                "reminders", j("settings", j("enabled", false, "mode", "HOURS_BEFORE", "hoursBefore", 24, "dayBeforeTime", "18:00", "shortEnabled", false, "shortHoursBefore", 2,
+                        "channels", j("EMAIL", true, "PUSH", true, "WHATSAPP", false, "SMS", false)), "available", j("EMAIL", true, "PUSH", false, "WHATSAPP", true, "SMS", false)),
                 "fiscal", j("model", JSONObject.NULL, "host", "", "port", 80, "vatCode", "1", "verified", false));
     }
 
@@ -124,7 +128,7 @@ public class UiSmokeTest {
 
     @Test public void navigatesAllSectionsAndSheets() {
         assertEquals("main", m.screen);
-        for (String s : new String[]{"home", "agenda", "sospesi", "clienti", "staff", "servizi", "magazzino", "fidelity", "report", "chiusura", "fiscale"}) nav(s);
+        for (String s : new String[]{"home", "agenda", "sospesi", "clienti", "staff", "servizi", "magazzino", "fidelity", "promemoria", "richieste", "report", "chiusura", "fiscale"}) nav(s);
         nav("agenda");
         View view = m.getWindow().getDecorView().findViewWithTag("agenda-view");
         assertTrue(view.performClick()); idle(); assertEquals("week", m.agendaView);
@@ -136,6 +140,7 @@ public class UiSmokeTest {
         dialog(() -> ApptSheet.addExtra(m, "a1"));
         dialog(() -> ApptSheet.addProduct(m, "a1"));
         dialog(() -> ApptSheet.editPrice(m, "a1"));
+        dialog(() -> ApptSheet.addNote(m, "a1"));
         dialog(() -> m.newAppointment("t1", null));
         dialog(() -> m.incassa("a2"));
         dialog(() -> RequestsScreen.show(m));
@@ -222,9 +227,42 @@ public class UiSmokeTest {
         idle();
         java.util.List<String> ids = new java.util.ArrayList<>();
         for (String[] s : m.sections()) ids.add(s[0]);
-        assertEquals(java.util.Arrays.asList("home", "agenda", "sospesi", "staff"), ids);
+        assertEquals(java.util.Arrays.asList("home", "agenda", "richieste", "sospesi", "staff"), ids);
         assertNull(m.getWindow().getDecorView().findViewWithTag("nav:report"));
         assertNull(m.getWindow().getDecorView().findViewWithTag("nav:clienti"));
+    }
+
+    @Test public void remindersSettingsNoteAndOptOutAreQueued() throws Exception {
+        nav("promemoria");
+        View enabled = m.getWindow().getDecorView().findViewWithTag("rem-enabled");
+        assertNotNull(enabled);
+        android.widget.CheckBox push = m.getWindow().getDecorView().findViewWithTag("rem-ch:PUSH");
+        assertFalse("canale non disponibile disabilitato", push.isEnabled());
+        ((android.widget.CheckBox) enabled).setChecked(true);
+        ((android.widget.CheckBox) m.getWindow().getDecorView().findViewWithTag("rem-ch:WHATSAPP")).setChecked(true);
+        assertTrue(m.getWindow().getDecorView().findViewWithTag("rem-save").performClick());
+        idle();
+        assertEquals(1, engine.pendingOps());
+        JSONObject st = engine.snapshot().getJSONObject("reminders").getJSONObject("settings");
+        assertTrue(st.getBoolean("enabled"));
+        assertTrue(st.getJSONObject("channels").getBoolean("WHATSAPP"));
+        assertTrue("scelta salvata conservata su canale non disponibile", st.getJSONObject("channels").getBoolean("PUSH"));
+        // nota appuntamento
+        assertTrue(m.enqueue("appointment.note", j("appointmentId", "a1", "note", "Allergia ammoniaca"), null));
+        assertEquals("Allergia ammoniaca", engine.find("appointments", "a1").getString("notes"));
+        assertTrue(m.enqueue("appointment.note", j("appointmentId", "a1", "note", "Porta il colore"), null));
+        assertEquals("Allergia ammoniaca\nPorta il colore", engine.find("appointments", "a1").getString("notes"));
+        // disattivazione promemoria dalla scheda cliente
+        CustomerScreens.detail(m, "c1"); idle();
+        android.widget.Switch sw = null;
+        for (android.app.Dialog d : m.dialogs) { View v = d.getWindow().getDecorView().findViewWithTag("reminders-optin"); if (v != null) sw = (android.widget.Switch) v; }
+        assertNotNull(sw);
+        assertTrue(sw.isChecked());
+        sw.setChecked(false);
+        idle();
+        assertTrue(engine.find("customers", "c1").getBoolean("remindersOptOut"));
+        assertEquals(4, engine.pendingOps());
+        m.closeDialogs(); idle();
     }
 
     @Test public void lockReturnsToOperatorGrid() {

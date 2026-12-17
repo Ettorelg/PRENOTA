@@ -1,4 +1,4 @@
-# API postazione (v3)
+# API postazione (v4)
 
 v3 estende v2 (che estende v1) senza rompere nulla: tutti i campi e le operazioni precedenti restano validi. Le aggiunte sono marcate **(v2)** / **(v3)**.
 
@@ -35,7 +35,7 @@ Tutte le altre chiamate: `Authorization: Bearer <deviceId>.<credential>`. 401 = 
 ```json
 {
   "serverTime": "...",
-  "apiVersion": 3,
+  "apiVersion": 4,                                                                                     // 4: aggiunte compatibili (promemoria, note)
   "business": { "id", "name", "slug", "timezone", "address", "phone", "bookingUrl": "https://prenota.alphasystemsrl.it/s/<slug>" }, // bookingUrl v3
   "services": [{ "id", "name", "durationMinutes", "price", "category", "active",
                  "categoryId", "description", "repeatPrice": "15.00"|null, "repeatPriceEnabled", "repeatDurationMinutes": 45|null,
@@ -49,11 +49,12 @@ Tutte le altre chiamate: `Authorization: Bearer <deviceId>.<credential>`. 401 = 
   "serviceOccurrences": [{ "id", "serviceId", "staffId", "startsAt", "endsAt", "capacity" }],         // v2 sessioni attive, da ieri a +60 giorni
   "operators": [{ "id", "name", "pinSalt": "<base64>", "pinHash": "<base64>", "iterations": 210000, "permissions": ["agenda.view", ...], "admin": false,
                   "staffId": "<staffId>"|null }],                                                     // staffId v3: membro dello staff collegato
-  "customers": [{ "id", "name", "phone", "email", "points", "notes" }],
+  "customers": [{ "id", "name", "phone", "email", "points", "notes", "remindersOptOut": false }],   // remindersOptOut v4
   "appointments": [{ "id", "staffId", "serviceId", "serviceName", "customerId", "customerName", "customerPhone", "startsAt", "endsAt", "status", "price", "total", "amountPaid", "paymentStatus", "notes", "source",
                      "version": 3, "updatedAt": "...", "durationMinutes": 45,
                      "extras": [{ "id", "serviceId", "serviceName", "durationMinutes", "price" }],
-                     "products": [{ "id", "productId": "<uuid>"|null, "description", "quantity", "unitPrice" }] }],
+                     "products": [{ "id", "productId": "<uuid>"|null, "description", "quantity", "unitPrice" }],
+                     "reminders": [{ "kind": "MAIN"|"SHORT", "channel": "EMAIL"|"PUSH"|"WHATSAPP"|"SMS", "status": "SENT"|"FAILED"|"ERROR"|"SENDING", "detail"|null, "at" }] }], // v4: promemoria per l'orario attuale
   "rescheduleRequests": [{ "id", "appointmentId", "proposedStaffId", "proposedStartsAt", "proposedEndsAt", "proposerType": "CUSTOMER"|"STAFF", "expiresAt", "createdAt" }], // v2 solo PENDING
   "waitlist": [{ "id", "serviceId", "staffId", "customerId", "customerName", "email", "phone", "startsAt", "requestedDay", "anyStaff", "status": "WAITING"|"OFFERED", "offerExpiresAt", "createdAt" }], // v2
   "inventory": { "enabled": true, "categories": [{ "id", "name" }], "products": [{ "id", "categoryId", "name", "sku", "salePrice", "stock", "minimumStock" }], // v2
@@ -65,6 +66,9 @@ Tutte le altre chiamate: `Authorization: Bearer <deviceId>.<credential>`. 401 = 
                 "rules": [{ "id", "points", "type", "value", "serviceId" }],
                 "promotions": [{ "id", "serviceId", "discountPercent", "startsAt", "endsAt" }],            // v2 (attive o future)
                 "broadcasts": [{ "id", "promotionId", "status": "SENDING"|"SENT"|"PARTIAL"|"FAILED", "recipients", "sent", "failed", "sentAt", "createdAt" }] }, // v3 ultimi 20 invii
+  "reminders": { "settings": { "enabled": false, "mode": "HOURS_BEFORE"|"DAY_BEFORE_AT", "hoursBefore": 3-72, "dayBeforeTime": "HH:MM", "shortEnabled", "shortHoursBefore": 1-6,
+                               "channels": { "EMAIL", "PUSH", "WHATSAPP", "SMS" } },                 // v4; nessuna riga salvata = spenti
+                 "available": { "EMAIL": true, "PUSH": false, "WHATSAPP": false, "SMS": false } },     // v4 canali configurati sul server
   "fiscal": { "model": "AXON_DADO" | "AXON_DCR13" | null, "host": "192.168.1.50", "port": 80, "vatCode": "1", "verified": false,
               "closings": [{ "id", "deviceId", "outcome": "DONE"|"UNCERTAIN"|"FAILED", "zNumber"|null, "closingDate": "YYYY-MM-DD", "total", "receiptsCount", "createdAt" }] } // aggiunta compatibile: ultime 10 chiusure Z
 }
@@ -101,7 +105,7 @@ Risposta: `{ "results": [{ "id", "ok": true, "result"?: {...} } | { "id", "ok": 
 |---|---|---|---|
 | `appointment.status` (v1) | `{ appointmentId, status: CONFIRMED\|ARRIVED\|COMPLETED\|NO_SHOW\|CANCELLED }` | – | Macchina a stati: BOOKED→CONFIRMED/ARRIVED/COMPLETED/CANCELLED/NO_SHOW, CONFIRMED→ARRIVED/…, ARRIVED→COMPLETED/CANCELLED/NO_SHOW; stato uguale = nessun effetto; altrimenti "Passaggio di stato non consentito (A → B).". COMPLETED: **non** segna mai pagato (UNPAID, o PARTIALLY_PAID/PAID se già incassato) e accredita i punti Fidelity sul prezzo del servizio. CANCELLED: storna il premio Fidelity collegato e offre lo slot alla lista d'attesa. |
 | `appointment.create` (v1) | `{ appointmentId, staffId, serviceId, startsAt, durationMinutes?, customerId?, customer?: { name, phone?, email? }, notes? }` | `{ appointmentId, customerId }` | Cliente: per `customerId`, altrimenti cerca per email o telefono (solo cifre) e se non trovato lo crea. Prezzo/durata "ripetizione" se il cliente ha già completato il servizio; `durationMinutes` (5–480) sovrascrive la durata. Non richiede abilitazione operatore↔servizio né orario futuro (walk-in). Rifiuto se sovrapposto: "Lo slot non è più disponibile per la durata prevista.". Email di conferma se il cliente ha un'email. |
-| `appointment.reschedule` | `{ appointmentId, startsAt, staffId?, expectedVersion? }` | `{ startsAt, endsAt, staffId }` | Spostamento **diretto** (cliente presente/al telefono). Solo BOOKED/CONFIRMED; operatore abilitato al servizio; futuro; dentro il turno; non in assenza; non sovrapposto ("Fascia non disponibile."); non su slot riservato da un'altra richiesta. Le richieste di spostamento pendenti dell'appuntamento vengono superate. Promemoria re-inviato. |
+| `appointment.reschedule` | `{ appointmentId, startsAt, staffId?, expectedVersion? }` | `{ startsAt, endsAt, staffId }` | Spostamento **diretto** (cliente presente/al telefono). Solo BOOKED/CONFIRMED; operatore abilitato al servizio; futuro; dentro il turno; non in assenza; non sovrapposto ("Fascia non disponibile."); non su slot riservato da un'altra richiesta. Le richieste di spostamento pendenti dell'appuntamento vengono superate. Promemoria re-inviato (se i promemoria sono attivi: il registro è per orario, il nuovo orario genera un nuovo promemoria). |
 | `appointment.service` | `{ appointmentId, serviceId, durationMinutes? }` | `{ price, durationMinutes, endsAt }` | Solo appuntamenti attivi. Ricalcola prezzo/durata (anche ripetizione); nessun controllo orario (come in dashboard). |
 | `appointment.extra.add` | `{ appointmentId, extraId?, serviceId, durationMinutes: 0-480, price }` | `{ extraId }` | Servizio aggiuntivo abilitato all'operatore. `durationMinutes` 0 = in parallelo; altrimenti allunga la fine e rifiuta se tocca l'appuntamento successivo. |
 | `appointment.extra.remove` | `{ extraId }` | – | Solo appuntamenti attivi; accorcia la durata. |
@@ -113,6 +117,7 @@ Risposta: `{ "results": [{ "id", "ok": true, "result"?: {...} } | { "id", "ok": 
 | `reschedule.approve` | `{ requestId }` | `{ alreadyAccepted }` | Solo richieste del cliente (`proposerType` CUSTOMER) PENDING; già approvata = ok. Ricontrolla turno, assenze e conflitti; se scaduta viene riaperta per 5 minuti. |
 | `reschedule.reject` | `{ requestId }` | – | Solo richieste CUSTOMER PENDING ("La richiesta è già stata gestita."). |
 | `waitlist.remove` | `{ entryId }` | – | Stato REMOVED (id inesistente = nessun effetto). |
+| `appointment.note` (v4) | `{ appointmentId, note: 1-500 caratteri }` | `{ notes }` | Aggiunge la nota in coda alle note esistenti (come "Aggiungi nota" di `/app/lavoro`), evento NOTE_ADDED. Operatore collegato allo staff: solo i propri appuntamenti. |
 | `staff.absence.add` | `{ absenceId?, staffId, startsAt, endsAt, reason?, force?: false }` | `{ absenceId, conflicts: [...] }` | Con appuntamenti attivi sovrapposti e `force` false → rifiuto "Sono presenti appuntamenti sovrapposti..." con `result: { conflicts: [{ appointmentId, customerName, serviceName, startsAt, notified }] }`; con `force: true` registra l'assenza e avvisa via email i clienti coinvolti. |
 
 ### Cassa
@@ -130,6 +135,7 @@ Risposta: `{ "results": [{ "id", "ok": true, "result"?: {...} } | { "id", "ok": 
 | type | data | result | note |
 |---|---|---|---|
 | `customer.update` | `{ customerId, name?, phone?, email?, notes? }` | – | Solo i campi presenti; `null`/`""` svuota phone/email/notes. Email salvata minuscola. |
+| `customer.reminders` (v4) | `{ customerId, optOut: boolean }` | `{ optOut }` | Disattiva (`true`) o riattiva i promemoria automatici per il cliente (stesso campo del link "non ricevere più promemoria"). |
 | `customer.merge` | `{ customerId }` | `{ merged: [ids] }` | Unisce nel cliente i duplicati con stessa email o stesso telefono (appuntamenti, riscatti, punti sommati). Rifiuto se il cliente non ha email né telefono. |
 
 ### Magazzino (`magazzino`, modulo magazzino attivo)
@@ -155,6 +161,12 @@ Risposta: `{ "results": [{ "id", "ok": true, "result"?: {...} } | { "id", "ok": 
 | `staff.delete` | `{ staffId }` | `{ deactivated }` | Con storico appuntamenti viene disattivato, altrimenti eliminato; turni/assenze/abilitazioni rimossi. |
 | `staff.service.assign` / `staff.service.remove` | `{ staffId, serviceId }` | – | |
 | `hours.set` | `{ staffId, weekday: 0-6 (0 = domenica), shifts: [{ start: "09:00", end: "13:00" }] }` | – | Sostituisce i turni del giorno: 0 (giorno libero), 1 o 2 turni non sovrapposti. |
+
+### Promemoria clienti (v4, solo operatori `admin`)
+
+| type | data | result | note |
+|---|---|---|---|
+| `reminders.settings` | `{ enabled, mode: HOURS_BEFORE\|DAY_BEFORE_AT, hoursBefore: 3-72, dayBeforeTime: "HH:MM", shortEnabled, shortHoursBefore: 1-6, channels: { EMAIL, PUSH, WHATSAPP } }` | impostazioni salvate | Come `/app/settings/promemoria` (SMS sempre spento). I promemoria partono spenti per tutte le attività finché non vengono attivati qui o in dashboard. |
 
 ### Fidelity (v3, solo operatori `admin`)
 
