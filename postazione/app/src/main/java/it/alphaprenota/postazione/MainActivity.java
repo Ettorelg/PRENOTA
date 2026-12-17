@@ -1362,7 +1362,8 @@ public class MainActivity extends Activity {
                 card(this, r);
                 LinearLayout info = vbox(this);
                 info.addView(text(this, c.optString("name"), 17, TEXT, true));
-                info.addView(text(this, c.optString("phone") + (c.optString("email").isEmpty() ? "" : " · " + c.optString("email")), 14, MUTED, false));
+                String contact = c.optString("phone") + (c.optString("phone").isEmpty() || c.optString("email").isEmpty() ? "" : " · ") + c.optString("email");
+                if (!contact.isEmpty()) info.addView(text(this, contact, 14, MUTED, false));
                 r.addView(info, weight(1));
                 r.addView(text(this, c.optInt("points") + " pt", 15, BRAND, true));
                 r.setOnClickListener(v -> customerSheet(c));
