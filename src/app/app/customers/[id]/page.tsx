@@ -46,7 +46,7 @@ export default async function CustomerPage({ params }: { params: Promise<{ id: s
   ]);
   const alert = extra?.alert ?? null;
   const techGroups = [...types, ...[...new Set(tech.map(e => e.type))].filter(t => !types.includes(t))];
-  const now = Date.now();
+  const now = new Date().getTime();
   const names = new Map(catalog.map((service) => [service.id, service.name]));
   const done = history.filter((appointment) => appointment.status === "COMPLETED");
   const spent = done.reduce((total, appointment) => total + Number(appointment.price), 0);
