@@ -53,6 +53,7 @@ final class ApptSheet {
         if (a.optBoolean("local")) { badges.addView(gap(m, 6)); badges.addView(badge(m, "Da sincronizzare", 0xFFE0A100)); }
         LinearLayout.LayoutParams bp = lp(-2, -2); bp.topMargin = dp(m, 6);
         box.addView(badges, bp);
+        final int payIndex = box.getChildCount(); // "Incassa" subito sotto il nome: visibile senza scorrere anche in orizzontale
         box.addView(m.row("Servizio", a.optString("serviceName")));
         JSONObject staff = e.find("staff", a.optString("staffId"));
         box.addView(m.row("Collaboratore", staff == null ? "" : staff.optString("name")));
@@ -82,68 +83,61 @@ final class ApptSheet {
         if (!a.optString("notes").isEmpty()) box.addView(m.row("Note", a.optString("notes")));
         if (!a.optString("source").isEmpty()) box.addView(m.row("Origine", Labels.source(a.optString("source"))));
         reminders(m, box, a);
-        String phone = a.optString("customerPhone");
-        LinearLayout tools = hbox(m);
-        if (!phone.isEmpty()) {
-            Button call = secondary(m, "📞  " + phone);
-            call.setOnClickListener(v -> { try { m.startActivity(new Intent(Intent.ACTION_DIAL, Uri.parse("tel:" + phone))); } catch (Exception ex) { m.toast("Nessuna app telefono"); } });
-            tools.addView(call, weight(1));
-        }
-        if (e.can("clienti.view") && !a.optString("customerId").isEmpty()) {
-            Button cust = secondary(m, "Scheda cliente");
-            cust.setOnClickListener(v -> { d.dismiss(); CustomerScreens.detail(m, a.optString("customerId")); });
-            tools.addView(gap(m, 6));
-            tools.addView(cust, weight(1));
-        }
-        box.addView(tools, lpm(-1, -2, dp(m, 2)));
-
-        // ---- stati
-        LinearLayout actions = new LinearLayout(m);
-        actions.setOrientation(tablet(m) ? LinearLayout.HORIZONTAL : LinearLayout.VERTICAL);
-        boolean booked = "BOOKED".equals(status) || "PENDING".equals(status);
-        if (edit && booked) actions.addView(m.action("Conferma", BRAND, () -> { m.setStatus(a, "CONFIRMED"); d.dismiss(); }), m.weightOrFull());
-        if (edit && (booked || "CONFIRMED".equals(status))) actions.addView(m.action("Arrivato", 0xFF1E88E5, () -> { m.setStatus(a, "ARRIVED"); d.dismiss(); }), m.weightOrFull());
-        if (edit && (booked || "CONFIRMED".equals(status) || "ARRIVED".equals(status))) actions.addView(m.action("Completa", 0xFF2E7D32, () -> { m.setStatus(a, "COMPLETED"); d.dismiss(); }), m.weightOrFull());
+        // ---- azioni (postazione: niente chiamata; "Incassa" in evidenza, poi stato / modifica / altro)
+        boolean booked = "BOOKED".equals(status) || "PENDING".equals(status), confirmed = "CONFIRMED".equals(status), arrived = "ARRIVED".equals(status);
+        boolean closed = "CANCELLED".equals(status) || "NO_SHOW".equals(status);
         BigDecimal residual = Money.of(a.optString("total")).subtract(Money.of(a.optString("amountPaid")));
-        if (cash && !"CANCELLED".equals(status) && !"NO_SHOW".equals(status) && residual.signum() > 0)
-            actions.addView(m.action("Incassa " + Money.fmt(residual), BRAND, () -> { d.dismiss(); m.incassa(a.optString("id")); }), m.weightOrFull());
-        box.addView(actions, lp(-1, -2));
-
-        // ---- modifiche
-        LinearLayout mods = new LinearLayout(m);
-        mods.setOrientation(LinearLayout.VERTICAL);
-        List<Button> buttons = new ArrayList<>();
-        if (edit && ("BOOKED".equals(status) || "CONFIRMED".equals(status))) buttons.add(btn(m, "Sposta", () -> { d.dismiss(); reschedule(m, id); }));
-        if (edit && act) buttons.add(btn(m, "Cambia servizio", () -> { d.dismiss(); changeService(m, id); }));
-        if (edit && act) buttons.add(btn(m, "+ Aggiuntivo", () -> { d.dismiss(); addExtra(m, id); }));
-        if (edit && productsEditable && e.inventory().optBoolean("enabled")) buttons.add(btn(m, "+ Articolo", () -> { d.dismiss(); addProduct(m, id); }));
-        if (edit) buttons.add(btn(m, "+ Nota", () -> { d.dismiss(); addNote(m, id); }));
-        if (cash && !"CANCELLED".equals(status)) buttons.add(btn(m, "Modifica prezzo", () -> { d.dismiss(); editPrice(m, id); }));
-        if (cash && !a.optString("customerId").isEmpty() && LocalApply.fidelityRules(e.snapshot()).length() > 0)
-            buttons.add(btn(m, "Riscatta premio", () -> { d.dismiss(); CustomerScreens.redeem(m, a.optString("customerId"), id); }));
-        LinearLayout rowBox = null;
-        int perRow = tablet(m) ? 3 : 2;
-        for (int i = 0; i < buttons.size(); i++) {
-            if (i % perRow == 0) { rowBox = hbox(m); mods.addView(rowBox, lp(-1, -2)); }
-            LinearLayout.LayoutParams p = weight(1); p.setMargins(dp(m, 3), dp(m, 6), dp(m, 3), 0);
-            rowBox.addView(buttons.get(i), p);
+        if (cash && !closed && residual.signum() > 0) {
+            Button pay = button(m, "Incassa " + Money.fmt(residual), ACCENT, WHITE);
+            pay.setTag("appt-incassa");
+            pay.setTextSize(20);
+            pay.setTypeface(android.graphics.Typeface.DEFAULT_BOLD);
+            pay.setMinHeight(dp(m, 64)); pay.setMinimumHeight(dp(m, 64));
+            pay.setOnClickListener(v -> { d.dismiss(); m.incassa(a.optString("id")); });
+            LinearLayout.LayoutParams pp = lp(-1, -2); pp.setMargins(0, dp(m, 10), 0, dp(m, 4));
+            box.addView(pay, payIndex, pp);
+        } else if (cash && "PAID".equals(a.optString("paymentStatus"))) {
+            TextView paid = text(m, "Pagato per intero", 16, ACCENT, true);
+            paid.setPadding(0, dp(m, 10), 0, dp(m, 4));
+            box.addView(paid, payIndex);
         }
-        if (rowBox != null) for (int i = buttons.size() % perRow; i > 0 && i < perRow; i++) rowBox.addView(new View(m), weight(1));
-        box.addView(mods, lp(-1, -2));
 
-        LinearLayout danger = hbox(m);
-        if (edit && (booked || "CONFIRMED".equals(status))) {
-            Button ns = secondary(m, "Non presentato");
+        List<Button> state = new ArrayList<>();
+        if (edit && booked) state.add(tagged(m.action("Conferma", BRAND, () -> { m.setStatus(a, "CONFIRMED"); d.dismiss(); }), "appt-confirm"));
+        if (edit && (booked || confirmed)) state.add(tagged(m.action("Arrivato", 0xFF1E88E5, () -> { m.setStatus(a, "ARRIVED"); d.dismiss(); }), "appt-arrived"));
+        if (edit && (booked || confirmed || arrived)) state.add(tagged(m.action("Completato", 0xFF2E7D32, () -> { m.setStatus(a, "COMPLETED"); d.dismiss(); }), "appt-complete"));
+        group(m, box, "Stato", state);
+
+        List<Button> mods = new ArrayList<>();
+        if (edit && (booked || confirmed)) mods.add(tagged(btn(m, "Sposta", () -> { d.dismiss(); reschedule(m, id); }), "appt-move"));
+        if (edit && act) mods.add(tagged(btn(m, "Cambia servizio", () -> { d.dismiss(); changeService(m, id); }), "appt-service"));
+        if (edit && act) mods.add(tagged(btn(m, "+ Aggiuntivo", () -> { d.dismiss(); addExtra(m, id); }), "appt-extra"));
+        if (edit && productsEditable && e.inventory().optBoolean("enabled")) mods.add(tagged(btn(m, "+ Articolo", () -> { d.dismiss(); addProduct(m, id); }), "appt-product"));
+        if (cash && !closed) mods.add(tagged(btn(m, "Modifica prezzo", () -> { d.dismiss(); editPrice(m, id); }), "appt-price"));
+        if (edit) mods.add(tagged(btn(m, "+ Nota", () -> { d.dismiss(); addNote(m, id); }), "appt-note"));
+        group(m, box, "Modifica", mods);
+
+        List<Button> other = new ArrayList<>();
+        if (e.can("clienti.view") && !a.optString("customerId").isEmpty())
+            other.add(tagged(btn(m, "Scheda cliente", () -> { d.dismiss(); CustomerScreens.detail(m, a.optString("customerId")); }), "appt-customer"));
+        if (cash && !closed && !a.optString("customerId").isEmpty() && LocalApply.fidelityRules(e.snapshot()).length() > 0)
+            other.add(tagged(btn(m, "Riscatta premio", () -> { d.dismiss(); CustomerScreens.redeem(m, a.optString("customerId"), id); }), "appt-redeem"));
+        group(m, box, "Altro", other);
+
+        List<Button> danger = new ArrayList<>();
+        if (edit && (booked || confirmed || arrived)) {
+            Button ns = tagged(button(m, "Non presentato", WHITE, DANGER), "appt-noshow");
             ns.setOnClickListener(v -> m.confirm("Non presentato", "Segnare " + a.optString("customerName") + " come non presentato?", "Conferma", () -> { m.setStatus(a, "NO_SHOW"); d.dismiss(); }));
-            danger.addView(ns, weight(1));
+            danger.add(ns);
         }
         if (edit && act) {
-            Button cancel = button(m, "Annulla appuntamento", WHITE, DANGER);
+            Button cancel = tagged(button(m, "Annulla appuntamento", WHITE, DANGER), "appt-cancel");
             cancel.setOnClickListener(v -> m.confirm("Annulla appuntamento", "Annullare l'appuntamento di " + a.optString("customerName") + "? Lo slot sarà offerto alla lista d'attesa.", "Annulla appuntamento", () -> { m.setStatus(a, "CANCELLED"); d.dismiss(); }));
-            danger.addView(gap(m, 6));
-            danger.addView(cancel, weight(1));
+            danger.add(cancel);
         }
-        box.addView(danger, lpm(-1, -2, dp(m, 3)));
+        if (!danger.isEmpty()) { box.addView(gap(m, 8)); group(m, box, null, danger); }
+        if (!act && !"COMPLETED".equals(status)) box.addView(text(m, "Appuntamento " + Labels.status(status).toLowerCase(Locale.ITALY) + ": nessuna modifica possibile.", 14, MUTED, false));
+        else if (!edit && !cash) box.addView(text(m, "Il tuo operatore non può modificare questo appuntamento.", 14, MUTED, false));
         m.closeButton(sh);
         d.show();
     }
@@ -153,6 +147,24 @@ final class ApptSheet {
         st.setBackground(round(color, dp(m, 12), 0, 0));
         st.setPadding(dp(m, 10), dp(m, 4), dp(m, 10), dp(m, 4));
         return st;
+    }
+
+    static final int ACCENT = 0xFF2E7D32;
+
+    static Button tagged(Button b, String tag) { b.setTag(tag); return b; }
+
+    /** Gruppo di pulsanti con titolo, in griglia (2 colonne su telefono, 3 su tablet). */
+    static void group(MainActivity m, LinearLayout box, String title, List<Button> buttons) {
+        if (buttons.isEmpty()) return;
+        if (title != null) {
+            TextView t = text(m, title.toUpperCase(Locale.ITALY), 12, MUTED, true);
+            t.setPadding(dp(m, 3), dp(m, 12), 0, 0);
+            box.addView(t);
+        }
+        Grid g = new Grid(m, tablet(m) ? 160 : 130, 6, tablet(m) ? 3 : 2);
+        for (Button b : buttons) { b.setSingleLine(false); b.setMaxLines(2); g.addView(b); }
+        LinearLayout.LayoutParams p = lp(-1, -2); p.topMargin = dp(m, 4);
+        box.addView(g, p);
     }
 
     static Button btn(MainActivity m, String label, Runnable r) { Button b = secondary(m, label); b.setOnClickListener(v -> r.run()); return b; }

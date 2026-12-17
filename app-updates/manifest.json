@@ -1,14 +1,14 @@
 {
   "postazione": {
     "packageName": "it.alphasystemsrl.prenota.postazione",
-    "versionCode": 9,
-    "versionName": "0.6.1",
-    "file": "alpha-prenota-postazione-0.6.1.apk",
-    "sha256": "384b24d9992a72de95fdd9b1335726c8e964a3323c1c68d3a343ac713caf6015",
-    "size": 6370179,
-    "notes": "Versione di prova dell'aggiornamento automatico.",
+    "versionCode": 10,
+    "versionName": "0.7.0",
+    "file": "alpha-prenota-postazione-0.7.0.apk",
+    "sha256": "b1b5fee96a4b491a968297430fbc8159668a4105c5a0ca2bf8a7e9639e1c4a91",
+    "size": 6411727,
+    "notes": "Novità 0.7.0: orario sempre visibile nella barra in alto (più alta e leggibile sui tablet); linea dell'ora attuale nell'agenda di oggi; scheda appuntamento riorganizzata con il tasto Incassa in evidenza e senza tasto chiamata; per gli amministratori: configurazione del registratore telematico con Verifica, profilo attività (dati pubblici, logo, copertina e galleria da foto o fotocamera, link e QR della pagina pubblica) e attivazione dei moduli.",
     "minSupportedVersionCode": 0,
-    "publishedAt": "2026-12-17T09:04:34.995Z"
+    "publishedAt": "2026-12-17T09:49:32.716Z"
   },
   "staff": {
     "packageName": "it.alphasystemsrl.prenota",

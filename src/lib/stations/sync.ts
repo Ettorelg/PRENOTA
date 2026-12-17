@@ -1,6 +1,8 @@
 import { sql } from "drizzle-orm";
 import { db } from "@/db/client";
-import { parseModules } from "@/lib/business-settings";
+import { bucketConfigured } from "@/lib/bucket";
+import { BUSINESS_TYPES, OPTIONAL_MODULES, parseModules } from "@/lib/business-settings";
+import { ensureBusinessProfileSchema } from "@/lib/ensure-business-profile-schema";
 import { ensureAdditionalServicesSchema } from "@/lib/ensure-additional-services-schema";
 import { ensureFidelitySchema } from "@/lib/ensure-fidelity-schema";
 import { ensureInventorySchema } from "@/lib/ensure-inventory-schema";
@@ -18,9 +20,9 @@ type Row = Record<string, unknown>;
 
 /** Istantanea completa per la postazione (vedi docs/API_POSTAZIONE.md). */
 export async function stationSnapshot(businessId: string) {
-  await Promise.all([ensureStationSchema(), ensurePaymentSchema(), ensureFidelitySchema(), ensureAdditionalServicesSchema(), ensureInventorySchema(), ensureServicePricingSchema(), ensureRescheduleSchema(), ensureReminderSchema()]);
+  await Promise.all([ensureStationSchema(), ensurePaymentSchema(), ensureFidelitySchema(), ensureAdditionalServicesSchema(), ensureInventorySchema(), ensureServicePricingSchema(), ensureRescheduleSchema(), ensureReminderSchema(), ensureBusinessProfileSchema()]);
   const q = async (query: ReturnType<typeof sql>) => (await db.execute(query)).rows as Row[];
-  const [business] = await q(sql`select id, name, slug, timezone, address, phone, enabled_modules from businesses where id=${businessId}`);
+  const [business] = await q(sql`select id, name, slug, timezone, address, city, postal_code, phone, email, description, website, instagram, logo_key, cover_key, gallery_keys, business_type, enabled_modules from businesses where id=${businessId}`);
   const [services, staff, operators, customers, appointments, fiscal, closings] = await Promise.all([
     q(sql`select s.id, s.name, s.description, s.category_id, s.duration_minutes, s.price, s.repeat_price, s.repeat_price_enabled, s.repeat_duration_minutes, s.online_bookable, s.capacity, s.waitlist_enabled, s.waitlist_confirmation_minutes, s.adds_duration, s.additional_service_mode, s.active, c.name as category,
       coalesce((select json_agg(x.additional_service_id) from service_additional_compatibilities x where x.primary_service_id=s.id), '[]'::json) as compatible_ids from services s left join service_categories c on c.id=s.category_id where s.business_id=${businessId} order by c.name nulls last, s.name`),
@@ -105,7 +107,12 @@ export async function stationSnapshot(businessId: string) {
       reminders: (remindersBy[String(a.id)] ?? []).map(r => ({ kind: r.kind, channel: r.channel, status: r.status, detail: r.detail ?? null, at: iso(r.sent_at ?? r.created_at) })) })),
     // aggiunta compatibile (apiVersion 4): promemoria clienti
     reminders: { settings: reminderSettings, available: reminderChannels },
-    apiVersion: 4,
+    // aggiunte compatibili (apiVersion 5): profilo pubblico, moduli, caricamento immagini
+    profile: business ? { name: business.name, address: business.address ?? null, city: business.city ?? null, postalCode: business.postal_code ?? null, phone: business.phone ?? null, email: business.email ?? null,
+      description: business.description ?? null, website: business.website ?? null, instagram: business.instagram ?? null, logoKey: business.logo_key || null, coverKey: business.cover_key || null,
+      galleryKeys: String(business.gallery_keys ?? "").split(",").map(k => k.trim()).filter(Boolean), mediaUploads: bucketConfigured() } : null,
+    modules: { businessType: business?.business_type ?? "BEAUTY", enabled: parseModules(business?.enabled_modules as string | null), available: OPTIONAL_MODULES, businessTypes: BUSINESS_TYPES },
+    apiVersion: 5,
     fiscal: { model: f?.model ?? null, host: f?.host ?? null, port: f ? Number(f.port) : 80, vatCode: f?.vat_code ?? "1", verified: Boolean(f?.verified),
       // aggiunta compatibile (apiVersion 3): ultime 10 chiusure Z di tutte le postazioni
       closings: closings.map(c => ({ id: c.id, deviceId: c.device_id, outcome: c.outcome, zNumber: c.z_number == null ? null : Number(c.z_number), closingDate: c.closing_date, total: money(c.total), receiptsCount: Number(c.receipts_count), createdAt: iso(c.created_at) })) },

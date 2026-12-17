@@ -200,4 +200,57 @@ public class LocalApplyTest {
         assertTrue(q[4][4]); assertFalse(q[5][5]); assertTrue(q[7][7]);
         assertFalse(q[0][0]);
     }
+
+    @Test public void configurationOperations() throws Exception {
+        snap.put("business", new JSONObject().put("name", "Vecchio").put("address", "x"));
+        LocalApply.apply(snap, "fiscal.settings", new JSONObject().put("model", "AXON_DCR13").put("host", JSONObject.NULL).put("port", 80).put("vatCode", " 3 ").put("verified", true), null);
+        assertEquals("AXON_DCR13", snap.getJSONObject("fiscal").getString("model"));
+        assertEquals("3", snap.getJSONObject("fiscal").getString("vatCode"));
+        assertTrue(snap.getJSONObject("fiscal").getBoolean("verified"));
+        LocalApply.apply(snap, "fiscal.settings", new JSONObject().put("model", JSONObject.NULL).put("port", 80).put("vatCode", "1"), null);
+        assertTrue(snap.getJSONObject("fiscal").isNull("model"));
+
+        LocalApply.apply(snap, "business.modules", new JSONObject().put("modules", new JSONArray().put("STAFF")).put("businessType", "GENERAL"), null);
+        assertFalse(snap.getJSONObject("inventory").getBoolean("enabled"));
+        assertEquals("GENERAL", snap.getJSONObject("modules").getString("businessType"));
+        LocalApply.apply(snap, "business.modules", new JSONObject().put("modules", new JSONArray().put("INVENTORY")), null);
+        assertTrue(snap.getJSONObject("inventory").getBoolean("enabled"));
+        assertEquals("GENERAL", snap.getJSONObject("modules").getString("businessType"));
+
+        LocalApply.apply(snap, "business.profile", new JSONObject().put("name", "Nuovo").put("address", "").put("phone", "0212").put("email", "a@b.it")
+                .put("logoKey", "businesses/b/l.jpg").put("coverKey", JSONObject.NULL).put("galleryKeys", new JSONArray().put("businesses/b/1.jpg")), null);
+        JSONObject p = snap.getJSONObject("profile");
+        assertEquals("Nuovo", p.getString("name"));
+        assertTrue(p.isNull("address"));
+        assertTrue(p.isNull("coverKey"));
+        assertEquals(1, p.getJSONArray("galleryKeys").length());
+        assertEquals("Nuovo", snap.getJSONObject("business").getString("name"));
+        assertEquals("0212", snap.getJSONObject("business").getString("phone"));
+    }
+
+    @Test public void imageSizing() {
+        assertArrayEquals(new int[]{1920, 1440}, ImageTools.fit(4000, 3000, 1920));
+        assertArrayEquals(new int[]{600, 800}, ImageTools.fit(600, 800, 1920));
+        assertArrayEquals(new int[]{600, 800}, ImageTools.fit(1200, 1600, 800));
+        assertEquals(2, ImageTools.sampleSize(4000, 3000, 1920));
+        assertEquals(1, ImageTools.sampleSize(1000, 800, 1920));
+        assertEquals(4, ImageTools.sampleSize(8000, 6000, 1920));
+        assertEquals(800, ImageTools.maxSide("logo"));
+    }
+
+    @Test public void profileValidation() throws Exception {
+        assertNull(ProfileScreen.validate(new JSONObject().put("name", "Salone").put("email", "")));
+        assertEquals("name", ProfileScreen.validate(new JSONObject().put("name", "S"))[0]);
+        assertEquals("email", ProfileScreen.validate(new JSONObject().put("name", "Salone").put("email", "x@"))[0]);
+        assertEquals("description", ProfileScreen.validate(new JSONObject().put("name", "Salone").put("description", new String(new char[801]).replace('\0', 'a')))[0]);
+        JSONObject saved = new JSONObject().put("name", "Salone").put("city", "Roma").put("logoKey", "k");
+        JSONObject d = ProfileScreen.data(saved, null, "", "c", java.util.Arrays.asList("g1"));
+        assertEquals("Roma", d.getString("city"));
+        assertTrue(d.isNull("logoKey"));
+        assertEquals("c", d.getString("coverKey"));
+        assertNull(MainActivity.fiscalDraftError(new JSONObject().put("model", "AXON_DCR13").put("port", "80").put("vatCode", "1")));
+        assertNotNull(MainActivity.fiscalDraftError(new JSONObject().put("model", "AXON_DADO").put("host", "").put("port", "80").put("vatCode", "1")));
+        assertNotNull(MainActivity.fiscalDraftError(new JSONObject().put("model", "").put("port", "70000").put("vatCode", "1")));
+        assertNotNull(MainActivity.fiscalDraftError(new JSONObject().put("model", "").put("port", "80").put("vatCode", "12345")));
+    }
 }

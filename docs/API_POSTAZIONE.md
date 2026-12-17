@@ -1,6 +1,6 @@
-# API postazione (v4)
+# API postazione (v5)
 
-v3 estende v2 (che estende v1) senza rompere nulla: tutti i campi e le operazioni precedenti restano validi. Le aggiunte sono marcate **(v2)** / **(v3)**.
+v3 estende v2 (che estende v1) senza rompere nulla: tutti i campi e le operazioni precedenti restano validi. Le aggiunte sono marcate **(v2)** / **(v3)** / **(v4)** / **(v5)**. v5 (app 0.7.0) aggiunge profilo, moduli, configurazione del registratore e caricamento immagini; le app precedenti ignorano i campi nuovi.
 
 Base URL: `https://prenota.alphasystemsrl.it`. JSON UTF-8. Orari ISO-8601 UTC. Importi stringhe decimali ("25.00").
 
@@ -35,7 +35,7 @@ Tutte le altre chiamate: `Authorization: Bearer <deviceId>.<credential>`. 401 = 
 ```json
 {
   "serverTime": "...",
-  "apiVersion": 4,                                                                                     // 4: aggiunte compatibili (promemoria, note)
+  "apiVersion": 5,                                                                                     // 4: promemoria, note; 5: profilo, moduli, configurazione
   "business": { "id", "name", "slug", "timezone", "address", "phone", "bookingUrl": "https://prenota.alphasystemsrl.it/s/<slug>" }, // bookingUrl v3
   "services": [{ "id", "name", "durationMinutes", "price", "category", "active",
                  "categoryId", "description", "repeatPrice": "15.00"|null, "repeatPriceEnabled", "repeatDurationMinutes": 45|null,
@@ -73,6 +73,14 @@ Tutte le altre chiamate: `Authorization: Bearer <deviceId>.<credential>`. 401 = 
               "closings": [{ "id", "deviceId", "outcome": "DONE"|"UNCERTAIN"|"FAILED", "zNumber"|null, "closingDate": "YYYY-MM-DD", "total", "receiptsCount", "createdAt" }] } // aggiunta compatibile: ultime 10 chiusure Z
 }
 ```
+Aggiunte v5 nella sync:
+```json
+"profile": { "name", "address", "city", "postalCode", "phone", "email", "description", "website", "instagram",
+             "logoKey"|null, "coverKey"|null, "galleryKeys": ["businesses/<businessId>/..."], "mediaUploads": true }, // mediaUploads = archivio immagini configurato
+"modules": { "businessType": "BEAUTY"|"PET_CARE"|"CONSULTING"|"GENERAL", "enabled": ["STAFF", ...],
+             "available": ["STAFF","PAYMENTS","FIDELITY","STATISTICS","INVENTORY"], "businessTypes": [...] }
+```
+
 Appuntamenti: da ieri a +30 giorni (tutti gli stati). `total` = prezzo + aggiuntivi + articoli. `version` aumenta ad ogni modifica (usarla come `expectedVersion`). Verifica PIN: PBKDF2-HMAC-SHA256(pin, salt, iterations, 32 byte) == pinHash.
 
 Stati appuntamento: BOOKED, CONFIRMED, ARRIVED, COMPLETED, NO_SHOW, CANCELLED. Stato pagamento: NOT_DUE, UNPAID, PARTIALLY_PAID, PAID.
@@ -167,6 +175,23 @@ Risposta: `{ "results": [{ "id", "ok": true, "result"?: {...} } | { "id", "ok": 
 | type | data | result | note |
 |---|---|---|---|
 | `reminders.settings` | `{ enabled, mode: HOURS_BEFORE\|DAY_BEFORE_AT, hoursBefore: 3-72, dayBeforeTime: "HH:MM", shortEnabled, shortHoursBefore: 1-6, channels: { EMAIL, PUSH, WHATSAPP } }` | impostazioni salvate | Come `/app/settings/promemoria` (SMS sempre spento). I promemoria partono spenti per tutte le attività finché non vengono attivati qui o in dashboard. |
+
+### Configurazione (v5, solo operatori `admin`)
+
+| type | data | result | note |
+|---|---|---|---|
+| `fiscal.settings` | `{ model: "AXON_DADO"\|"AXON_DCR13"\|null, host?, port: 1-65535 (80), vatCode: 1-4 caratteri ("1"), verified?: false }` | `{ model, host, port, vatCode, verified }` | Stessa validazione e tabella di dashboard › Dispositivi (`station_fiscal_settings`); vale per tutte le postazioni e arriva nella sync successiva (`fiscal`). `model` null/"" = nessun registratore. L'app applica subito la nuova configurazione in locale. |
+| `business.modules` | `{ modules: [STAFF\|PAYMENTS\|FIDELITY\|STATISTICS\|INVENTORY], businessType? }` | `{ modules, businessType }` | Come "Funzioni attive" di /app/settings: sostituisce i moduli attivi (es. senza INVENTORY → `inventory.enabled` false e operazioni magazzino rifiutate). WhatsApp resta solo online. |
+| `business.profile` | `{ name: 2-120, address?, city?, postalCode?, phone?, email? (valida o ""), description? ≤800, website?, instagram?, logoKey?, coverKey?, galleryKeys?: [≤30] }` | `{ saved: true }` | Come /app/profile (inviare **tutti** i campi: assenti/null = svuotati). Le chiavi immagine devono iniziare con `businesses/<businessId>/` (ottenute da `POST /api/postazioni/media`), altrimenti "Dati operazione non validi."; duplicati della galleria rimossi, ordine conservato. |
+
+### Immagini del profilo (v5)
+
+`POST /api/postazioni/media` — `multipart/form-data` con campo `file`; intestazioni `Authorization` della postazione e `X-Operator-Id: <uuid operatore admin>`.
+Stessa validazione di `/api/media/upload` della dashboard: JPG, PNG o WebP, da 1 byte a 5 MB. Risposta `{ "key": "businesses/<businessId>/<uuid>-<nome>" }` da usare in `business.profile`.
+Errori: 401/403 postazione, 403 `{error}` operatore mancante/non admin, 400 formato o dimensione ("Carica un’immagine JPG, PNG o WebP fino a 5 MB."), 413 corpo troppo grande, 503 archivio immagini non configurato.
+L'app riduce le foto prima dell'invio (lato massimo 1920 px, logo 800 px, JPEG ~85%, raddrizzate secondo EXIF).
+
+`GET /api/postazioni/media?key=businesses/<businessId>/...` → `{ "url": "<URL firmato 1 h>" }` per le anteprime (solo chiavi dell'attività della postazione, altrimenti 404). Scaricare l'URL **senza** `Authorization`.
 
 ### Fidelity (v3, solo operatori `admin`)
 
