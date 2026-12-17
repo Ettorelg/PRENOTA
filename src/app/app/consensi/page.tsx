@@ -31,7 +31,7 @@ export default async function ConsentsPage({ searchParams }: { searchParams: Pro
     </section>
     {owner ? <section className="panel" id="servizi"><h2>{context.vocabulary.services} che richiedono il consenso</h2><p className="muted">La postazione chiede la firma prima di iniziare questi {context.vocabulary.services.toLowerCase()}.</p>
       {services.map(s => <form key={s.id} action={serviceConsentAction} className="compact-form form-row"><input type="hidden" name="serviceId" value={s.id}/><span>{s.name}</span>
-        <select name="kind" defaultValue={s.consent_kind ?? ""} aria-label={`Consenso per ${s.name}`}><option value="">Non richiesto</option><option value="TATTOO">Tatuaggio</option><option value="PIERCING">Piercing</option></select><button className="ghost-button">Salva</button></form>)}
+        <select name="kind" defaultValue={s.consent_kind ?? ""} aria-label={`Consenso per ${s.name}`}><option value="">Non richiesto</option><option value="TATTOO">Tatuaggio</option><option value="PIERCING">Piercing</option><option value="GROOMING">Toelettatura</option></select><button className="ghost-button">Salva</button></form>)}
     </section> : null}
     {owner ? templates.map(t => <section className="panel" key={t.kind}><h2>Modello {CONSENT_KIND_LABELS[t.kind]} <small className="muted">versione {t.version}</small></h2>
       <p className="muted">Ogni salvataggio crea una nuova versione; le firme già raccolte restano legate al testo firmato. Fai verificare il testo dal tuo consulente.</p>

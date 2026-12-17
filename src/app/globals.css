@@ -720,3 +720,10 @@ body:has(.agenda-shell) > .site-footer { display:none; }
 .wizard-steps li.current { background: #6f5145; color: #fff; }
 .consent-signature { max-width: 320px; border: 1px solid #ddd; border-radius: 8px; background: #fff; }
 .compact-form textarea { font-family: inherit; }
+/* Toelettatura e pensione (categorie animali) */
+.pet-size-picker{margin:12px 0}
+.pet-size-picker .category-chip.selected{background:var(--accent,#3d7a6b);color:#fff}
+.booking-pet-picker{display:grid;gap:8px;margin:12px 0}
+.booking-pet-new{display:grid;gap:8px}
+.boarding-request{margin-bottom:20px}
+.boarding-request form{display:grid;gap:10px;max-width:560px}

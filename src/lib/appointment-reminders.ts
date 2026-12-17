@@ -6,6 +6,7 @@ import { reminderLinks } from "@/lib/reminders/links";
 import { ensureReminderSchema } from "@/lib/reminders/schema";
 import { dueReminderKinds, eligibleChannels, LOOKAHEAD_MS, REMINDER_CHANNELS, SENDABLE_STATUSES, type ReminderChannel } from "@/lib/reminders/schedule";
 import { rowToSettings } from "@/lib/reminders/settings";
+import { sendDuePetRecalls } from "@/lib/pets/recalls";
 
 /**
  * Promemoria appuntamenti. Un solo ciclo alla volta in tutto il cluster (advisory lock di sessione),
@@ -26,7 +27,11 @@ export async function sendDueAppointmentReminders(now = new Date(), providers: R
   try {
     locked = Boolean((await client.query("select pg_try_advisory_lock($1) as ok", [LOCK_KEY])).rows[0]?.ok);
     if (!locked) return { skippedLock: true, businesses: 0, sent: 0, failed: 0 };
-    return await runLocked(now, providers);
+    const result = await runLocked(now, providers);
+    // Richiami "prossima toelettatura" (categorie animali), sotto lo stesso lock.
+    try { const recalls = await sendDuePetRecalls(now); result.sent += recalls.sent; result.failed += recalls.failed; }
+    catch (error) { console.error("Richiami animali", error instanceof Error ? error.message : error); }
+    return result;
   } finally {
     if (locked) await client.query("select pg_advisory_unlock($1)", [LOCK_KEY]).catch(() => {});
     client.release();

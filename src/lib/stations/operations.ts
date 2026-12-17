@@ -15,8 +15,10 @@ import { ensureReminderSchema } from "@/lib/reminders/schema";
 import { consentKind, saveConsentTemplate, signConsent, templateInput, type SignInput } from "@/lib/consents/service";
 import { ensureConsentSchema } from "@/lib/consents/schema";
 import { ensureBusinessSettingsSchema } from "@/lib/ensure-business-settings-schema";
+import { ensurePetSchema } from "@/lib/pets/schema";
 import { applyCategoryProfile } from "@/lib/categories/apply";
-import { BUSINESS_CATEGORIES } from "@/lib/categories/catalogue";
+import { BUSINESS_CATEGORIES, categoryProfile } from "@/lib/categories/catalogue";
+import { createStay, saveBoardingSettings, saveServiceSizes, savePet, setPetActive, setStayStatus, type PetInput } from "@/lib/pets/service";
 import { saveReminderSettings } from "@/lib/reminders/settings";
 import { addAppointmentNote } from "@/modules/appointments/application/staff-app";
 import { bookAppointment } from "@/modules/appointments/application/booking";
@@ -68,6 +70,12 @@ const serviceFields = z.object({
 });
 const time = z.string().regex(/^\d{2}:\d{2}$/).transform(value => parseTimeToMinutes(value));
 
+/** Toelettatura: ogni appuntamento è legato a un animale. */
+export async function requiresPet(exec: Pick<Tx, "execute">, businessId: string) {
+  const [row] = (await exec.execute(sql`select business_category from businesses where id=${businessId}`)).rows as { business_category: string | null }[];
+  return categoryProfile(row?.business_category)?.pet?.kind === "GROOMING";
+}
+
 async function requireInventory(ctx: Ctx) {
   if (!(await ctx.business()).modules.includes("INVENTORY")) throw new DomainError("Modulo magazzino non attivo.");
 }
@@ -96,12 +104,15 @@ const HANDLERS: Record<string, Handler> = {
   "appointment.create": { permission: "agenda.edit", run: async ({ tx, actor, op, options, business }) => {
     const data = z.object({ appointmentId: uuid, staffId: uuid, serviceId: uuid, startsAt: isoInstant, durationMinutes: z.coerce.number().int().min(5).max(480).nullish(), customerId: uuid.nullish(), customer: z.object({ name: z.string().trim().min(2).max(100), phone: z.string().trim().max(30).nullish(), email: z.string().trim().email().nullish().or(z.literal("")) }).nullish(), notes: z.string().max(500).nullish(),
       // v6: servizi aggiuntivi in sequenza, creati nella stessa transazione (tutto o niente)
-      extras: z.array(z.object({ extraId: uuid.nullish(), serviceId: uuid, durationMinutes: z.coerce.number().int().min(0).max(480).nullish(), price: money.nullish() })).max(10).default([]) }).parse(op.data);
+      extras: z.array(z.object({ extraId: uuid.nullish(), serviceId: uuid, durationMinutes: z.coerce.number().int().min(0).max(480).nullish(), price: money.nullish() })).max(10).default([]),
+      // v8: animale (toelettatura); obbligatorio se la categoria lo richiede
+      petId: uuid.nullish() }).parse(op.data);
     if (!data.customerId && !data.customer) throw new DomainError("Cliente mancante.");
+    if (!data.petId && await requiresPet(tx, actor.businessId)) throw new DomainError("Scegli l'animale per l'appuntamento.");
     const result = await bookAppointment(actor, {
       appointmentId: data.appointmentId, staffId: data.staffId, serviceId: data.serviceId, startsAt: data.startsAt, durationMinutes: data.durationMinutes ?? undefined, notes: data.notes,
       idempotencyKey: op.id, timezone: (await business()).timezone, source: "STATION",
-      customer: data.customerId ? { id: data.customerId } : { name: data.customer!.name, phone: data.customer!.phone, email: data.customer!.email || null },
+      customer: data.customerId ? { id: data.customerId } : { name: data.customer!.name, phone: data.customer!.phone, email: data.customer!.email || null }, petId: data.petId ?? null,
       rules: { requireAssignment: false, requireFuture: false, ambiguousCustomer: "first", updateKnownCustomer: false, missingCustomerMessage: "Cliente non trovato.", notifyStoredEmail: true },
     }, options);
     const extraIds: string[] = [];
@@ -297,13 +308,25 @@ const HANDLERS: Record<string, Handler> = {
     if (!r.rows.length) throw new DomainError("Servizio non trovato.");
     return { requiresConsent: data.kind !== null };
   } },
+  // ---- v8: animali, prezzi per taglia, pensione ----
+  "pet.save": { permission: "clienti.edit", run: async ({ tx, actor, op, options }) => {
+    const data = z.object({ newCustomer: z.object({ id: uuid, name: z.string().trim().min(2).max(100), phone: z.string().trim().max(30).nullish(), email: z.string().trim().email().nullish().or(z.literal("")) }).nullish() }).passthrough().parse(op.data);
+    // Nuovo proprietario creato insieme all'animale (idempotente sull'id generato dalla postazione).
+    if (data.newCustomer) await tx.execute(sql`insert into customer_relations(id,business_id,name,phone,email) values(${data.newCustomer.id},${actor.businessId},${data.newCustomer.name},${data.newCustomer.phone || null},${data.newCustomer.email ? data.newCustomer.email.toLowerCase() : null}) on conflict(id) do nothing`);
+    return savePet(actor, { ...(op.data as PetInput), customerId: data.newCustomer?.id ?? (op.data as PetInput).customerId }, options);
+  } },
+  "pet.active": { permission: "clienti.edit", run: async ({ actor, op, options }) => setPetActive(actor, z.object({ petId: uuid, active: z.boolean() }).parse(op.data), options) },
+  "service.sizes": { permission: ADMIN, run: async ({ actor, op, options }) => saveServiceSizes(actor, op.data as never, options) },
+  "boarding.settings": { permission: ADMIN, run: async ({ actor, op, options }) => saveBoardingSettings(actor, op.data as never, options) },
+  "boarding.stay.create": { permission: "agenda.edit", run: async ({ actor, op, options }) => createStay(actor, { ...(op.data as object), source: "STATION" } as never, options) },
+  "boarding.stay.status": { permission: "agenda.edit", run: async ({ actor, op, options }) => setStayStatus(actor, z.object({ stayId: uuid, status: z.enum(["CONFIRMED", "CHECKED_IN", "COMPLETED", "CANCELLED", "REJECTED"]) }).parse(op.data), options) },
   "business.category": { permission: ADMIN, run: async ({ actor, op, options }) => {
     const data = z.object({ category: z.enum(BUSINESS_CATEGORIES), services: z.array(z.string().max(60)).max(50).optional(), techTypes: z.array(z.string().max(60)).max(30).optional(), modules: z.array(z.enum(OPTIONAL_MODULES)).optional() }).parse(op.data);
     return applyCategoryProfile(actor.businessId, data.category, data, options);
   } },
   // ---- v6: scheda tecnica, pacchetti, prepagate e gift card ----
   "customer.tech.save": { permission: "clienti.edit", run: async ({ actor, op, options }) => {
-    const data = z.object({ entryId: uuid.nullish(), customerId: uuid, type: z.string().trim().min(2).max(60), date: z.string().regex(/^\d{4}-\d{2}-\d{2}$/), text: z.string().trim().min(1).max(4000) }).parse(op.data);
+    const data = z.object({ entryId: uuid.nullish(), customerId: uuid, petId: uuid.nullish(), type: z.string().trim().min(2).max(60), date: z.string().regex(/^\d{4}-\d{2}-\d{2}$/), text: z.string().trim().min(1).max(4000) }).parse(op.data);
     return saveTechEntry(actor, { ...data, entryId: data.entryId ?? undefined }, options);
   } },
   "customer.tech.delete": { permission: "clienti.edit", run: async ({ actor, op, options }) => deleteTechEntry(actor, z.object({ entryId: uuid }).parse(op.data), options) },
@@ -369,7 +392,7 @@ export const OPERATION_TYPES = Object.fromEntries(Object.entries(HANDLERS).map((
 
 let schemasReady: Promise<unknown> | undefined;
 function ensureSchemas() {
-  schemasReady ??= Promise.all([ensureStationSchema(), ensurePaymentSchema(), ensureFidelitySchema(), ensureAdditionalServicesSchema(), ensureInventorySchema(), ensureServicePricingSchema(), ensureRescheduleSchema(), ensureReminderSchema(), ensureCustomerExtrasSchema(), ensureBusinessProfileSchema(), ensureBillingSchema(), ensureConsentSchema(), ensureBusinessSettingsSchema()]).catch(error => { schemasReady = undefined; throw error; });
+  schemasReady ??= Promise.all([ensureStationSchema(), ensurePaymentSchema(), ensureFidelitySchema(), ensureAdditionalServicesSchema(), ensureInventorySchema(), ensureServicePricingSchema(), ensureRescheduleSchema(), ensureReminderSchema(), ensureCustomerExtrasSchema(), ensureBusinessProfileSchema(), ensureBillingSchema(), ensureConsentSchema(), ensureBusinessSettingsSchema(), ensurePetSchema()]).catch(error => { schemasReady = undefined; throw error; });
   return schemasReady;
 }
 

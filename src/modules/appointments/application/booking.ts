@@ -4,6 +4,7 @@ import { appointmentEvents, appointments, businesses, customerRelations, service
 import { sendBookingConfirmation } from "@/lib/staff-invitations";
 import { actorNote, assertStaffScope, DomainError, runUnit, type ActorContext, type Tx, type UnitOptions } from "@/modules/shared/application/actor";
 import { localParts, servicePricingFor } from "../domain/pricing";
+import { assertPetOwner, servicePriceForSize } from "@/lib/pets/service";
 
 export const normalizePhone = (value?: string | null) => value?.replace(/\D/g, "") || undefined;
 
@@ -106,6 +107,8 @@ export type BookAppointmentInput = {
   locationId?: string;
   source?: string;
   customer: CustomerInput;
+  /** Animale (categorie toelettatura/pensione): deve essere del cliente; durata e prezzo seguono la taglia se il servizio ha varianti. */
+  petId?: string | null;
   rules: { requireAssignment: boolean; requireFuture: boolean; ambiguousCustomer: "error" | "first"; updateKnownCustomer: boolean; missingCustomerMessage: string; notifyStoredEmail: boolean };
 };
 
@@ -125,7 +128,12 @@ export async function bookAppointment(actor: ActorContext, input: BookAppointmen
   return runUnit(options, async (tx, defer) => {
     await lockStaffSchedule(tx, input.staffId);
     const customer = await resolveCustomer(tx, actor.businessId, input.customer, { ambiguous: input.rules.ambiguousCustomer, updateKnown: input.rules.updateKnownCustomer, missingMessage: input.rules.missingCustomerMessage });
-    const pricing = servicePricingFor(selection, await hasCompletedService(tx, actor.businessId, customer.id, input.serviceId), input.durationMinutes);
+    let pricing = servicePricingFor(selection, await hasCompletedService(tx, actor.businessId, customer.id, input.serviceId), input.durationMinutes);
+    if (input.petId) {
+      const pet = await assertPetOwner(tx, actor.businessId, customer.id, input.petId);
+      const sized = await servicePriceForSize(tx, actor.businessId, input.serviceId, pet.size);
+      if (sized.variant) pricing = { durationMinutes: input.durationMinutes ?? sized.durationMinutes, price: sized.price.toFixed(2) };
+    }
     const endsAt = new Date(input.startsAt.getTime() + pricing.durationMinutes * 60_000);
     if (await findStaffConflict(tx, actor.businessId, input.staffId, input.startsAt, endsAt)) throw new DomainError("Lo slot non è più disponibile per la durata prevista.");
     const [created] = await tx.insert(appointments).values({
@@ -135,6 +143,7 @@ export async function bookAppointment(actor: ActorContext, input: BookAppointmen
       idempotencyKey: input.idempotencyKey, ...(input.source ? { source: input.source } : {}),
     }).onConflictDoNothing().returning({ id: appointments.id });
     if (!created) return { appointmentId: input.appointmentId, created: false, customerId: customer.id };
+    if (input.petId) await tx.execute(sql`update appointments set pet_id=${input.petId} where id=${created.id}`);
     await tx.insert(appointmentEvents).values({ appointmentId: created.id, businessId: actor.businessId, type: "CREATED", toStatus: "BOOKED", actorId: actor.actorUserId ?? null, note: actorNote(actor) });
     const email = input.customer.email ? input.customer.email.toLowerCase() : input.rules.notifyStoredEmail ? customer.email : undefined;
     if (email) defer(async () => {

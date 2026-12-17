@@ -36,7 +36,9 @@ export async function AppNav({ businessName, role, agendaAccess = false, staffAc
       ] },
       { title: "Clienti", items: [
         { href: "/app/customers", icon: "●", label: words.customers },
-        ...(context.category === "TATTOO" ? [{ href: "/app/consensi", icon: "✍", label: "Consensi informati" }] : []),
+        ...(context.category === "GROOMING" || context.category === "PET_BOARDING" ? [{ href: "/app/animali", icon: "🐾", label: "Animali" }, { href: "/app/animali/richiami", icon: "↻", label: "Richiami in scadenza" }] : []),
+        ...(context.category === "PET_BOARDING" ? [{ href: "/app/pensione", icon: "⌂", label: "Pensione" }] : []),
+        ...(context.category === "TATTOO" || context.category === "GROOMING" || context.category === "PET_BOARDING" ? [{ href: "/app/consensi", icon: "✍", label: "Consensi informati" }] : []),
         { href: "/app/agenda", icon: "▦", label: "Agenda (consultazione)" },
         ...(has("FIDELITY") ? [{ href: "/app/fidelity", icon: "★", label: "Fidelity" }, { href: "/app/fidelity#promozioni", icon: "%", label: "Promozioni" }] : []),
       ] },

@@ -23,6 +23,13 @@ Dashboard (menu), pagina di prenotazione `/s/[slug]` (titolo della scelta del se
 ## Consensi informati (tatuaggi e piercing)
 Vedi docs/API_POSTAZIONE.md (apiVersion 7). Dashboard: `/app/consensi` (firme raccolte, servizi che richiedono il consenso, modelli versionati) e `/app/consensi/{id}` (documento stampabile/PDF). I modelli predefiniti sono in `src/lib/consents/templates.ts` e vanno fatti verificare dal titolare: non sostituiscono una consulenza legale.
 
+## Toelettatura e pensione per animali
+
+- **GROOMING** (Toelettatura): vocabolario Proprietario / Trattamento / Toelettatore / Scheda animale; trattamenti con prezzo e durata per taglia (Toy, Piccola, Media, Grande, Gigante); voci scheda tecnica Manto, Comportamento, Allergie e dermatiti, Prodotti usati, Note tosatura; consenso "Toelettatura"; richiamo predefinito ogni 6 settimane. L'animale è obbligatorio sulla prenotazione.
+- **PET_BOARDING** (Pensione): soggiorni con capienza giornaliera, prezzo a notte, richieste online dalla pagina pubblica, conferma dalla dashboard (/app/pensione) o dalla postazione (sezione Pensione).
+- Anagrafica animali (/app/animali): proprietario, specie, razza, taglia, peso, sesso, nascita, manto, microchip, avviso comportamento, foto privata, vaccinazione/antiparassitario, archiviazione.
+- Richiami (/app/animali/richiami): dopo N settimane dall'ultima visita viene inviato un richiamo per email/push (rispetta opt-out e impostazioni promemoria; WhatsApp non usato perché richiede un template dedicato), una sola volta per scadenza, non se c'è già un appuntamento futuro.
+
 ## Non incluso
 - **Cabine/risorse per massaggi e SPA**: non implementate (richiedono la disponibilità per risorsa nel motore delle disponibilità); arriveranno con il gruppo D.
 - Personalizzazione del vocabolario da interfaccia: la colonna `vocabulary_overrides` (JSON) è letta ma non c'è ancora un editor.

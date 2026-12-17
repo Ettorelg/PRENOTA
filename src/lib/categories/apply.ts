@@ -4,6 +4,7 @@ import { parseModules, serializeModules, type BusinessModule } from "@/lib/busin
 import { ensureBusinessSettingsSchema } from "@/lib/ensure-business-settings-schema";
 import { DEFAULT_TECH_TYPES, ensureCustomerExtrasSchema } from "@/lib/ensure-customer-extras-schema";
 import { ensureConsentSchema } from "@/lib/consents/schema";
+import { ensurePetSchema } from "@/lib/pets/schema";
 import { planLimits } from "@/lib/billing/service";
 import { runUnit, type UnitOptions } from "@/modules/shared/application/actor";
 import { CATEGORY_PROFILES, normalizeCategory, type BusinessCategory } from "./catalogue";
@@ -29,7 +30,7 @@ export async function applyCategoryProfile(businessId: string, rawCategory: stri
   const category = normalizeCategory(rawCategory);
   if (!category) throw new Error("Categoria non valida.");
   const profile = CATEGORY_PROFILES[category];
-  await Promise.all([ensureBusinessSettingsSchema(), ensureCustomerExtrasSchema(), ensureConsentSchema()]);
+  await Promise.all([ensureBusinessSettingsSchema(), ensureCustomerExtrasSchema(), ensureConsentSchema(), ensurePetSchema()]);
   const limits = await planLimits(businessId);
   const wantedServices = profile.services.filter(s => !selection.services || selection.services.includes(s.key));
   const wantedTech = profile.techTypes.filter(t => !selection.techTypes || selection.techTypes.includes(t));
@@ -55,8 +56,10 @@ export async function applyCategoryProfile(businessId: string, rawCategory: stri
         categoryIds.set(service.category.toLowerCase(), categoryId);
         result.categoriesAdded.push(service.category);
       }
-      const consentKind = service.requiresConsent ? (service.category === "Piercing" ? "PIERCING" : "TATTOO") : null;
+      const consentKind = service.requiresConsent ? (service.consentKind ?? (service.category === "Piercing" ? "PIERCING" : "TATTOO")) : null;
       const [created] = await q(sql`insert into services(business_id,category_id,name,duration_minutes,price,requires_consent,consent_kind) values(${businessId},${categoryId},${service.name},${service.durationMinutes},${service.price.toFixed(2)},${consentKind !== null},${consentKind}) returning id`);
+      if (service.sizes) for (const [size, v] of Object.entries(service.sizes))
+        await q(sql`insert into service_size_prices(business_id,service_id,size,duration_minutes,price) values(${businessId},${String(created.id)},${size},${v.durationMinutes},${v.price.toFixed(2)}) on conflict(service_id,size) do nothing`);
       for (const staffId of staff) await q(sql`insert into staff_services(business_id,staff_id,service_id) values(${businessId},${staffId},${String(created.id)}) on conflict do nothing`);
       serviceNames.add(service.name.toLowerCase());
       result.servicesAdded.push(service.name);

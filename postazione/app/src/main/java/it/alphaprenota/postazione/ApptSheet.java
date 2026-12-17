@@ -45,7 +45,15 @@ final class ApptSheet {
         } catch (Exception ignored) {}
         String status = a.optString("status");
         boolean edit = e.canEditFor(a.optString("staffId")), cash = e.can("cassa.incassa");
-        box.addView(text(m, a.optString("customerName", "Cliente"), 22, TEXT, true));
+        JSONObject pet = a.isNull("petId") ? null : e.find("pets", a.optString("petId"));
+        if (pet != null) {
+            // v8: l'animale in primo piano (nome, specie, taglia), il proprietario sotto
+            TextView pb = Pets.badge(m, pet, 22);
+            box.addView(pb, lp(-2, -2));
+            if (!str(pet, "alert").isEmpty()) box.addView(alertBanner(m, pet.optString("alert")));
+            box.addView(text(m, Pets.speciesLabel(pet.optString("species")) + (str(pet, "breed").isEmpty() ? "" : " · " + pet.optString("breed")) + " · taglia " + Pets.sizeLabel(pet.optString("size")).toLowerCase(Locale.ITALY), 14, MUTED, false));
+        }
+        box.addView(text(m, a.optString("customerName", "Cliente"), pet == null ? 22 : 18, TEXT, true));
         LinearLayout badges = hbox(m);
         badges.addView(badge(m, Labels.status(status), Labels.statusColor(status)));
         badges.addView(gap(m, 6));
@@ -61,6 +69,7 @@ final class ApptSheet {
         box.addView(m.row("Collaboratore", staff == null ? "" : staff.optString("name")));
         box.addView(m.row("Quando", when));
         box.addView(m.row("Prezzo servizio", Money.fmt(a.optString("price"))));
+        if (pet != null && e.can("clienti.view")) { Button card = btn(m, e.label("techCard", "Scheda animale") + " · " + pet.optString("name"), () -> TechCard.show(m, a.optString("customerId"), pet.optString("id"))); card.setTag("pet-techcard"); box.addView(card, lpm(-1, -2, dp(m, 2))); }
         boolean act = active(status);
 
         JSONArray extras = a.optJSONArray("extras");

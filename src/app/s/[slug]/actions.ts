@@ -34,6 +34,12 @@ import { getPublicAvailability } from "@/modules/availability/application/public
 import { zonedLocalToUtc } from "@/modules/availability/domain/timezone";
 import { calculateBookingPriceCents } from "@/modules/fidelity/domain/booking-price";
 import { notifyBusinessTeam } from "@/lib/push-notifications";
+import { categoryProfile } from "@/lib/categories/catalogue";
+import { readBusinessCategory } from "@/lib/categories/apply";
+import { PET_SIZES, PET_SPECIES, type PetSize } from "@/lib/pets/domain";
+import { ensurePetSchema } from "@/lib/pets/schema";
+import { boardingSettings, createStay, servicePriceForSize } from "@/lib/pets/service";
+import { DomainError } from "@/modules/shared/application/actor";
 
 const schema = z.object({
   slug: z.string().min(1),
@@ -58,6 +64,12 @@ const schema = z.object({
     z.string().uuid().optional(),
   ),
   additionalServiceIds: z.preprocess((value) => typeof value === "string" && value ? value.split(",") : [], z.array(z.string().uuid()).max(5)),
+  // Toelettatura: animale esistente del cliente oppure nuovo animale (nome, specie, razza, taglia).
+  petId: z.preprocess(v => v === "" || v === "new" ? undefined : v, z.string().uuid().optional()),
+  petName: z.preprocess(v => v === "" ? undefined : v, z.string().trim().min(1).max(60).optional()),
+  petSpecies: z.preprocess(v => v === "" ? undefined : v, z.enum(PET_SPECIES).optional()),
+  petBreed: z.preprocess(v => v === "" ? undefined : v, z.string().trim().max(80).optional()),
+  petSize: z.preprocess(v => v === "" ? undefined : v, z.enum(PET_SIZES).optional()),
 });
 
 export async function createPublicAppointment(formData: FormData) {
@@ -114,6 +126,20 @@ export async function createPublicAppointment(formData: FormData) {
     .limit(1);
   if (!selection) throw Error("Prenotazione non valida.");
   await assertBusinessActive(selection.businessId);
+  // Toelettatura: l'animale è obbligatorio; durata e prezzo seguono la taglia (varianti del servizio).
+  const petMode = categoryProfile((await readBusinessCategory(selection.businessId)).category)?.pet?.kind === "GROOMING";
+  let petSize: PetSize | null = null;
+  if (petMode || input.petId || input.petName) {
+    await ensurePetSchema();
+    if (input.petId) {
+      const [pet] = (await db.execute(sql`select size from pets where id=${input.petId} and business_id=${selection.businessId} and active`)).rows as { size: PetSize }[];
+      if (!pet) throw Error("Animale non trovato.");
+      petSize = pet.size;
+    } else if (input.petName) petSize = input.petSize ?? "MEDIUM";
+    else throw Error("Indica l'animale da portare.");
+    const sized = await servicePriceForSize(db, selection.businessId, input.serviceId, petSize);
+    if (sized.variant) Object.assign(selection, { duration: sized.durationMinutes, price: sized.price.toFixed(2), repeatDuration: null, repeatPriceEnabled: false });
+  }
   const extraIds = [...new Set(input.additionalServiceIds)].filter(id => id !== input.serviceId);
   if (extraIds.length && selection.additionalServiceMode === "NONE") throw Error("Questo servizio non può essere abbinato ad altri servizi.");
   if (extraIds.length && selection.additionalServiceMode === "SELECTED") {
@@ -222,6 +248,15 @@ export async function createPublicAppointment(formData: FormData) {
         })
         .where(eq(customerRelations.id, known.id));
 
+    let petId: string | null = null;
+    if (input.petId) {
+      const [own] = (await tx.execute(sql`select id from pets where id=${input.petId} and business_id=${selection.businessId} and customer_relation_id=${customerId}`)).rows;
+      if (!own) throw Error("Animale non trovato per questo cliente.");
+      petId = input.petId;
+    } else if (input.petName && petSize) {
+      const [existing] = (await tx.execute(sql`select id from pets where business_id=${selection.businessId} and customer_relation_id=${customerId} and lower(name)=lower(${input.petName}) and active limit 1`)).rows as { id: string }[];
+      petId = existing?.id ?? String(((await tx.execute(sql`insert into pets(business_id,customer_relation_id,name,species,breed,size,recall_weeks) values(${selection.businessId},${customerId},${input.petName},${input.petSpecies ?? "DOG"},${input.petBreed ?? null},${petSize},${categoryProfile((await readBusinessCategory(selection.businessId)).category)?.pet?.recallWeeks ?? null}) returning id`)).rows[0] as { id: string }).id);
+    }
     const [previousService] = await tx
       .select({ id: appointments.id })
       .from(appointments)
@@ -348,6 +383,7 @@ export async function createPublicAppointment(formData: FormData) {
       })
       .returning({ id: appointments.id });
     if (!created) throw Error("Prenotazione già registrata.");
+    if (petId) await tx.execute(sql`update appointments set pet_id=${petId} where id=${created.id}`);
     if (extras.length) await tx.insert(appointmentAdditionalServices).values(extras.map(item => ({ businessId: selection.businessId, appointmentId: created.id, serviceId: item.id, serviceName: item.name, durationMinutes: item.addsDuration ? item.duration : 0, price: String(item.price) })));
 
     if (reward) {
@@ -423,4 +459,49 @@ export async function joinDayWaitlist(formData: FormData) {
   const [duplicate] = await db.select({ id: serviceWaitlist.id }).from(serviceWaitlist).where(and(eq(serviceWaitlist.businessId, row.businessId), eq(serviceWaitlist.serviceId, input.serviceId), eq(serviceWaitlist.requestedDay, input.date), eq(serviceWaitlist.email, email), sql`"status" in ('WAITING','OFFERED')`)).limit(1);
   if (!duplicate) await db.insert(serviceWaitlist).values({ businessId: row.businessId, serviceId: input.serviceId, staffId: eligibleStaff[0].id, customerRelationId: customerId, customerName: input.customerName, email, phone: input.phone, startsAt: zonedLocalToUtc(`${input.date}T00:00`, row.timezone), requestedDay: input.date, anyStaff: !input.staffId });
   redirect(`/s/${input.slug}?service=${input.serviceId}&date=${input.date}${input.staffId ? `&staff=${input.staffId}` : ""}&waitlist=1`);
+}
+
+/** Pensione: richiesta di soggiorno dalla pagina pubblica (stato REQUESTED, da confermare dall'attività). */
+export async function requestBoardingStay(formData: FormData) {
+  const input = z.object({
+    slug: z.string().min(1), customerName: z.string().trim().min(2).max(100), email: z.string().trim().email(), phone: z.string().trim().min(6).max(30),
+    checkIn: z.string().regex(/^\d{4}-\d{2}-\d{2}$/), checkOut: z.string().regex(/^\d{4}-\d{2}-\d{2}$/), notes: z.string().trim().max(1000).optional(),
+    petId: z.preprocess(v => v === "" || v === "new" ? undefined : v, z.string().uuid().optional()),
+    petName: z.preprocess(v => v === "" ? undefined : v, z.string().trim().min(1).max(60).optional()),
+    petSpecies: z.preprocess(v => v === "" ? undefined : v, z.enum(PET_SPECIES).optional()),
+    petBreed: z.preprocess(v => v === "" ? undefined : v, z.string().trim().max(80).optional()),
+    petSize: z.preprocess(v => v === "" ? undefined : v, z.enum(PET_SIZES).optional()),
+  }).parse(Object.fromEntries(formData));
+  await ensurePetSchema();
+  const [b] = await db.select({ id: businesses.id, timezone: businesses.timezone }).from(businesses).where(eq(businesses.slug, input.slug)).limit(1);
+  if (!b) throw Error("Attività non trovata.");
+  await assertBusinessActive(b.id);
+  const settings = await boardingSettings(b.id);
+  if (!settings.onlineRequests || categoryProfile((await readBusinessCategory(b.id)).category)?.pet?.kind !== "BOARDING") throw Error("Richieste online non disponibili.");
+  if (input.checkIn < new Intl.DateTimeFormat("en-CA", { timeZone: b.timezone }).format(new Date())) throw Error("La data di ingresso è nel passato.");
+  if (!input.petId && !input.petName) throw Error("Indica l'animale.");
+  const session = await auth.api.getSession({ headers: await headers() });
+  const email = input.email.toLowerCase();
+  const signedIn = session?.user.email.toLowerCase() === email ? session.user : null;
+  let errorMessage: string | null = null;
+  try {
+    await db.transaction(async tx => {
+      const normalizedPhone = input.phone.replace(/\D/g, "");
+      const [known] = signedIn
+        ? (await tx.execute(sql`select id from customer_relations where business_id=${b.id} and user_id=${signedIn.id} limit 1`)).rows as { id: string }[]
+        : (await tx.execute(sql`select id from customer_relations where business_id=${b.id} and email=${email} and regexp_replace(coalesce(phone,''),'\\D','','g')=${normalizedPhone} limit 1`)).rows as { id: string }[];
+      const customerId = known?.id ?? String(((await tx.execute(sql`insert into customer_relations(business_id,user_id,name,email,phone) values(${b.id},${signedIn?.id ?? null},${input.customerName},${email},${input.phone}) returning id`)).rows[0] as { id: string }).id);
+      let petId = input.petId;
+      if (!petId) {
+        const [existing] = (await tx.execute(sql`select id from pets where business_id=${b.id} and customer_relation_id=${customerId} and lower(name)=lower(${input.petName!}) and active limit 1`)).rows as { id: string }[];
+        petId = existing?.id ?? String(((await tx.execute(sql`insert into pets(business_id,customer_relation_id,name,species,breed,size) values(${b.id},${customerId},${input.petName!},${input.petSpecies ?? "DOG"},${input.petBreed ?? null},${input.petSize ?? "MEDIUM"}) returning id`)).rows[0] as { id: string }).id);
+      }
+      await createStay({ businessId: b.id, actorUserId: signedIn?.id ?? null, actorLabel: "Prenotazione online" }, { customerId, petId, checkIn: input.checkIn, checkOut: input.checkOut, notes: input.notes || null, status: "REQUESTED", source: "ONLINE" }, { tx, defer: () => {} });
+    });
+  } catch (error) {
+    if (error instanceof DomainError) errorMessage = error.message; else throw error;
+  }
+  if (errorMessage) redirect(`/s/${input.slug}?pensione=errore&messaggio=${encodeURIComponent(errorMessage)}`);
+  await notifyBusinessTeam({ businessId: b.id, title: "Nuova richiesta di pensione", body: `${input.customerName} · ${input.checkIn} → ${input.checkOut}`, url: "/app/pensione" }).catch(() => {});
+  redirect(`/s/${input.slug}?pensione=ok`);
 }

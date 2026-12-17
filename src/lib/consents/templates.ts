@@ -1,7 +1,7 @@
 import type { ConsentKind } from "@/lib/categories/catalogue";
 
-export const CONSENT_KINDS = ["TATTOO", "PIERCING"] as const satisfies readonly ConsentKind[];
-export const CONSENT_KIND_LABELS: Record<ConsentKind, string> = { TATTOO: "Tatuaggio", PIERCING: "Piercing" };
+export const CONSENT_KINDS = ["TATTOO", "PIERCING", "GROOMING"] as const satisfies readonly ConsentKind[];
+export const CONSENT_KIND_LABELS: Record<ConsentKind, string> = { TATTOO: "Tatuaggio", PIERCING: "Piercing", GROOMING: "Toelettatura" };
 
 export type ConsentTemplateInput = { title: string; body: string; questions: string[]; privacyNotice: string };
 
@@ -40,5 +40,24 @@ export const DEFAULT_CONSENT_TEMPLATES: Record<ConsentKind, ConsentTemplateInput
     ].join("\n\n"),
     questions: HEALTH_QUESTIONS,
     privacyNotice: PRIVACY,
+  },
+  GROOMING: {
+    title: "Consenso alla toelettatura",
+    body: [
+      "Il proprietario (o la persona da lui incaricata) affida l'animale per il trattamento concordato e dichiara di averne la responsabilità legale.",
+      "Stato di salute: il proprietario dichiara che l'animale è in buona salute, non presenta malattie contagiose né parassiti noti, e ha segnalato patologie, terapie in corso, interventi recenti, gravidanza o età avanzata.",
+      "Sedazione: nella toelettatura NON viene praticata alcuna sedazione né somministrato alcun farmaco. Se l'animale mostra stress eccessivo o comportamenti pericolosi, il trattamento può essere interrotto e addebitato in proporzione al lavoro svolto.",
+      "Nodi e feltro: in presenza di nodi estesi o manto infeltrito può essere necessaria una tosatura corta o a pelle. La rimozione del feltro può evidenziare arrossamenti, irritazioni o lesioni cutanee preesistenti e non imputabili al toelettatore.",
+      "Animali anziani o con problemi di salute sono più esposti allo stress del trattamento: in tali casi il proprietario accetta i rischi connessi.",
+      "In caso di malore o infortunio dell'animale il proprietario autorizza il ricorso al veterinario più vicino, con spese a suo carico, dopo aver tentato di contattarlo.",
+    ].join("\n\n"),
+    questions: [
+      "L'animale soffre di patologie (cardiache, respiratorie, epilessia, dermatiti) o assume farmaci?",
+      "L'animale ha allergie note a prodotti, shampoo o antiparassitari?",
+      "L'animale ha mai morso o mostrato aggressività durante la toelettatura o la manipolazione?",
+      "L'animale è in gravidanza, in calore o è stato operato di recente?",
+      "Autorizza la pubblicazione di foto dell'animale (senza dati personali) sui canali dell'attività?",
+    ],
+    privacyNotice: PRIVACY.replace("informazioni sulla salute riportate", "informazioni sull'animale riportate").replace("tutelare la salute del cliente", "tutelare la salute dell'animale"),
   },
 };

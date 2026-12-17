@@ -126,7 +126,7 @@ public class ServerIntegrationTest {
 
         // ---- sync v2: tutti i campi
         JSONObject snap = engine.snapshot();
-        assertEquals(7, snap.getInt("apiVersion"));
+        assertEquals(8, snap.getInt("apiVersion"));
         assertTrue("bookingUrl", snap.getJSONObject("business").getString("bookingUrl").endsWith("/s/demo"));
         assertEquals(engine.bookingUrl(), snap.getJSONObject("business").getString("bookingUrl"));
         for (String k : new String[]{"services", "serviceCategories", "staff", "staffServices", "workingHours", "absences", "serviceOccurrences", "operators", "customers", "appointments", "rescheduleRequests", "waitlist"})
@@ -259,7 +259,7 @@ public class ServerIntegrationTest {
                 "channels", j("EMAIL", true, "PUSH", false, "WHATSAPP", false))));
         try (PreparedStatement s = pg.prepareStatement("insert into reminder_log(appointment_id,business_id,kind,channel,appointment_starts_at,status,detail,sent_at) select id,business_id,'MAIN','EMAIL',starts_at,'FAILED','IT errore',now() from appointments where id=?::uuid")) { s.setString(1, A2); assertEquals(1, s.executeUpdate()); }
         assertNull(engine.syncBlocking());
-        assertEquals(7, engine.snapshot().getInt("apiVersion"));
+        assertEquals(8, engine.snapshot().getInt("apiVersion"));
         assertEquals("Nota IT 1\nNota IT 2", engine.find("appointments", A2).getString("notes"));
         assertTrue(engine.find("customers", customerId).getBoolean("remindersOptOut"));
         JSONObject rs = engine.snapshot().getJSONObject("reminders").getJSONObject("settings");
@@ -412,7 +412,7 @@ public class ServerIntegrationTest {
         try {
             activateAndLogin(adminId);
             JSONObject snap = engine.snapshot();
-            assertEquals(7, snap.getInt("apiVersion"));
+            assertEquals(8, snap.getInt("apiVersion"));
             assertNotNull(snap.getJSONObject("profile"));
             assertNotNull(snap.getJSONObject("modules").getJSONArray("enabled"));
 
@@ -563,7 +563,7 @@ public class ServerIntegrationTest {
     @Test public void consentFlowV7() throws Exception {
         activateAndLogin(adminId);
         JSONObject snap = engine.snapshot();
-        assertEquals(7, snap.getInt("apiVersion"));
+        assertEquals(8, snap.getInt("apiVersion"));
         assertFalse(snap.getJSONObject("labels").getString("customers").isEmpty());
         JSONObject tpl = Consents.template(engine, "TATTOO");
         assertNotNull("modello tatuaggio", tpl);
@@ -609,6 +609,75 @@ public class ServerIntegrationTest {
             pg.createStatement().execute("update services set requires_consent=" + before + ", consent_kind=" + (before ? "consent_kind" : "null") + " where id='" + serviceId + "'");
             pg.createStatement().execute("delete from appointments where id='" + appointmentId + "'");
             // i consensi sono immutabili: il cliente di prova resta collegato alla registrazione firmata
+        }
+    }
+
+    /** v8: toelettatura (animale obbligatorio, prezzo per taglia, scheda per animale, foto privata) e pensione con capienza. */
+    @Test public void petFlowV8() throws Exception {
+        String prevCategory;
+        try (ResultSet r = pg.createStatement().executeQuery("select coalesce(business_category,'') from businesses where id='" + businessId + "'")) { r.next(); prevCategory = r.getString(1); }
+        pg.createStatement().execute("update businesses set business_category='GROOMING' where id='" + businessId + "'");
+        String appointmentId = Crypto.uuid(), denied = Crypto.uuid(), customerId = Crypto.uuid(), petId = Crypto.uuid(), serviceId = null;
+        try {
+            activateAndLogin(adminId);
+            JSONObject snap = engine.snapshot();
+            assertEquals(8, snap.getInt("apiVersion"));
+            assertTrue(snap.getJSONObject("petMode").getBoolean("requirePet"));
+            JSONArray ss = snap.getJSONArray("staffServices");
+            Assume.assumeTrue("serve almeno un servizio assegnato", ss.length() > 0);
+            String staffId = ss.getJSONObject(0).getString("staffId");
+            serviceId = ss.getJSONObject(0).getString("serviceId");
+            String sizes = engine.enqueue("service.sizes", j("serviceId", serviceId, "sizes", new JSONArray().put(j("size", "TOY", "durationMinutes", 45, "price", "30.00")).put(j("size", "GIANT", "durationMinutes", 120, "price", "80.00"))));
+            String pet = engine.enqueue("pet.save", j("petId", petId, "newCustomer", j("id", customerId, "name", "IT Animali " + tag, "phone", "33322" + tag.substring(0, 4)), "name", "Fido IT", "species", "DOG", "size", "GIANT", "recallWeeks", 6, "alert", "morde"));
+            int hv = Math.abs(tag.hashCode());
+            String start = LocalDate.now(engine.zone()).plusDays(6 + hv % 10).atTime(5, 0).plusMinutes(15L * (hv % 8)).atZone(engine.zone()).toInstant().toString();
+            String noPet = engine.enqueue("appointment.create", j("appointmentId", denied, "staffId", staffId, "serviceId", serviceId, "startsAt", start, "customerId", customerId));
+            String withPet = engine.enqueue("appointment.create", j("appointmentId", appointmentId, "staffId", staffId, "serviceId", serviceId, "startsAt", start, "customerId", customerId, "petId", petId));
+            assertEquals("anteprima locale per taglia", "80.00", engine.find("appointments", appointmentId).getString("price"));
+            engine.flushBlocking();
+            assertTrue(engine.opResult(sizes).optBoolean("ok"));
+            assertTrue(engine.opResult(pet).optBoolean("ok"));
+            assertFalse("senza animale rifiutato", engine.opResult(noPet).optBoolean("ok"));
+            assertTrue(engine.opResult(withPet).toString(), engine.opResult(withPet).optBoolean("ok"));
+            assertNull(engine.syncBlocking());
+            JSONObject a = engine.find("appointments", appointmentId);
+            assertEquals(petId, a.getString("petId"));
+            assertEquals("80.00", a.getString("price"));
+            assertEquals(120, a.getInt("durationMinutes"));
+            assertEquals("morde", engine.find("pets", petId).getString("alert"));
+            // scheda per animale
+            String tech = engine.enqueue("customer.tech.save", j("entryId", Crypto.uuid(), "customerId", customerId, "petId", petId, "type", "Note tosatura", "date", LocalDate.now().toString(), "text", "Lama 7 mm"));
+            flushOk(tech);
+            JSONObject h = engine.getBlocking("/api/postazioni/clienti/" + customerId);
+            assertEquals(petId, h.getJSONArray("techEntries").getJSONObject(0).getString("petId"));
+            // foto privata dell'animale
+            android.graphics.Bitmap bmp = android.graphics.Bitmap.createBitmap(64, 64, android.graphics.Bitmap.Config.ARGB_8888);
+            java.io.ByteArrayOutputStream jpg = new java.io.ByteArrayOutputStream();
+            bmp.compress(android.graphics.Bitmap.CompressFormat.JPEG, 90, jpg);
+            final String[] key = {null}; final Exception[] err = {null};
+            java.util.concurrent.CountDownLatch latch = new java.util.concurrent.CountDownLatch(1);
+            engine.uploadImage(jpg.toByteArray(), "pet.jpg", petId, null, (k, e) -> { key[0] = k; err[0] = e; latch.countDown(); });
+            for (int i = 0; i < 200 && latch.getCount() > 0; i++) { org.robolectric.shadows.ShadowLooper.idleMainLooper(); Thread.sleep(50); }
+            if (err[0] != null) throw err[0];
+            assertTrue(key[0], key[0].startsWith("private/" + businessId + "/pets/" + petId + "/"));
+            assertTrue(engine.getBlocking("/api/postazioni/media?key=" + Engine.q(key[0])).getString("url").startsWith("http"));
+            // pensione: 1 posto, il secondo soggiorno sovrapposto è rifiutato
+            pg.createStatement().execute("update businesses set business_category='PET_BOARDING' where id='" + businessId + "'");
+            assertTrue(engine.submitBlocking("boarding.settings", j("places", 1, "dailyPrice", 20)).optBoolean("ok"));
+            String in = LocalDate.now(engine.zone()).plusDays(200 + hv % 50).toString(), out = LocalDate.parse(in).plusDays(3).toString();
+            JSONObject s1 = engine.submitBlocking("boarding.stay.create", j("stayId", Crypto.uuid(), "customerId", customerId, "petId", petId, "checkIn", in, "checkOut", out));
+            assertTrue(s1.toString(), s1.optBoolean("ok"));
+            JSONObject s2 = engine.submitBlocking("boarding.stay.create", j("stayId", Crypto.uuid(), "customerId", customerId, "petId", petId, "checkIn", LocalDate.parse(in).plusDays(1).toString(), "checkOut", out));
+            assertFalse(s2.optBoolean("ok"));
+            assertTrue(s2.optString("error").contains("Posti esauriti"));
+            assertNull(engine.syncBlocking());
+            assertEquals("BOARDING", engine.snapshot().getJSONObject("petMode").getString("kind"));
+        } finally {
+            pg.createStatement().execute("update businesses set business_category=" + (prevCategory.isEmpty() ? "null" : "'" + prevCategory + "'") + " where id='" + businessId + "'");
+            pg.createStatement().execute("delete from appointments where id in ('" + appointmentId + "','" + denied + "')");
+            if (serviceId != null) pg.createStatement().execute("delete from service_size_prices where service_id='" + serviceId + "'");
+            pg.createStatement().execute("delete from boarding_stays where customer_relation_id='" + customerId + "'");
+            pg.createStatement().execute("delete from pets where id='" + petId + "'");
         }
     }
 

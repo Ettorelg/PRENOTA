@@ -285,7 +285,8 @@ final class ProfileScreen {
             }
             final int kb = Math.max(1, jpeg.length / 1024);
             m.runOnUiThread(() -> { msg.setText("Caricamento (" + kb + " KB)…"); bar.setIndeterminate(false); bar.setProgress(0); });
-            m.engine.uploadImage(jpeg, kind + ".jpg", (sent, total) -> m.runOnUiThread(() -> bar.setProgress((int) (sent * 100 / Math.max(1, total)))), (key, err) -> {
+            String petId = kind.startsWith("pet:") ? kind.substring(4) : null;
+            m.engine.uploadImage(jpeg, petId != null ? "pet.jpg" : kind + ".jpg", petId, (sent, total) -> m.runOnUiThread(() -> bar.setProgress((int) (sent * 100 / Math.max(1, total)))), (key, err) -> {
                 d.dismiss();
                 if (err != null) { m.alert("Caricamento non riuscito", MainActivity.friendly(err)); return; }
                 cb.done(key);

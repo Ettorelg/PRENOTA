@@ -16,7 +16,7 @@ function rewardLabel(reward: Reward) {
   return `${reward.points} punti · ${euro(reward.value / 100)} di sconto`;
 }
 
-export function BookingDetailsForm({ action, slug, serviceId, slots, name, email, phone, rewards, basePrice, promotionDiscount, allowRewardStacking, additionalServiceIds, additionalPrice, additionalDuration, showAvailableSeats }: {
+export function BookingDetailsForm({ action, slug, serviceId, slots, name, email, phone, rewards, basePrice, promotionDiscount, allowRewardStacking, additionalServiceIds, additionalPrice, additionalDuration, showAvailableSeats, pet }: {
   action: (formData: FormData) => void | Promise<void>;
   slug: string;
   serviceId: string;
@@ -32,10 +32,13 @@ export function BookingDetailsForm({ action, slug, serviceId, slots, name, email
   additionalPrice: number;
   additionalDuration: number;
   showAvailableSeats: boolean;
+  /** Toelettatura: animali del cliente collegato e taglia scelta (per un nuovo animale). */
+  pet?: { pets: { id: string; name: string; species: string; size: string }[]; size: string; selectedId: string | null; breeds: string[] } | null;
 }) {
   const [selected, setSelected] = useState("");
   const [guest, setGuest] = useState(false);
   const [rewardId, setRewardId] = useState("");
+  const [petChoice, setPetChoice] = useState(pet?.selectedId ?? pet?.pets.find(p => p.size === pet.size)?.id ?? "new");
   const ref = useRef<HTMLFormElement>(null);
   const logged = Boolean(email);
   const canAuto = logged && phone.trim().length >= 6;
@@ -71,6 +74,16 @@ export function BookingDetailsForm({ action, slug, serviceId, slots, name, email
       {selected && logged && rewards.length ? <section className="booking-reward-picker">
         <div><strong>Usa i tuoi punti</strong><p className="muted">Saranno scalati soltanto dopo la conferma.</p></div>
         <select name="rewardRuleId" value={rewardId} onChange={(event) => setRewardId(event.target.value)}><option value="">Non usare punti</option>{rewards.map((item) => <option value={item.id} key={item.id}>{rewardLabel(item)}</option>)}</select>
+      </section> : null}
+      {selected && pet ? <section className="booking-pet-picker"><strong>Il tuo animale</strong>
+        {pet.pets.length ? <select name="petId" value={petChoice} onChange={(event) => setPetChoice(event.target.value)} aria-label="Scegli l'animale">{pet.pets.map(p => <option key={p.id} value={p.id}>{p.species === "CAT" ? "🐈" : p.species === "OTHER" ? "🐾" : "🐕"} {p.name}{p.size !== pet.size ? " (taglia diversa: cambia la taglia sopra)" : ""}</option>)}<option value="new">+ Aggiungi un altro animale</option></select> : <input type="hidden" name="petId" value="new"/>}
+        {petChoice === "new" || !pet.pets.length ? <div className="booking-pet-new">
+          <input name="petName" placeholder="Nome dell'animale" required maxLength={60} style={inputStyle}/>
+          <select name="petSpecies" defaultValue="DOG" style={inputStyle} aria-label="Specie"><option value="DOG">Cane</option><option value="CAT">Gatto</option><option value="OTHER">Altro</option></select>
+          <input name="petBreed" placeholder="Razza (facoltativa)" list="booking-breeds" maxLength={80} style={inputStyle}/>
+          <datalist id="booking-breeds">{pet.breeds.map(b => <option key={b} value={b}/>)}</datalist>
+          <input type="hidden" name="petSize" value={pet.size}/>
+        </div> : null}
       </section> : null}
       {selected ? <p className="booking-final-price"><span>Totale prenotazione</span><strong>{euro(price)}</strong></p> : null}
       {selected && additionalServiceIds.length ? <p className="muted">{additionalServiceIds.length} servizi aggiuntivi · {additionalDuration ? `+${additionalDuration} minuti` : "nessun tempo aggiuntivo"}</p> : null}

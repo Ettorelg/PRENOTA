@@ -29,10 +29,14 @@ final class TechCard {
 
     static final String[] DEFAULT_TYPES = {"Allergie e sensibilità", "Colore", "Mantenimento", "Prodotti utilizzati", "Struttura/stato capello", "Tecnica eseguita"};
 
-    static void show(MainActivity m, String customerId) {
+    static void show(MainActivity m, String customerId) { show(m, customerId, null); }
+
+    /** v8: con petId la scheda è dell'animale (categorie toelettatura/pensione): solo le sue voci, salvate col suo id. */
+    static void show(MainActivity m, String customerId, String petId) {
         Engine e = m.engine;
         JSONObject c = e.find("customers", customerId);
-        MainActivity.Sheet sh = m.newSheet("Scheda tecnica · " + (c == null ? "Cliente" : c.optString("name")));
+        JSONObject pet = petId == null ? null : e.find("pets", petId);
+        MainActivity.Sheet sh = m.newSheet(e.label("techCard", "Scheda tecnica") + " · " + (pet != null ? Pets.label(pet) + " (" + (c == null ? "" : c.optString("name")) + ")" : c == null ? "Cliente" : c.optString("name")));
         LinearLayout body = vbox(m);
         sh.box.addView(body);
         body.addView(text(m, "Caricamento dal server…", 14, MUTED, false));
@@ -41,7 +45,8 @@ final class TechCard {
         e.read("/api/postazioni/clienti/" + Engine.q(customerId), (r, err) -> {
             body.removeAllViews();
             if (err != null) { body.addView(text(m, "Scheda non disponibile: " + MainActivity.friendly(err), 14, MUTED, false)); return; }
-            fill(m, sh, body, customerId, r);
+            if (petId != null) r = onlyPet(r, petId);
+            fill(m, sh, body, customerId, r, petId);
         });
     }
 
@@ -66,7 +71,17 @@ final class TechCard {
 
     static String day(String iso) { String[] p = iso.split("-"); return p.length == 3 ? p[2] + "/" + p[1] + "/" + p[0] : iso; }
 
-    static void fill(MainActivity m, MainActivity.Sheet sh, LinearLayout body, String customerId, JSONObject r) {
+    static JSONObject onlyPet(JSONObject r, String petId) {
+        try {
+            JSONArray en = r.optJSONArray("techEntries"), out = new JSONArray();
+            if (en != null) for (int i = 0; i < en.length(); i++) { JSONObject x = en.optJSONObject(i); if (x != null && petId.equals(str(x, "petId"))) out.put(x); }
+            return new JSONObject(r.toString()).put("techEntries", out);
+        } catch (Exception ex) { return r; }
+    }
+
+    static void fill(MainActivity m, MainActivity.Sheet sh, LinearLayout body, String customerId, JSONObject r) { fill(m, sh, body, customerId, r, null); }
+
+    static void fill(MainActivity m, MainActivity.Sheet sh, LinearLayout body, String customerId, JSONObject r, String petId) {
         boolean edit = m.engine.can("clienti.edit");
         List<String> types = types(r, m.engine.snapshot());
         LinearLayout tools = hbox(m);
@@ -78,7 +93,7 @@ final class TechCard {
             tools.addView(gap(m, 8));
             Button add = primary(m, "+ Nuova voce");
             add.setTag("tech-add");
-            add.setOnClickListener(v -> editor(m, sh, customerId, types, null, null));
+            add.setOnClickListener(v -> editor(m, sh, customerId, petId, types, null, null));
             tools.addView(add, weight(1));
         }
         body.addView(tools, lpm(-1, -2, dp(m, 2)));
@@ -93,7 +108,7 @@ final class TechCard {
                 row.setBackground(round(WHITE, dp(m, 8), dp(m, 1), LINE));
                 row.addView(text(m, day(x.optString("date")) + (str(x, "author").isEmpty() ? "" : "  ·  " + str(x, "author")), 13, MUTED, false));
                 row.addView(text(m, x.optString("text"), 16, TEXT, false));
-                if (edit) row.setOnClickListener(v -> editor(m, sh, customerId, types, type, x));
+                if (edit) row.setOnClickListener(v -> editor(m, sh, customerId, petId, types, type, x));
                 LinearLayout.LayoutParams p = lp(-1, -2); p.bottomMargin = dp(m, 6);
                 body.addView(row, p);
             }
@@ -101,13 +116,13 @@ final class TechCard {
                 TextView add = text(m, "+ Aggiungi " + type.toLowerCase(java.util.Locale.ITALY), 15, BRAND, true);
                 add.setPadding(0, dp(m, 6), 0, dp(m, 10));
                 add.setMinHeight(dp(m, 44));
-                add.setOnClickListener(v -> editor(m, sh, customerId, types, type, null));
+                add.setOnClickListener(v -> editor(m, sh, customerId, petId, types, type, null));
                 body.addView(add);
             }
         }
     }
 
-    static void editor(MainActivity m, MainActivity.Sheet parent, String customerId, List<String> types, String type, JSONObject entry) {
+    static void editor(MainActivity m, MainActivity.Sheet parent, String customerId, String petId, List<String> types, String type, JSONObject entry) {
         MainActivity.Sheet sh = m.newSheet(entry == null ? "Nuova voce" : "Modifica voce");
         Spinner sp = m.spinner(types);
         int sel = types.indexOf(entry != null ? entry.optString("type") : type);
@@ -129,7 +144,7 @@ final class TechCard {
             Button del = secondary(m, "Elimina");
             del.setTextColor(DANGER);
             del.setOnClickListener(v -> m.confirm("Elimina voce", "Eliminare questa voce della scheda tecnica?", "Elimina", () ->
-                    send(m, "customer.tech.delete", CustomerScreens.json("entryId", entry.optString("id")), sh, parent, customerId, err)));
+                    send(m, "customer.tech.delete", CustomerScreens.json("entryId", entry.optString("id")), sh, parent, customerId, petId, err)));
             buttons.addView(del, weight(1));
             buttons.addView(gap(m, 8));
         }
@@ -140,7 +155,8 @@ final class TechCard {
             try {
                 JSONObject d = new JSONObject().put("customerId", customerId).put("type", types.get(sp.getSelectedItemPosition())).put("date", date[0].toString()).put("text", t)
                         .put("entryId", entry == null ? Crypto.uuid() : entry.optString("id"));
-                send(m, "customer.tech.save", d, sh, parent, customerId, err);
+                if (petId != null) d.put("petId", petId);
+                send(m, "customer.tech.save", d, sh, parent, customerId, petId, err);
             } catch (Exception ex) { err.setText(ex.getMessage()); }
         });
         buttons.addView(save, weight(2));
@@ -150,14 +166,14 @@ final class TechCard {
     }
 
     /** Invio diretto (serve la connessione: la scheda tecnica vive sul server), poi ricarica. */
-    static void send(MainActivity m, String type, JSONObject d, MainActivity.Sheet sh, MainActivity.Sheet parent, String customerId, TextView err) {
+    static void send(MainActivity m, String type, JSONObject d, MainActivity.Sheet sh, MainActivity.Sheet parent, String customerId, String petId, TextView err) {
         m.engine.submit(type, d, (r, ex) -> {
             if (ex != null) { err.setText(MainActivity.friendly(ex)); return; }
             if (!r.optBoolean("ok")) { err.setText(r.optString("error")); return; }
             sh.dialog.dismiss();
             parent.dialog.dismiss();
             m.toast("Scheda tecnica aggiornata");
-            show(m, customerId);
+            show(m, customerId, petId);
         });
     }
 

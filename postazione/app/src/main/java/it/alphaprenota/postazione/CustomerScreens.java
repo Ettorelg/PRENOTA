@@ -61,7 +61,7 @@ final class CustomerScreens {
         }
         if (c != null && e.apiVersion() >= 6) {
             actions.addView(ApptSheet.btn(m, e.label("techCard", "Scheda tecnica"), () -> TechCard.show(m, customerId)));
-            if (Consents.template(e, "TATTOO") != null && e.apiVersion() >= 7 && isConsentBusiness(e)) actions.addView(ApptSheet.btn(m, "Consensi", () -> Consents.list(m, customerId)));
+            if ((Consents.template(e, "TATTOO") != null || Consents.template(e, "GROOMING") != null) && e.apiVersion() >= 7 && isConsentBusiness(e)) actions.addView(ApptSheet.btn(m, "Consensi", () -> Consents.list(m, customerId)));
             if (e.can("cassa.incassa")) {
                 actions.addView(ApptSheet.btn(m, "Vendi pacchetto", () -> WalletScreens.sellPackage(m, customerId)));
                 actions.addView(ApptSheet.btn(m, "Prepagata", () -> WalletScreens.sellCard(m, customerId, "PREPAID")));
@@ -72,6 +72,7 @@ final class CustomerScreens {
             actions.addView(ApptSheet.btn(m, "Riscatta premio", () -> { sh.dialog.dismiss(); redeem(m, customerId, null); }));
         }
         box.addView(actions, lpm(-1, -2, dp(m, 2)));
+        if (c != null && Pets.enabled(e)) Pets.section(m, box, customerId);
 
         m.sectionTitle(box, "Prossimi appuntamenti");
         Instant now = Instant.now();
@@ -257,7 +258,7 @@ final class CustomerScreens {
     static boolean isConsentBusiness(Engine e) {
         JSONObject s = e.snapshot();
         JSONObject cat = s == null ? null : s.optJSONObject("category");
-        if (cat != null && "TATTOO".equals(cat.optString("key"))) return true;
+        if (cat != null && ("TATTOO".equals(cat.optString("key")) || "GROOMING".equals(cat.optString("key")) || "PET_BOARDING".equals(cat.optString("key")))) return true;
         for (JSONObject x : e.items("services")) if (x.optBoolean("requiresConsent")) return true;
         return false;
     }
