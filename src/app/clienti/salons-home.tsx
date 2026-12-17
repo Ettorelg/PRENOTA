@@ -5,6 +5,9 @@ import { slugFromLink } from "@/lib/customer-app/assetlinks";
 import { isClientApp, qrScanAvailable, scanQrCode } from "../native-bridge";
 import { addSavedSalon, readSavedSalons, removeSavedSalon } from "./saved-salons";
 
+type Pet = { id: string; slug: string; businessName: string; name: string; species: string; size: string; lastVisit: string | null; nextRecall: string | null };
+const SIZE: Record<string, string> = { TOY: "toy", SMALL: "piccola", MEDIUM: "media", LARGE: "grande", GIANT: "gigante" };
+const dmy = (d: string) => d.split("-").reverse().join("/");
 type Salon = { slug: string; name: string; city: string | null; address?: string | null; color: string; icon: string };
 
 function SalonRow({ salon, onRemove, onAdd }: { salon: Salon; onRemove?: () => void; onAdd?: () => void }) {
@@ -25,10 +28,12 @@ export function SalonsHome() {
   const [message, setMessage] = useState("");
   const [scan, setScan] = useState(false);
   const [inApp, setInApp] = useState(false);
+  const [pets, setPets] = useState<Pet[]>([]);
 
   const load = useCallback(async () => {
     const saved = readSavedSalons();
-    const mine = await fetch("/api/clienti/riepilogo").then(r => (r.ok ? r.json() : { salons: [] })).catch(() => ({ salons: [] })) as { salons: Salon[] };
+    const mine = await fetch("/api/clienti/riepilogo").then(r => (r.ok ? r.json() : { salons: [] })).catch(() => ({ salons: [] })) as { salons: Salon[]; pets?: Pet[] };
+    setPets(mine.pets ?? []);
     const cards = saved.length ? (await fetch(`/api/clienti/saloni?slugs=${saved.join(",")}`).then(r => r.json()) as { salons: Salon[] }).salons : [];
     const bySlug = new Map<string, Salon>();
     for (const s of [...saved.map(slug => cards.find(c => c.slug === slug)).filter((s): s is Salon => Boolean(s)), ...mine.salons]) if (!bySlug.has(s.slug)) bySlug.set(s.slug, s);
@@ -75,6 +80,12 @@ export function SalonsHome() {
         : salons.length === 0 ? <p className="client-empty">Nessun salone ancora. Scansiona il QR esposto in negozio, apri il link ricevuto o cerca qui sotto.</p>
         : salons.map(s => <SalonRow key={s.slug} salon={s} onRemove={() => { removeSavedSalon(s.slug); void load(); }} />)}
     </section>
+    {pets.length ? <section className="client-card" aria-label="I miei animali">
+      <strong>I miei animali</strong>
+      {pets.map(p => <div className="client-salon" key={p.id}><span aria-hidden="true" style={{ fontSize: 30 }}>{p.species === "CAT" ? "🐈" : p.species === "OTHER" ? "🐾" : "🐕"}</span>
+        <Link href={`/s/${p.slug}?animale=${p.id}`} style={{ color: "inherit", textDecoration: "none" }}><strong>{p.name}</strong> <small>· taglia {SIZE[p.size] ?? p.size}</small><br /><small>{p.businessName}{p.nextRecall ? ` · prossima toelettatura consigliata: ${dmy(p.nextRecall)}` : p.lastVisit ? ` · ultima visita ${dmy(p.lastVisit)}` : ""}</small></Link>
+        <Link className="ghost-button" href={`/s/${p.slug}?animale=${p.id}`}>Prenota</Link></div>)}
+    </section> : null}
     <section className="client-card" aria-label="Aggiungi un salone">
       <strong>Aggiungi un salone</strong>
       {scan ? <button type="button" className="primary-button" onClick={scanQr}>📷 Scansiona il QR del salone</button>

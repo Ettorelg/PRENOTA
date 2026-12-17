@@ -1,4 +1,4 @@
-# API postazione (v6)
+# API postazione (v8)
 
 v3 estende v2 (che estende v1) senza rompere nulla: tutti i campi e le operazioni precedenti restano validi. Le aggiunte sono marcate **(v2)** / **(v3)** / **(v4)** / **(v5)**. v5 (app 0.7.0) aggiunge profilo, moduli, configurazione del registratore e caricamento immagini; v6 (app 0.8.0) aggiunge appuntamento con più servizi in una transazione, avviso cliente, scheda tecnica, pacchetti a sedute, prepagate e gift card. Le app precedenti ignorano i campi nuovi.
 
@@ -318,6 +318,26 @@ Aggiunte compatibili: le app precedenti ignorano i campi nuovi.
 **Conservazione**: firme nel bucket sotto `consents/<businessId>/<recordId>.png`, fuori dal prefisso dei media pubblici (mai servite da `/api/media` né da `/api/postazioni/media`), solo via URL firmati. Registrazioni `consent_records` immutabili (trigger: nessuna modifica né cancellazione; unica eccezione lo spostamento del cliente durante l'unione dei duplicati e la cancellazione a cascata dell'intera attività). Impronta SHA-256 della firma salvata.
 
 **App 0.10.0**: niente più blocco automatico a tempo dell'operatore; si esce solo con "Blocca" o cambiando operatore.
+
+## Animali, taglie e pensione (apiVersion 8, app 0.11.0)
+
+Tutte le aggiunte sono additive: i client v7 ignorano i nuovi campi.
+
+**Sync** aggiunge:
+- `appointments[].petId` (nullable).
+- `pets[]`: `id, customerId, name, species (DOG|CAT|RABBIT|OTHER), breed, size (TOY|SMALL|MEDIUM|LARGE|GIANT), weightKg, sex, birthDate, coatType, microchip, alert, behaviourNotes, photoKey, vaccinationDate, antiparasiticDate, recallWeeks, active`.
+- `petMode`: `{ kind: "GROOMING"|"BOARDING"|null, requirePet, defaultRecallWeeks }`.
+- `serviceSizes[]`: `{ serviceId, size, price, durationMinutes }`. Regola prezzo: taglia esatta, altrimenti la più vicina superiore, poi inferiore, altrimenti prezzo base.
+- `boarding` (solo categoria pensione): `{ settings: { capacity, dailyPrice, checkInTime, checkOutTime }, stays[] }`.
+
+**Operazioni**:
+- `appointment.create` accetta `petId` (obbligatorio per la toelettatura: errore "Scegli l'animale per l'appuntamento."); prezzo/durata calcolati per taglia.
+- `pet.save` (`clienti.edit`): `{ id, customerId, ...campi, newCustomer? {id,name,phone,email} }`; `pet.active` `{ id, active }`.
+- `service.sizes` (admin): `{ serviceId, sizes: [{size, price, durationMinutes}] }`.
+- `boarding.settings` (admin); `boarding.stay.create` (`agenda.edit`, `{ stayId, customerId, petId, checkIn, checkOut, notes }`, capienza verificata con lock, idempotente su `stayId`); `boarding.stay.status` (`REQUESTED→CONFIRMED→CHECKED_IN→CHECKED_OUT`, `CANCELLED`).
+- `customer.tech.save` accetta `petId` (scheda tecnica per animale).
+
+**Foto animale**: `POST /api/postazioni/media` con `petId` nel form o header `X-Pet-Id` (`clienti.edit`); salvata in area privata, letta con URL firmati.
 
 ## Modello di minaccia (PIN operatore e letture)
 

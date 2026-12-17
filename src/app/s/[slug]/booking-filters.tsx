@@ -3,7 +3,7 @@
 import { useRouter } from "next/navigation";
 import { useState } from "react";
 
-export function BookingFilters({ slug, serviceId, date, staffId, staff, minimumDate, extras }: {
+export function BookingFilters({ slug, serviceId, date, staffId, staff, minimumDate, extras, size }: {
   slug: string;
   serviceId: string;
   date: string;
@@ -11,6 +11,7 @@ export function BookingFilters({ slug, serviceId, date, staffId, staff, minimumD
   staff: Array<{ id: string; name: string }>;
   minimumDate: string;
   extras?: string;
+  size?: string;
 }) {
   const router = useRouter();
   const [loading, setLoading] = useState(false);
@@ -20,6 +21,7 @@ export function BookingFilters({ slug, serviceId, date, staffId, staff, minimumD
     const query = new URLSearchParams({ service: serviceId, date: nextDate });
     if (nextStaffId) query.set("staff", nextStaffId);
     if (extras) query.set("extras", extras);
+    if (size) query.set("taglia", size);
     router.push(`/s/${slug}?${query}`);
   }
 

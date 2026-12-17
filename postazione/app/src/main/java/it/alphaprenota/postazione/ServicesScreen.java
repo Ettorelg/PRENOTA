@@ -160,6 +160,12 @@ final class ServicesScreen {
         });
         box.addView(save, lpm(-1, -2, dp(m, 4)));
         if (s == null) box.addView(text(m, "I servizi compatibili \"selezionati\" si impostano modificando il servizio dopo la creazione.", 13, MUTED, false));
+        if (s != null && Pets.enabled(m.engine)) {
+            Button sizes = secondary(m, "Prezzi e durate per taglia");
+            sizes.setTag("service-sizes");
+            sizes.setOnClickListener(v -> Pets.sizesEditor(m, s));
+            box.addView(sizes, lpm(-1, -2, dp(m, 4)));
+        }
         if (s != null) {
             Button del = button(m, "Disattiva servizio", WHITE, DANGER);
             del.setOnClickListener(v -> m.confirm("Disattiva servizio", "Disattivare " + s.optString("name") + "? Non sarà più prenotabile e verrà tolto ai collaboratori.", "Disattiva", () -> {

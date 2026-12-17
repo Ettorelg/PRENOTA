@@ -18,6 +18,9 @@ import { ensureBusinessSettingsSchema } from "@/lib/ensure-business-settings-sch
 import { ensureConsentSchema } from "@/lib/consents/schema";
 import { consentTemplates } from "@/lib/consents/service";
 import { categoryProfile } from "@/lib/categories/catalogue";
+import { ensurePetSchema } from "@/lib/pets/schema";
+import { boardingSettings, listPets, listStays, sizePrices } from "@/lib/pets/service";
+import { addDays } from "@/lib/pets/domain";
 import { parseVocabularyOverrides, vocabularyFor } from "@/lib/categories/vocabulary";
 
 /** Categoria dell'attività per la postazione (null se non scelta). */
@@ -35,7 +38,7 @@ type Row = Record<string, unknown>;
 
 /** Istantanea completa per la postazione (vedi docs/API_POSTAZIONE.md). */
 export async function stationSnapshot(businessId: string) {
-  await Promise.all([ensureStationSchema(), ensurePaymentSchema(), ensureFidelitySchema(), ensureAdditionalServicesSchema(), ensureInventorySchema(), ensureServicePricingSchema(), ensureRescheduleSchema(), ensureReminderSchema(), ensureBusinessProfileSchema(), ensureCustomerExtrasSchema(), ensureBusinessSettingsSchema(), ensureConsentSchema()]);
+  await Promise.all([ensureStationSchema(), ensurePaymentSchema(), ensureFidelitySchema(), ensureAdditionalServicesSchema(), ensureInventorySchema(), ensureServicePricingSchema(), ensureRescheduleSchema(), ensureReminderSchema(), ensureBusinessProfileSchema(), ensureCustomerExtrasSchema(), ensureBusinessSettingsSchema(), ensureConsentSchema(), ensurePetSchema()]);
   const q = async (query: ReturnType<typeof sql>) => (await db.execute(query)).rows as Row[];
   // Moduli disponibili limitati dal piano dell'abbonamento (la postazione nasconde quelli non inclusi).
   const limits = await planLimits(businessId);
@@ -46,7 +49,7 @@ export async function stationSnapshot(businessId: string) {
     q(sql`select id, name, title, active from staff_members where business_id=${businessId} order by name`),
     q(sql`select id, name, pin_salt, pin_hash, iterations, permissions, admin, staff_member_id from station_operators where business_id=${businessId} and active order by name`),
     q(sql`select c.id, c.name, c.phone, c.email, c.notes, c.alert, coalesce(f.points,0) as points, c.reminders_opt_out_at from customer_relations c left join fidelity_cards f on f.business_id=c.business_id and f.customer_relation_id=c.id where c.business_id=${businessId} order by c.name limit 20000`),
-    q(sql`select a.id, a.staff_id, a.service_id, a.service_name, a.customer_relation_id, c.name as customer_name, c.phone as customer_phone, a.starts_at, a.ends_at, a.status, a.price, a.amount_paid, a.payment_status, a.notes, a.source, a.version, a.updated_at, a.duration_minutes, exists(select 1 from consent_records cr where cr.business_id=a.business_id and cr.appointment_id=a.id) as consent_signed,
+    q(sql`select a.id, a.staff_id, a.service_id, a.service_name, a.customer_relation_id, a.pet_id, c.name as customer_name, c.phone as customer_phone, a.starts_at, a.ends_at, a.status, a.price, a.amount_paid, a.payment_status, a.notes, a.source, a.version, a.updated_at, a.duration_minutes, exists(select 1 from consent_records cr where cr.business_id=a.business_id and cr.appointment_id=a.id) as consent_signed,
       a.price::numeric + coalesce((select sum(x.price::numeric) from appointment_additional_services x where x.appointment_id=a.id),0) + coalesce((select sum(p.quantity*p.unit_price) from appointment_products p where p.appointment_id=a.id),0) as total
       from appointments a join customer_relations c on c.id=a.customer_relation_id
       where a.business_id=${businessId} and a.starts_at >= date_trunc('day', now() - interval '1 day') and a.starts_at < now() + interval '31 days'
@@ -75,6 +78,12 @@ export async function stationSnapshot(businessId: string) {
     q(sql`select inventory_category_id, service_category_id from inventory_category_service_categories where business_id=${businessId}`),
     q(sql`select id, product_id, quantity, reason, note, created_at from inventory_movements where business_id=${businessId} order by created_at desc limit 50`),
     q(sql`select id, promotion_id, status, recipient_count, success_count, failure_count, sent_at, created_at from promotion_broadcasts where business_id=${businessId} order by created_at desc limit 20`),
+  ]);
+  const petCategory = categoryProfile(business?.business_category)?.pet ?? null;
+  const today = new Date().toISOString().slice(0, 10);
+  const [pets, sizes, boarding, stays] = await Promise.all([
+    listPets(businessId, { includeInactive: true }), sizePrices(businessId), boardingSettings(businessId),
+    petCategory?.kind === "BOARDING" ? listStays(businessId, { from: addDays(today, -7), to: addDays(today, 62) }) : Promise.resolve([]),
   ]);
   const [reminderSettings, reminderChannels, reminderRows, wallet, technicalTypes, consentTpls] = await Promise.all([
     getReminderSettings(businessId),
@@ -124,7 +133,7 @@ export async function stationSnapshot(businessId: string) {
     operators: operators.map(o => ({ id: o.id, name: o.name, pinSalt: o.pin_salt, pinHash: o.pin_hash, iterations: Number(o.iterations), permissions: JSON.parse(String(o.permissions || "[]")) as string[], admin: Boolean(o.admin), staffId: o.staff_member_id ?? null })),
     customers: customers.map(c => ({ id: c.id, name: c.name, phone: c.phone ?? null, email: c.email ?? null, points: Number(c.points), notes: c.notes ?? null, remindersOptOut: c.reminders_opt_out_at != null, alert: c.alert || null })),
     appointments: appointments.map(a => ({ id: a.id, staffId: a.staff_id, serviceId: a.service_id, serviceName: a.service_name, customerId: a.customer_relation_id, customerName: a.customer_name, customerPhone: a.customer_phone ?? null, startsAt: iso(a.starts_at), endsAt: iso(a.ends_at), status: a.status, price: money(a.price), total: money(a.total), amountPaid: money(a.amount_paid), paymentStatus: a.payment_status, notes: a.notes ?? null, source: a.source,
-      version: Number(a.version), updatedAt: iso(a.updated_at), durationMinutes: Number(a.duration_minutes), extras: extrasBy[String(a.id)] ?? [], products: productsBy[String(a.id)] ?? [], consentSigned: Boolean(a.consent_signed),
+      version: Number(a.version), updatedAt: iso(a.updated_at), durationMinutes: Number(a.duration_minutes), petId: (a.pet_id as string | null) ?? null, extras: extrasBy[String(a.id)] ?? [], products: productsBy[String(a.id)] ?? [], consentSigned: Boolean(a.consent_signed),
       reminders: (remindersBy[String(a.id)] ?? []).map(r => ({ kind: r.kind, channel: r.channel, status: r.status, detail: r.detail ?? null, at: iso(r.sent_at ?? r.created_at) })) })),
     // aggiunta compatibile (apiVersion 4): promemoria clienti
     reminders: { settings: reminderSettings, available: reminderChannels },
@@ -140,7 +149,13 @@ export async function stationSnapshot(businessId: string) {
     category: categoryInfo(business),
     labels: vocabularyFor({ category: business?.business_category as string | null, businessType: business?.business_type as string | null, overrides: parseVocabularyOverrides(business?.vocabulary_overrides) }),
     consentTemplates: consentTpls.map(t => ({ id: t.id, kind: t.kind, version: t.version, title: t.title, body: t.body, questions: t.questions, privacyNotice: t.privacyNotice })),
-    apiVersion: 7,
+    // aggiunte compatibili (apiVersion 8): animali, prezzi per taglia, pensione
+    pets: pets.map(p => ({ id: p.id, customerId: p.customerId, name: p.name, species: p.species, breed: p.breed, size: p.size, weightKg: p.weightKg, sex: p.sex, birthDate: p.birthDate, coatType: p.coatType, microchip: p.microchip,
+      behaviourNotes: p.behaviourNotes, alert: p.alert, photoKey: p.photoKey, vaccinationDate: p.vaccinationDate, antiparasiticDate: p.antiparasiticDate, recallWeeks: p.recallWeeks, active: p.active, lastVisit: p.lastVisit, nextRecall: p.nextRecall })),
+    petMode: petCategory ? { kind: petCategory.kind, requirePet: petCategory.kind === "GROOMING", defaultRecallWeeks: petCategory.recallWeeks } : null,
+    serviceSizes: Object.entries(sizes).flatMap(([serviceId, list]) => list.map(v => ({ serviceId, size: v.size, durationMinutes: v.durationMinutes, price: v.price.toFixed(2) }))),
+    boarding: petCategory?.kind === "BOARDING" ? { settings: boarding, stays } : null,
+    apiVersion: 8,
     fiscal: { model: f?.model ?? null, host: f?.host ?? null, port: f ? Number(f.port) : 80, vatCode: f?.vat_code ?? "1", verified: Boolean(f?.verified),
       // aggiunta compatibile (apiVersion 3): ultime 10 chiusure Z di tutte le postazioni
       closings: closings.map(c => ({ id: c.id, deviceId: c.device_id, outcome: c.outcome, zNumber: c.z_number == null ? null : Number(c.z_number), closingDate: c.closing_date, total: money(c.total), receiptsCount: Number(c.receipts_count), createdAt: iso(c.created_at) })) },

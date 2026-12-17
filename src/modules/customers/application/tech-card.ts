@@ -1,6 +1,7 @@
 import { sql } from "drizzle-orm";
 import { db } from "@/db/client";
 import { DEFAULT_TECH_TYPES, ensureCustomerExtrasSchema } from "@/lib/ensure-customer-extras-schema";
+import { ensurePetSchema } from "@/lib/pets/schema";
 import { DomainError, runUnit, type ActorContext, type UnitOptions } from "@/modules/shared/application/actor";
 
 type Row = Record<string, unknown>;
@@ -27,14 +28,16 @@ export async function saveTechTypes(actor: ActorContext, input: { names: string[
   });
 }
 
-export async function saveTechEntry(actor: ActorContext, input: { entryId?: string; customerId: string; type: string; date: string; text: string }, options?: UnitOptions) {
-  await ensureCustomerExtrasSchema();
+export async function saveTechEntry(actor: ActorContext, input: { entryId?: string; customerId: string; petId?: string | null; type: string; date: string; text: string }, options?: UnitOptions) {
+  await Promise.all([ensureCustomerExtrasSchema(), ensurePetSchema()]);
   return runUnit(options, async tx => {
     const [customer] = (await tx.execute(sql`select id from customer_relations where id=${input.customerId} and business_id=${actor.businessId}`)).rows;
     if (!customer) throw new DomainError("Cliente non trovato.");
+    // Categorie animali: la voce appartiene all'animale (che deve essere del cliente).
+    if (input.petId && !(await tx.execute(sql`select id from pets where id=${input.petId} and business_id=${actor.businessId} and customer_relation_id=${input.customerId}`)).rows.length) throw new DomainError("Animale non trovato.");
     const id = input.entryId ?? crypto.randomUUID();
-    const result = await tx.execute(sql`insert into customer_tech_entries(id,business_id,customer_relation_id,type_name,entry_date,body,author) values(${id},${actor.businessId},${input.customerId},${input.type},${input.date}::date,${input.text},${actor.actorLabel})
-      on conflict(id) do update set type_name=excluded.type_name, entry_date=excluded.entry_date, body=excluded.body, author=excluded.author, updated_at=now()
+    const result = await tx.execute(sql`insert into customer_tech_entries(id,business_id,customer_relation_id,pet_id,type_name,entry_date,body,author) values(${id},${actor.businessId},${input.customerId},${input.petId ?? null},${input.type},${input.date}::date,${input.text},${actor.actorLabel})
+      on conflict(id) do update set pet_id=excluded.pet_id, type_name=excluded.type_name, entry_date=excluded.entry_date, body=excluded.body, author=excluded.author, updated_at=now()
       where customer_tech_entries.business_id=excluded.business_id and customer_tech_entries.customer_relation_id=excluded.customer_relation_id returning id`);
     if (!result.rows.length) throw new DomainError("Voce non trovata.");
     return { entryId: id };
@@ -49,10 +52,10 @@ export async function deleteTechEntry(actor: ActorContext, input: { entryId: str
   });
 }
 
-export async function techEntries(businessId: string, customerId: string) {
-  await ensureCustomerExtrasSchema();
-  const rows = (await db.execute(sql`select id, type_name, entry_date, body, author, updated_at from customer_tech_entries where business_id=${businessId} and customer_relation_id=${customerId} order by type_name, entry_date desc, created_at desc`)).rows as Row[];
-  return rows.map(r => ({ id: String(r.id), type: String(r.type_name), date: day(r.entry_date), text: String(r.body), author: (r.author as string | null) ?? null, updatedAt: iso(r.updated_at) }));
+export async function techEntries(businessId: string, customerId: string, petId?: string | null) {
+  await Promise.all([ensureCustomerExtrasSchema(), ensurePetSchema()]);
+  const rows = (await db.execute(sql`select id, pet_id, type_name, entry_date, body, author, updated_at from customer_tech_entries where business_id=${businessId} and customer_relation_id=${customerId} ${petId === undefined ? sql`` : petId ? sql`and pet_id=${petId}` : sql`and pet_id is null`} order by type_name, entry_date desc, created_at desc`)).rows as Row[];
+  return rows.map(r => ({ id: String(r.id), petId: (r.pet_id as string | null) ?? null, type: String(r.type_name), date: day(r.entry_date), text: String(r.body), author: (r.author as string | null) ?? null, updatedAt: iso(r.updated_at) }));
 }
 
 /** Documento HTML stampabile della scheda tecnica (usato da dashboard; l'app ne genera uno equivalente). */

@@ -1,19 +1,23 @@
 import type { BusinessModule, BusinessType } from "@/lib/business-settings";
 
 /**
- * Catalogo delle categorie di attività (gruppo A: attività con registratore di cassa).
+ * Catalogo delle categorie di attività (gruppo A: attività con registratore di cassa; gruppo B: animali).
  * Ogni profilo propone vocabolario, servizi tipici, voci della scheda tecnica, moduli e promemoria:
  * sono suggerimenti modificabili, il titolare sceglie cosa importare. Vedi docs/CATEGORIE.md.
  */
-export const BUSINESS_CATEGORIES = ["HAIR", "BARBER", "AESTHETICS", "NAILS", "LASHES", "MASSAGE_SPA", "TATTOO"] as const;
+export const BUSINESS_CATEGORIES = ["HAIR", "BARBER", "AESTHETICS", "NAILS", "LASHES", "MASSAGE_SPA", "TATTOO", "GROOMING", "PET_BOARDING"] as const;
 export type BusinessCategory = typeof BUSINESS_CATEGORIES[number];
 
 export const VOCABULARY_KEYS = ["customer", "customers", "service", "services", "staffMember", "staff", "appointment", "appointments", "techCard", "bookCta"] as const;
 export type VocabularyKey = typeof VOCABULARY_KEYS[number];
 export type Vocabulary = Record<VocabularyKey, string>;
 
-export type ProfileService = { key: string; category: string; name: string; durationMinutes: number; price: number; requiresConsent?: boolean };
-export type ConsentKind = "TATTOO" | "PIERCING";
+export const PET_SIZES = ["TOY", "SMALL", "MEDIUM", "LARGE", "GIANT"] as const;
+export type PetSize = typeof PET_SIZES[number];
+/** Durata (minuti) e prezzo per taglia, nell'ordine di PET_SIZES. */
+export type SizeMatrix = Partial<Record<PetSize, { durationMinutes: number; price: number }>>;
+export type ProfileService = { key: string; category: string; name: string; durationMinutes: number; price: number; requiresConsent?: boolean; consentKind?: ConsentKind; sizes?: SizeMatrix };
+export type ConsentKind = "TATTOO" | "PIERCING" | "GROOMING";
 
 export type CategoryProfile = {
   category: BusinessCategory;
@@ -30,7 +34,15 @@ export type CategoryProfile = {
   color: string;
   emoji: string;
   consentKinds: ConsentKind[];
+  /** Categorie per animali: appuntamenti legati a un animale (GROOMING) o soggiorni in pensione (BOARDING). */
+  pet?: { kind: "GROOMING" | "BOARDING"; recallWeeks: number | null };
+  /** Promemoria di richiamo suggeriti (testo mostrato al titolare). */
+  reminderSuggestions?: string[];
 };
+
+/** Matrice taglie: [durata, prezzo] per TOY, SMALL, MEDIUM, LARGE, GIANT. */
+const sz = (...values: [number, number][]): SizeMatrix => Object.fromEntries(values.map(([durationMinutes, price], i) => [PET_SIZES[i], { durationMinutes, price }]));
+const ps = (key: string, category: string, name: string, sizes: SizeMatrix, consent = false): ProfileService => ({ key, category, name, durationMinutes: sizes.MEDIUM!.durationMinutes, price: sizes.MEDIUM!.price, sizes, ...(consent ? { requiresConsent: true, consentKind: "GROOMING" as const } : {}) });
 
 const s = (key: string, category: string, name: string, durationMinutes: number, price: number, requiresConsent = false): ProfileService => ({ key, category, name, durationMinutes, price, ...(requiresConsent ? { requiresConsent } : {}) });
 
@@ -120,7 +132,40 @@ export const CATEGORY_PROFILES: Record<BusinessCategory, CategoryProfile> = {
     modules: ["STAFF", "PAYMENTS", "STATISTICS", "INVENTORY"], reminderHoursBefore: 48,
     booking: { intro: "Prenota una consulenza o la tua seduta.", chooseService: "Scegli il lavoro" }, consentKinds: ["TATTOO", "PIERCING"],
   },
+  GROOMING: {
+    category: "GROOMING", label: "Toelettatura", businessType: "PET_CARE", emoji: "🐩", color: "#3d7a6b",
+    vocabulary: { customer: "Proprietario", customers: "Proprietari", service: "Trattamento", services: "Trattamenti", staffMember: "Toelettatore", staff: "Toelettatori", techCard: "Scheda animale" },
+    services: [
+      ps("bagno", "Bagno", "Bagno e asciugatura", sz([30, 20], [40, 25], [60, 35], [75, 45], [90, 60]), true),
+      ps("tosatura", "Tosatura", "Tosatura completa", sz([45, 30], [60, 40], [75, 50], [90, 65], [120, 80]), true),
+      ps("stripping", "Tosatura", "Stripping", sz([60, 40], [75, 50], [90, 60], [120, 75], [150, 95]), true),
+      s("unghie", "Cura", "Taglio unghie", 15, 8), s("orecchie", "Cura", "Pulizia orecchie", 15, 8),
+      ps("antiparassitario", "Cura", "Bagno antiparassitario", sz([40, 25], [50, 30], [70, 40], [85, 50], [100, 65]), true),
+      ps("pacchetto-completo", "Pacchetti", "Pacchetto completo (bagno, tosatura, unghie, orecchie)", sz([75, 45], [90, 55], [105, 70], [135, 90], [165, 110]), true),
+    ],
+    techTypes: ["Manto / tipo di pelo", "Comportamento", "Allergie e dermatiti", "Prodotti usati", "Note tosatura"],
+    modules: ["STAFF", "PAYMENTS", "FIDELITY", "STATISTICS"], reminderHoursBefore: 24,
+    booking: { intro: "Prenota la toelettatura del tuo animale.", chooseService: "Scegli il trattamento" }, consentKinds: ["GROOMING"],
+    pet: { kind: "GROOMING", recallWeeks: 6 },
+    reminderSuggestions: ["Promemoria il giorno prima dell'appuntamento", "Richiamo \"prossima toelettatura consigliata\" ogni 6 settimane (modificabile per animale)"],
+  },
+  PET_BOARDING: {
+    category: "PET_BOARDING", label: "Pensione per animali", businessType: "PET_CARE", emoji: "🏡", color: "#7a5c3d",
+    vocabulary: { customer: "Proprietario", customers: "Proprietari", service: "Servizio", services: "Servizi", staffMember: "Operatore", staff: "Operatori", appointment: "Soggiorno", appointments: "Soggiorni", techCard: "Scheda animale" },
+    services: [
+      s("ingresso", "Pensione", "Accoglienza e visita d'ingresso", 30, 0), s("bagno-uscita", "Extra", "Bagno all'uscita", 60, 30),
+      s("passeggiata", "Extra", "Passeggiata individuale", 30, 10), s("somministrazione", "Extra", "Somministrazione farmaci", 15, 5),
+    ],
+    techTypes: ["Alimentazione", "Comportamento", "Allergie e dermatiti", "Terapie in corso", "Note soggiorno"],
+    modules: ["STAFF", "PAYMENTS", "STATISTICS"], reminderHoursBefore: 24,
+    booking: { intro: "Richiedi un soggiorno in pensione per il tuo animale.", chooseService: "Scegli il servizio" }, consentKinds: ["GROOMING"],
+    pet: { kind: "BOARDING", recallWeeks: null },
+    reminderSuggestions: ["Promemoria il giorno prima del check-in", "Verifica vaccinazioni e antiparassitario prima dell'ingresso"],
+  },
 };
+
+/** True se la categoria lavora con animali (gli appuntamenti richiedono un animale). */
+export function isPetCategory(value: unknown) { return Boolean(categoryProfile(value)?.pet); }
 
 export function normalizeCategory(value: unknown): BusinessCategory | null {
   return BUSINESS_CATEGORIES.includes(value as BusinessCategory) ? value as BusinessCategory : null;

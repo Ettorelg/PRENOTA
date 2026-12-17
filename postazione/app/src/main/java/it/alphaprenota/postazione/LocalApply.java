@@ -98,14 +98,18 @@ public final class LocalApply {
                 if (find(all, d.getString("appointmentId")) != null) return;
                 JSONObject svc = find(arr(snap, "services"), d.getString("serviceId"));
                 Instant start = Instant.parse(d.getString("startsAt"));
-                int minutes = d.has("durationMinutes") && !d.isNull("durationMinutes") ? d.getInt("durationMinutes") : svc == null ? 30 : svc.optInt("durationMinutes", 30);
-                String price = svc == null ? "0.00" : Money.str(Money.of(svc.optString("price", "0")));
+                // v8: con l'animale durata e prezzo seguono la sua taglia (matrice serviceSizes)
+                JSONObject pet = d.has("petId") && !d.isNull("petId") ? find(arr(snap, "pets"), d.getString("petId")) : null;
+                JSONObject sized = svc == null ? null : Pets.sized(snap.optJSONArray("serviceSizes"), svc, pet == null ? null : pet.optString("size"));
+                int minutes = d.has("durationMinutes") && !d.isNull("durationMinutes") ? d.getInt("durationMinutes") : sized == null ? 30 : sized.optInt("durationMinutes", 30);
+                String price = sized == null ? "0.00" : sized.optString("price", "0.00");
                 JSONObject a = new JSONObject().put("id", d.getString("appointmentId")).put("staffId", d.getString("staffId"))
                         .put("serviceId", d.getString("serviceId")).put("serviceName", svc == null ? "" : svc.optString("name"))
                         .put("startsAt", start.toString()).put("endsAt", start.plusSeconds(minutes * 60L).toString()).put("durationMinutes", minutes)
                         .put("status", "CONFIRMED").put("price", price).put("total", price).put("amountPaid", "0.00")
                         .put("paymentStatus", "UNPAID").put("notes", d.optString("notes")).put("source", "POSTAZIONE").put("local", true)
                         .put("version", 0).put("extras", new JSONArray()).put("products", new JSONArray());
+                if (pet != null) a.put("petId", pet.optString("id"));
                 if (d.has("customerId")) {
                     JSONObject c = find(arr(snap, "customers"), d.getString("customerId"));
                     a.put("customerId", d.getString("customerId"));
@@ -464,6 +468,56 @@ public final class LocalApply {
                 p.put("galleryKeys", d.optJSONArray("galleryKeys") == null ? new JSONArray() : new JSONArray(d.getJSONArray("galleryKeys").toString()));
                 JSONObject b = snap.optJSONObject("business");
                 if (b != null) b.put("name", d.optString("name")).put("address", p.opt("address")).put("phone", p.opt("phone"));
+                break;
+            }
+            // ---- v8: animali, taglie, pensione ----
+            case "pet.save": {
+                JSONObject nc = d.optJSONObject("newCustomer");
+                String customerId = nc != null ? nc.getString("id") : d.getString("customerId");
+                if (nc != null && find(arr(snap, "customers"), customerId) == null)
+                    arr(snap, "customers").put(new JSONObject().put("id", customerId).put("name", nc.optString("name")).put("phone", nc.optString("phone")).put("email", nc.opt("email")).put("points", 0).put("local", true));
+                JSONArray pets = arr(snap, "pets");
+                JSONObject p = find(pets, d.getString("petId"));
+                if (p == null) { p = new JSONObject().put("id", d.getString("petId")).put("active", true).put("local", true); pets.put(p); }
+                p.put("customerId", customerId);
+                for (String k : new String[]{"name", "species", "breed", "size", "weightKg", "sex", "birthDate", "coatType", "microchip", "behaviourNotes", "alert", "vaccinationDate", "antiparasiticDate", "recallWeeks"})
+                    p.put(k, d.has(k) && !"".equals(d.opt(k)) ? d.opt(k) : JSONObject.NULL);
+                if (!d.has("species")) p.put("species", "DOG");
+                if (!d.has("size")) p.put("size", "MEDIUM");
+                break;
+            }
+            case "pet.active": {
+                JSONObject p = find(arr(snap, "pets"), d.getString("petId"));
+                if (p != null) p.put("active", d.getBoolean("active"));
+                break;
+            }
+            case "service.sizes": {
+                JSONArray all = arr(snap, "serviceSizes"), keep = new JSONArray();
+                for (int i = 0; i < all.length(); i++) if (!d.getString("serviceId").equals(all.getJSONObject(i).optString("serviceId"))) keep.put(all.get(i));
+                JSONArray sizes = d.optJSONArray("sizes");
+                if (sizes != null) for (int i = 0; i < sizes.length(); i++) keep.put(new JSONObject(sizes.getJSONObject(i).toString()).put("serviceId", d.getString("serviceId")));
+                snap.put("serviceSizes", keep);
+                break;
+            }
+            case "boarding.stay.create": {
+                JSONObject b = snap.optJSONObject("boarding");
+                if (b == null) break;
+                JSONArray stays = arr(b, "stays");
+                if (find(stays, d.getString("stayId")) != null) break;
+                JSONObject pet = find(arr(snap, "pets"), d.getString("petId")), c = find(arr(snap, "customers"), d.getString("customerId"));
+                long nights = java.time.temporal.ChronoUnit.DAYS.between(java.time.LocalDate.parse(d.getString("checkIn")), java.time.LocalDate.parse(d.getString("checkOut")));
+                JSONObject st = b.optJSONObject("settings");
+                BigDecimal daily = Money.of(st == null ? "0" : st.optString("dailyPrice", "0"));
+                stays.put(new JSONObject().put("id", d.getString("stayId")).put("customerId", d.getString("customerId")).put("ownerName", c == null ? "" : c.optString("name")).put("petId", d.getString("petId"))
+                        .put("petName", pet == null ? "" : pet.optString("name")).put("species", pet == null ? "DOG" : pet.optString("species")).put("size", pet == null ? "MEDIUM" : pet.optString("size"))
+                        .put("checkIn", d.getString("checkIn")).put("checkOut", d.getString("checkOut")).put("nights", nights).put("status", d.optString("status", "CONFIRMED"))
+                        .put("dailyPrice", Money.str(daily)).put("total", Money.str(daily.multiply(BigDecimal.valueOf(nights)))).put("notes", d.opt("notes")).put("source", "STATION").put("local", true));
+                break;
+            }
+            case "boarding.stay.status": {
+                JSONObject b = snap.optJSONObject("boarding");
+                JSONObject st = b == null ? null : find(arr(b, "stays"), d.getString("stayId"));
+                if (st != null) st.put("status", d.getString("status"));
                 break;
             }
             case "consent.sign": {

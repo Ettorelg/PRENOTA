@@ -33,8 +33,11 @@ import { ensureServicePricingSchema } from "@/lib/ensure-service-pricing-schema"
 import { LogoutButton } from "@/app/app/logout-button";
 import { getPublicAvailability } from "@/modules/availability/application/public-availability";
 import { createPublicAppointment } from "./actions";
-import { joinDayWaitlist, joinServiceWaitlist } from "./actions";
+import { joinDayWaitlist, joinServiceWaitlist, requestBoardingStay } from "./actions";
 import { BookingDetailsForm } from "./booking-details-form";
+import { COMMON_BREEDS, PET_SIZES, PET_SPECIES, priceForSize, SIZE_LABELS, SPECIES_LABELS, type PetSize } from "@/lib/pets/domain";
+import { ensurePetSchema } from "@/lib/pets/schema";
+import { boardingSettings, sizePrices } from "@/lib/pets/service";
 import { BookingFilters } from "./booking-filters";
 import { describePointAward } from "@/modules/fidelity/domain/rewards";
 import { zonedLocalToUtc } from "@/modules/availability/domain/timezone";
@@ -73,7 +76,7 @@ export default async function Page({
   searchParams,
 }: {
   params: Promise<{ slug: string }>;
-  searchParams: Promise<{ service?: string; date?: string; staff?: string;waitlist?:string; extras?: string }>;
+  searchParams: Promise<{ service?: string; date?: string; staff?: string;waitlist?:string; extras?: string; taglia?: string; animale?: string; pensione?: string; messaggio?: string }>;
 }) {
   const [{ slug }, q] = await Promise.all([params, searchParams]);
   const [b] = await db
@@ -90,6 +93,11 @@ export default async function Page({
   const words = vocabularyFor({ category: cat.category, businessType: cat.businessType, overrides: parseVocabularyOverrides(cat.vocabularyOverrides) });
   const catProfile = categoryProfile(cat.category);
   const session = await auth.api.getSession({ headers: await headers() });
+  const petKind = catProfile?.pet?.kind ?? null;
+  // Animali del cliente collegato (per sceglierli nella prenotazione).
+  const myPets = petKind && session ? await (async () => { await ensurePetSchema(); return (await db.execute(sql`select p.id, p.name, p.species, p.size from pets p join customer_relations c on c.id=p.customer_relation_id where p.business_id=${b.id} and c.user_id=${session.user.id} and p.active order by p.name`)).rows as { id: string; name: string; species: string; size: PetSize }[]; })() : [];
+  const chosenPet = myPets.find(p => p.id === q.animale);
+  const petSize: PetSize | null = chosenPet?.size ?? (PET_SIZES.includes(q.taglia as PetSize) ? q.taglia as PetSize : null);
   const [profile] = session
     ? await db
         .select({ phone: users.phone })
@@ -211,6 +219,12 @@ export default async function Page({
     )
     .orderBy(asc(serviceCategories.sortOrder), asc(services.name));
   const service = catalog.find((x) => x.id === q.service);
+  const serviceSizes = petKind === "GROOMING" ? await sizePrices(b.id) : {};
+  const needsSize = Boolean(petKind === "GROOMING" && service && serviceSizes[service.id]?.length && !petSize);
+  if (service && petKind === "GROOMING" && petSize) {
+    const sized = priceForSize({ durationMinutes: service.duration, price: Number(service.price) }, serviceSizes[service.id] ?? [], petSize);
+    if (sized.variant) Object.assign(service, { duration: sized.durationMinutes, price: sized.price.toFixed(2), repeatDurationMinutes: null, repeatPriceEnabled: false });
+  }
   const allowedAdditionalIds = service?.additionalServiceMode === "SELECTED" ? (await db.select({ id: serviceAdditionalCompatibilities.additionalServiceId }).from(serviceAdditionalCompatibilities).where(and(eq(serviceAdditionalCompatibilities.businessId, b.id), eq(serviceAdditionalCompatibilities.primaryServiceId, service.id)))).map(item => item.id) : [];
   const selectedExtraIds = [...new Set((q.extras ?? "").split(",").filter(Boolean))].filter(id => id !== service?.id && catalog.some(item => item.id === id) && service?.additionalServiceMode !== "NONE" && (service?.additionalServiceMode === "ALL" || allowedAdditionalIds.includes(id))).slice(0, 5);
   const selectedExtras = catalog.filter(item => selectedExtraIds.includes(item.id));
@@ -259,7 +273,7 @@ export default async function Page({
   const selectedDayStart=zonedLocalToUtc(`${date}T00:00`,b.timezone),selectedDayEnd=zonedLocalToUtc(`${after(date,1)}T00:00`,b.timezone);
   const bookedForDay=service&&service.capacity>1?await db.select({staffId:appointments.staffId,startsAt:appointments.startsAt,staffName:staffMembers.name}).from(appointments).innerJoin(staffMembers,eq(staffMembers.id,appointments.staffId)).where(and(eq(appointments.businessId,b.id),eq(appointments.serviceId,service.id),inArray(appointments.status,["BOOKED","CONFIRMED","ARRIVED"]),gte(appointments.startsAt,selectedDayStart),lt(appointments.startsAt,selectedDayEnd),staffId?eq(appointments.staffId,staffId):undefined)):[];
   const fullCourseSlots=service?Array.from(bookedForDay.reduce((map,item)=>{const key=`${item.staffId}|${item.startsAt.toISOString()}`,group=map.get(key)??{...item,count:0};group.count++;map.set(key,group);return map},new Map<string,{staffId:string;startsAt:Date;staffName:string;count:number}>()).values()).filter(item=>item.count>=service.capacity):[];
-  let slots = service
+  let slots = service && !needsSize
     ? await getPublicAvailability({
         businessId: b.id,
         serviceId: service.id,
@@ -275,7 +289,7 @@ export default async function Page({
     : [];
   if (staffId) slots = slots.filter((x) => x.staffId === staffId);
   slots = slots.filter(x => supportsExtras(x.staffId));
-  if (service && !slots.length && !service.waitlistEnabled)
+  if (service && !needsSize && !slots.length && !service.waitlistEnabled)
     for (let i = 1; i <= 30 && !slots.length; i++) {
       const candidate = after(date, i);
       let found = await getPublicAvailability({
@@ -319,6 +333,7 @@ export default async function Page({
         : items[0].staffName,
   }));
   const theme = catProfile?.color ?? themeColorFor(null);
+  const boarding = petKind === "BOARDING" ? await boardingSettings(b.id) : null;
   return (
     <main className="public-shell">
       <SalonInstall slug={slug} name={b.name} color={theme} />
@@ -422,6 +437,20 @@ export default async function Page({
           </div>
         </section>
       ) : null}
+      {q.pensione === "ok" ? <p className="success-message">Richiesta di soggiorno inviata: riceverai conferma dalla pensione.</p> : null}
+      {q.pensione === "errore" ? <p className="error-message">{q.messaggio ?? "Richiesta non riuscita."}</p> : null}
+      {petKind === "BOARDING" ? <section className="panel boarding-request" id="pensione"><h2>Richiedi un soggiorno in pensione</h2>
+        <p className="muted">{boarding ? `€ ${boarding.dailyPrice.toFixed(2)} a notte. ` : ""}La richiesta viene confermata dalla pensione in base ai posti disponibili.</p>
+        {boarding?.onlineRequests ? <form action={requestBoardingStay} className="compact-form stacked"><input type="hidden" name="slug" value={slug}/>
+          <div className="booking-filters"><label><span>Ingresso</span><input type="date" name="checkIn" min={today} defaultValue={today} required/></label><label><span>Uscita</span><input type="date" name="checkOut" min={today} required/></label></div>
+          {myPets.length ? <select name="petId" defaultValue={chosenPet?.id ?? myPets[0].id}>{myPets.map(p => <option key={p.id} value={p.id}>{p.name} ({SIZE_LABELS[p.size]})</option>)}<option value="new">Un altro animale…</option></select> : null}
+          <input name="petName" placeholder={myPets.length ? "Nome del nuovo animale (se non è tra i tuoi)" : "Nome dell'animale"} required={!myPets.length} maxLength={60}/>
+          <div className="booking-filters"><label><span>Specie</span><select name="petSpecies" defaultValue="DOG">{PET_SPECIES.map(s => <option key={s} value={s}>{SPECIES_LABELS[s]}</option>)}</select></label><label><span>Taglia</span><select name="petSize" defaultValue="MEDIUM">{PET_SIZES.map(s => <option key={s} value={s}>{SIZE_LABELS[s]}</option>)}</select></label></div>
+          <input name="petBreed" placeholder="Razza (facoltativa)" maxLength={80}/>
+          <input name="customerName" defaultValue={session?.user.name ?? ""} placeholder="Nome e cognome" required/><input name="email" type="email" defaultValue={session?.user.email ?? ""} placeholder="Email" required/><input name="phone" defaultValue={profile?.phone ?? ""} placeholder="Telefono" required/>
+          <textarea name="notes" maxLength={1000} placeholder="Alimentazione, terapie, abitudini…"/>
+          <button className="primary-button">Invia richiesta</button></form> : <p className="muted">Le richieste online non sono attive: contatta la pensione.</p>}
+      </section> : null}
       <section className="booking-layout">
         <div>
           <h2>1. {catProfile?.booking.chooseService ?? `Scegli il ${words.service.toLowerCase()}`}</h2>
@@ -453,7 +482,7 @@ export default async function Page({
                       <Link
                         scroll={false}
                         className={`service-card ${service?.id === x.id ? "selected" : ""}`}
-                        href={`/s/${slug}?service=${x.id}&date=${today}`}
+                        href={`/s/${slug}?service=${x.id}&date=${today}${chosenPet ? `&animale=${chosenPet.id}` : petSize ? `&taglia=${petSize}` : ""}`}
                         key={x.id}
                       >
                         <span className="eyebrow">{x.category}</span>
@@ -507,10 +536,13 @@ export default async function Page({
               staff={staff}
               minimumDate={today}
               extras={selectedExtraIds.join(",")}
+              size={petSize ?? undefined}
             />
+            {petKind === "GROOMING" && serviceSizes[service.id]?.length ? <div className="pet-size-picker" aria-label="Taglia dell'animale"><p className="eyebrow">Taglia del tuo animale</p><div className="category-chips">{PET_SIZES.map(size => { const v = priceForSize({ durationMinutes: 0, price: 0 }, serviceSizes[service.id], size); const query = new URLSearchParams({ service: service.id, date, taglia: size }); if (staffId) query.set("staff", staffId); return <Link scroll={false} key={size} className={`category-chip ${petSize === size ? "selected" : ""}`} href={`/s/${slug}?${query}`}>{SIZE_LABELS[size]} · {v.durationMinutes} min · € {v.price.toFixed(2)}</Link>; })}</div>{chosenPet ? <p className="muted">Taglia di {chosenPet.name}: {SIZE_LABELS[chosenPet.size]}</p> : null}</div> : null}
+            {needsSize ? <p className="empty-state">Scegli la taglia del tuo animale per vedere durata, prezzo e orari disponibili.</p> : null}
             <details className="service-category"><summary>Aggiungi altri {words.services.toLowerCase()}<span>{selectedExtras.length ? `${selectedExtras.length} selezionati` : "Facoltativo"}</span></summary>{compatibleExtraCatalog.length ? <div className="service-grid">{compatibleExtraCatalog.map(item => { const active = selectedExtraIds.includes(item.id); const next = active ? selectedExtraIds.filter(id => id !== item.id) : [...selectedExtraIds, item.id].slice(0, 5); const query = new URLSearchParams({ service: service.id, date }); if (staffId) query.set("staff", staffId); if (next.length) query.set("extras", next.join(",")); return <Link className={`service-card ${active ? "selected" : ""}`} href={`/s/${slug}?${query}`} key={item.id}><strong>{active ? "✓ " : "+ "}{item.name}</strong><p>€ {Number(item.price).toFixed(2)} · {item.addsDuration ? `+${item.duration} min` : "nessun tempo aggiuntivo"}</p></Link>})}</div> : <p className="empty-state">Nessun altro servizio compatibile con {staffId ? "l’operatore scelto" : "questa combinazione"}.</p>}</details>
             {!selectedCombinationCompatible && selectedExtras.length ? <p className="error-message">L’operatore scelto non esegue tutti i servizi selezionati. Rimuovi il servizio incompatibile oppure scegli un altro operatore.</p> : null}
-            {compact.length ? (
+            {needsSize ? null : compact.length ? (
               <>
                 <p className="muted">
                   Prima data utile: <strong>{date}</strong>
@@ -539,6 +571,7 @@ export default async function Page({
                   additionalPrice={extraPrice}
                   additionalDuration={extraDuration}
                   showAvailableSeats={service.capacity > 1 || compact.some(slot => slot.totalAvailableSeats > 1)}
+                  pet={petKind === "GROOMING" ? { pets: myPets, size: petSize ?? "MEDIUM", selectedId: chosenPet?.id ?? null, breeds: [...new Set(Object.values(COMMON_BREEDS).flat())] } : null}
                 />
               </>
             ) : (

@@ -1,0 +1,16 @@
+.form-grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(190px,1fr));gap:10px}
+.pet-form label{display:flex;flex-direction:column;gap:4px;font-size:.9rem}
+.pet-badge{display:inline-flex;align-items:center;gap:6px;font-weight:600}
+.pet-size{display:inline-block;min-width:26px;padding:1px 6px;border-radius:8px;background:#e7f1ee;color:#24584c;font-size:.78rem;font-weight:700;text-align:center}
+.pet-alert{display:inline-block;padding:2px 8px;border-radius:8px;background:#fde8e8;color:#9b1c1c;font-size:.82rem;font-weight:600}
+.pet-photo{width:96px;height:96px;border-radius:14px;object-fit:cover;background:#eee}
+.pet-thumb{width:40px;height:40px;border-radius:10px;object-fit:cover;background:#eee}
+.overdue{color:#9b1c1c;font-weight:600}
+.size-matrix{border-collapse:collapse;margin:6px 0}
+.size-matrix th,.size-matrix td{padding:3px 6px;text-align:center}
+.size-matrix input{width:72px}
+.occupancy{display:grid;grid-template-columns:repeat(auto-fill,minmax(64px,1fr));gap:4px;margin:8px 0}
+.occupancy div{border-radius:8px;padding:6px 4px;text-align:center;font-size:.8rem;background:#e7f1ee}
+.occupancy div.busy{background:#fff1d6}
+.occupancy div.full{background:#fde8e8;color:#9b1c1c;font-weight:700}
+.occupancy strong{display:block;font-size:1rem}

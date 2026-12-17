@@ -302,11 +302,15 @@ public final class Engine {
     public synchronized JSONObject modules() { return snapshot == null ? null : snapshot.optJSONObject("modules"); }
 
     /** Carica un'immagine JPEG del profilo (solo amministratori). Ritorna la chiave nel bucket. */
-    public void uploadImage(byte[] jpeg, String filename, Api.Progress progress, Callback<String> cb) {
+    public void uploadImage(byte[] jpeg, String filename, Api.Progress progress, Callback<String> cb) { uploadImage(jpeg, filename, null, progress, cb); }
+
+    /** v8: con petId la foto va nell'archivio privato dell'animale (permesso clienti.edit). */
+    public void uploadImage(byte[] jpeg, String filename, String petId, Api.Progress progress, Callback<String> cb) {
         io.execute(() -> {
             try {
                 java.util.Map<String, String> h = new java.util.HashMap<>();
                 synchronized (this) { if (operator != null) h.put("X-Operator-Id", operator.optString("id")); }
+                if (petId != null) h.put("X-Pet-Id", petId);
                 JSONObject r = Api.upload(baseUrl(), "/api/postazioni/media", bearer(), h, filename, "image/jpeg", jpeg, progress);
                 online = true;
                 String key = r.optString("key");

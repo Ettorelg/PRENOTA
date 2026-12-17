@@ -11,6 +11,9 @@ import { ensureCustomerExtrasSchema } from "@/lib/ensure-customer-extras-schema"
 import { techEntries, techTypes } from "@/modules/customers/application/tech-card";
 import { customerWallet } from "@/modules/wallet/application/wallet";
 import { AppNav } from "../../app-nav";
+import { isPetCategory } from "@/lib/categories/catalogue";
+import { SIZE_LABELS, SPECIES_ICONS, type PetSpecies } from "@/lib/pets/domain";
+import { listPets } from "@/lib/pets/service";
 import { mergeDuplicateCustomers, redeemFidelityReward, saveCustomerAlert } from "./actions";
 
 const rewardLabel = (type: string, value: number, service?: string | null) => type === "FREE_SERVICE"
@@ -28,6 +31,7 @@ export default async function CustomerPage({ params }: { params: Promise<{ id: s
     eq(customerRelations.businessId, context.businessId),
   )).limit(1);
   if (!customer) notFound();
+  const pets = isPetCategory(context.category) ? await listPets(context.businessId, { customerId: id }) : [];
 
   const methodLabel: Record<string, string> = { CASH: "Contanti", CARD: "Carta", TRANSFER: "Bonifico", OTHER: "Altro", PACKAGE: "Seduta pacchetto", GIFT_CARD: "Gift card", PREPAID: "Prepagata" };
   const payments = (await db.execute(sql`select p.id, p.amount, p.method, p.note, p.paid_at, p.reversed_at, p.reversal_reason, a.service_name as service from appointment_payments p join appointments a on a.id=p.appointment_id
@@ -85,6 +89,8 @@ export default async function CustomerPage({ params }: { params: Promise<{ id: s
       <article className="panel"><h2>Pacchetti</h2>{wallet.packages.length ? wallet.packages.map(p => <p key={String(p.id)}><strong>{String(p.name)}</strong> · {p.sessionsTotal - p.sessionsUsed} di {p.sessionsTotal} sedute residue<br/><span className="muted">{names.get(String(p.serviceId)) ?? ""} · scade il {new Date(String(p.expiresAt)).toLocaleDateString("it-IT", { timeZone: context.timezone })}{new Date(String(p.expiresAt)).getTime() < now ? " (SCADUTO)" : ""}</span></p>) : <p className="muted">Nessun pacchetto.</p>}</article>
       <article className="panel"><h2>Prepagate e gift card</h2>{wallet.giftCards.length ? wallet.giftCards.map(g => <p key={String(g.id)}><strong>{g.kind === "GIFT" ? "Gift card" : "Prepagata"} {String(g.code)}</strong> · saldo € {g.balance}<br/><span className="muted">valore iniziale € {g.initialAmount}{g.expiresAt ? ` · scade il ${new Date(String(g.expiresAt)).toLocaleDateString("it-IT", { timeZone: context.timezone })}` : ""}{g.active ? "" : " · disattivata"}</span></p>) : <p className="muted">Nessuna carta.</p>}</article>
     </section>
+    {isPetCategory(context.category) ? <section className="list-section"><h2>Animali <Link className="ghost-button link-button" href={`/app/animali?cliente=${id}`}>Aggiungi animale</Link></h2>
+      {pets.length ? <div className="data-list">{pets.map(p => <article className="data-row" key={p.id}><div><h3>{SPECIES_ICONS[p.species as PetSpecies] ?? "🐾"} <Link href={`/app/animali/${p.id}`}>{p.name}</Link> · {SIZE_LABELS[p.size]}{p.breed ? ` · ${p.breed}` : ""}</h3><p className="muted">{p.alert ? `⚠ ${p.alert} · ` : ""}Prossima toelettatura: {p.nextRecall ? p.nextRecall.split("-").reverse().join("/") : "—"}</p></div></article>)}</div> : <p className="muted">Nessun animale registrato.</p>}</section> : null}
     <section className="list-section"><h2>Scheda tecnica <a className="ghost-button link-button" href={`/app/customers/${id}/scheda-tecnica`} target="_blank" rel="noreferrer">Stampa</a></h2>
       <div className="management-grid">{techGroups.map(type => <article className="panel" key={type}><h3>{type}</h3>{tech.filter(e => e.type === type).map(e => <p key={e.id}><strong>{e.date.split("-").reverse().join("/")}</strong> · {e.text}</p>)}{tech.some(e => e.type === type) ? null : <p className="muted">Nessuna voce.</p>}</article>)}</div>
       <p className="muted">Le voci si aggiungono e modificano dalla postazione (Clienti › scheda tecnica).</p></section>

@@ -138,10 +138,12 @@ final class Consents {
         LinearLayout body = vbox(m);
         sh.box.addView(body);
         body.addView(text(m, "Caricamento dal server…", 14, MUTED, false));
-        if (e.can("clienti.edit") && template(e, "TATTOO") != null) {
+        if (e.can("clienti.edit") && (template(e, "TATTOO") != null || template(e, "GROOMING") != null)) {
             Grid g = new Grid(m, 140, 6, 4);
-            for (String k : new String[]{"TATTOO", "PIERCING"}) if (template(e, k) != null)
-                g.addView(ApptSheet.btn(m, "Firma " + ("TATTOO".equals(k) ? "tatuaggio" : "piercing"), () -> { sh.dialog.dismiss(); sign(m, customerId, null, k, null); }));
+            // v8: consenso toelettatura; per le categorie animali si mostra solo quello
+            String[] kinds = Pets.enabled(e) ? new String[]{"GROOMING"} : new String[]{"TATTOO", "PIERCING"};
+            for (String k : kinds) if (template(e, k) != null)
+                g.addView(ApptSheet.btn(m, "Firma " + ("TATTOO".equals(k) ? "tatuaggio" : "PIERCING".equals(k) ? "piercing" : "toelettatura"), () -> { sh.dialog.dismiss(); sign(m, customerId, null, k, null); }));
             sh.box.addView(g, lpm(-1, -2, dp(m, 4)));
         }
         m.closeButton(sh);

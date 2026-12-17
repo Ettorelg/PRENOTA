@@ -2,6 +2,8 @@ import { and, asc, eq, inArray } from "drizzle-orm";
 import { db } from "@/db/client";
 import { serviceAdditionalCompatibilities, serviceCategories, serviceWaitlist, services, staffMembers } from "@/db/schema";
 import { requireBusinessContext } from "@/lib/business-context";
+import { isPetCategory } from "@/lib/categories/catalogue";
+import { SizeMatrixPanel } from "./size-matrix";
 import { ensureServicePricingSchema } from "@/lib/ensure-service-pricing-schema";
 import { AppNav } from "../app-nav";
 import { ConfirmSubmitButton } from "../confirm-submit-button";
@@ -13,8 +15,9 @@ import {
   updateService,
 } from "./actions";
 
-export default async function ServicesPage() {
+export default async function ServicesPage({ searchParams }: { searchParams?: Promise<{ taglie?: string }> }) {
   const context = await requireBusinessContext();
+  const sizesSaved = Boolean((await searchParams)?.taglie);
   await ensureServicePricingSchema();
   const categories = await db
     .select()
@@ -229,6 +232,7 @@ export default async function ServicesPage() {
           </div>
         </details>
       </section>
+      {context.role === "OWNER" && isPetCategory(context.category) ? <SizeMatrixPanel businessId={context.businessId} saved={sizesSaved}/> : null}
       {context.role === "OWNER" ? <details className="panel action-disclosure">
         <summary><span><b>Lista d’attesa</b><small>{waitlist.length ? `${waitlist.length} richieste attive` : "Nessuna richiesta attiva"}</small></span><i>＋</i></summary>
         <div className="action-disclosure-body">
