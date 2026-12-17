@@ -1,6 +1,6 @@
-# API postazione (v5)
+# API postazione (v6)
 
-v3 estende v2 (che estende v1) senza rompere nulla: tutti i campi e le operazioni precedenti restano validi. Le aggiunte sono marcate **(v2)** / **(v3)** / **(v4)** / **(v5)**. v5 (app 0.7.0) aggiunge profilo, moduli, configurazione del registratore e caricamento immagini; le app precedenti ignorano i campi nuovi.
+v3 estende v2 (che estende v1) senza rompere nulla: tutti i campi e le operazioni precedenti restano validi. Le aggiunte sono marcate **(v2)** / **(v3)** / **(v4)** / **(v5)**. v5 (app 0.7.0) aggiunge profilo, moduli, configurazione del registratore e caricamento immagini; v6 (app 0.8.0) aggiunge appuntamento con più servizi in una transazione, avviso cliente, scheda tecnica, pacchetti a sedute, prepagate e gift card. Le app precedenti ignorano i campi nuovi.
 
 Base URL: `https://prenota.alphasystemsrl.it`. JSON UTF-8. Orari ISO-8601 UTC. Importi stringhe decimali ("25.00").
 
@@ -73,6 +73,18 @@ Tutte le altre chiamate: `Authorization: Bearer <deviceId>.<credential>`. 401 = 
               "closings": [{ "id", "deviceId", "outcome": "DONE"|"UNCERTAIN"|"FAILED", "zNumber"|null, "closingDate": "YYYY-MM-DD", "total", "receiptsCount", "createdAt" }] } // aggiunta compatibile: ultime 10 chiusure Z
 }
 ```
+Aggiunte v6 nella sync:
+```json
+"customers": [{ ..., "alert": "Allergica al PPD" | null }],
+"techTypes": ["Allergie e sensibilità", "Colore", ...],
+"wallet": { "settings": { "packageReceiptAtSale": true },
+            "packageTemplates": [{ "id", "name", "serviceId", "sessions", "price", "validityDays", "active" }],
+            "packages": [{ "id", "customerId", "templateId", "name", "serviceId", "sessionsTotal", "sessionsUsed", "price", "paymentMethod", "expiresAt", "createdAt" }], // con sedute residue, non scaduti da più di 30 giorni
+            "giftCards": [{ "id", "kind": "GIFT"|"PREPAID", "code", "customerId"|null, "beneficiary"|null, "initialAmount", "balance", "paymentMethod", "expiresAt"|null, "active", "createdAt" }] } // attive con saldo > 0
+```
+Metodi di pagamento negli incassi: oltre a CASH/CARD/TRANSFER/OTHER possono comparire `PACKAGE`, `GIFT_CARD`, `PREPAID` (solo dalle operazioni v6).
+Fiscale e regole: vedi `docs/PACCHETTI_BUONI.md`.
+
 Aggiunte v5 nella sync:
 ```json
 "profile": { "name", "address", "city", "postalCode", "phone", "email", "description", "website", "instagram",
@@ -112,7 +124,7 @@ Risposta: `{ "results": [{ "id", "ok": true, "result"?: {...} } | { "id", "ok": 
 | type | data | result | note |
 |---|---|---|---|
 | `appointment.status` (v1) | `{ appointmentId, status: CONFIRMED\|ARRIVED\|COMPLETED\|NO_SHOW\|CANCELLED }` | – | Macchina a stati: BOOKED→CONFIRMED/ARRIVED/COMPLETED/CANCELLED/NO_SHOW, CONFIRMED→ARRIVED/…, ARRIVED→COMPLETED/CANCELLED/NO_SHOW; stato uguale = nessun effetto; altrimenti "Passaggio di stato non consentito (A → B).". COMPLETED: **non** segna mai pagato (UNPAID, o PARTIALLY_PAID/PAID se già incassato) e accredita i punti Fidelity sul prezzo del servizio. CANCELLED: storna il premio Fidelity collegato e offre lo slot alla lista d'attesa. |
-| `appointment.create` (v1) | `{ appointmentId, staffId, serviceId, startsAt, durationMinutes?, customerId?, customer?: { name, phone?, email? }, notes? }` | `{ appointmentId, customerId }` | Cliente: per `customerId`, altrimenti cerca per email o telefono (solo cifre) e se non trovato lo crea. Prezzo/durata "ripetizione" se il cliente ha già completato il servizio; `durationMinutes` (5–480) sovrascrive la durata. Non richiede abilitazione operatore↔servizio né orario futuro (walk-in). Rifiuto se sovrapposto: "Lo slot non è più disponibile per la durata prevista.". Email di conferma se il cliente ha un'email. |
+| `appointment.create` (v1, `extras` v6) | `{ appointmentId, staffId, serviceId, startsAt, durationMinutes?, customerId?, customer?: { name, phone?, email? }, notes?, extras?: [{ extraId?, serviceId, durationMinutes?, price? }] (max 10) }` | `{ appointmentId, customerId, extraIds }` | **v6**: `serviceId` è il servizio principale, `extras` i servizi aggiuntivi in sequenza, creati **nella stessa transazione** con le regole di `appointment.extra.add` (durata/prezzo predefiniti dal catalogo; `addsDuration=false` → 0 min, in parallelo). Se un aggiuntivo fallisce (non abilitato all'operatore, tempo sovrapposto all'appuntamento successivo, servizio inesistente) l'intera operazione è rifiutata con "<servizio>: <motivo> Nessun appuntamento creato." e nulla viene salvato. La disponibilità (`GET disponibilita?durationMinutes=`) va chiesta sulla durata totale. | Cliente: per `customerId`, altrimenti cerca per email o telefono (solo cifre) e se non trovato lo crea. Prezzo/durata "ripetizione" se il cliente ha già completato il servizio; `durationMinutes` (5–480) sovrascrive la durata. Non richiede abilitazione operatore↔servizio né orario futuro (walk-in). Rifiuto se sovrapposto: "Lo slot non è più disponibile per la durata prevista.". Email di conferma se il cliente ha un'email. |
 | `appointment.reschedule` | `{ appointmentId, startsAt, staffId?, expectedVersion? }` | `{ startsAt, endsAt, staffId }` | Spostamento **diretto** (cliente presente/al telefono). Solo BOOKED/CONFIRMED; operatore abilitato al servizio; futuro; dentro il turno; non in assenza; non sovrapposto ("Fascia non disponibile."); non su slot riservato da un'altra richiesta. Le richieste di spostamento pendenti dell'appuntamento vengono superate. Promemoria re-inviato (se i promemoria sono attivi: il registro è per orario, il nuovo orario genera un nuovo promemoria). |
 | `appointment.service` | `{ appointmentId, serviceId, durationMinutes? }` | `{ price, durationMinutes, endsAt }` | Solo appuntamenti attivi. Ricalcola prezzo/durata (anche ripetizione); nessun controllo orario (come in dashboard). |
 | `appointment.extra.add` | `{ appointmentId, extraId?, serviceId, durationMinutes: 0-480, price }` | `{ extraId }` | Servizio aggiuntivo abilitato all'operatore. `durationMinutes` 0 = in parallelo; altrimenti allunga la fine e rifiuta se tocca l'appuntamento successivo. |
@@ -135,6 +147,10 @@ Risposta: `{ "results": [{ "id", "ok": true, "result"?: {...} } | { "id", "ok": 
 | `payment.record` (v1) | `cassa.incassa` | `{ appointmentId, amount > 0, method: CASH\|CARD\|TRANSFER\|OTHER, note? }` | `{ amountPaid, paymentStatus, total }` | Se l'appuntamento non è COMPLETED viene prima completato (stesse regole di `appointment.status`). Rifiuto oltre il residuo: "L’importo supera il residuo di € X.". PARTIALLY_PAID o PAID. |
 | `appointment.price` | `cassa.incassa` | `{ appointmentId, price ≥ 0, expectedVersion? }` | `{ price }` | Con `expectedVersion` diversa dall'attuale → "L’appuntamento è stato modificato...". Se COMPLETED adegua i punti Fidelity. |
 | `fidelity.redeem` | `cassa.incassa` | `{ customerId, ruleId, appointmentId? }` | `{ redemptionId, pointsSpent }` | Scala i punti della regola ("Punti insufficienti..."). Con `appointmentId` il riscatto è stornato se l'appuntamento viene annullato. |
+| `package.sell` (v6) | `cassa.incassa` | `{ packageId?, customerId, templateId, method: CASH\|CARD\|TRANSFER\|OTHER }` | `{ packageId, name, price, sessions, expiresAt, receiptAtSale }` | Vende un pacchetto (modello attivo): incasso ricevuto subito. `receiptAtSale` (impostazione `wallet.settings`, predefinita true) dice all'app se emettere lo scontrino alla vendita (pacchetto = buono monouso). |
+| `package.consume` (v6) | `cassa.incassa` | `{ appointmentId, packageId? }` | `{ packageId, sessionsUsed, sessionsTotal, covered, payment }` | Scala una seduta da un pacchetto del cliente dell'appuntamento per il suo **servizio principale** (senza `packageId`: il valido che scade prima) e registra un pagamento `PACKAGE` pari al prezzo del servizio principale (mai oltre il residuo). Aggiuntivi e articoli restano da incassare. Una sola seduta per appuntamento. Rifiuti: "Nessun pacchetto valido per questo servizio.", "Pacchetto scaduto.", "Sedute del pacchetto esaurite.", "Seduta di pacchetto già usata per questo appuntamento.". Nessuno scontrino. |
+| `giftcard.sell` (v6) | `cassa.incassa` | `{ cardId?, kind: GIFT\|PREPAID, code?, customerId?, beneficiary?, amount > 0, method, validityDays? }` | `{ cardId, code, balance, expiresAt, fiscalReceipt: false }` | Gift card (anche senza cliente) o prepagata (cliente obbligatorio). Codice generato `GC-XXXX-XXXX` se assente (maiuscolo, univoco per attività). Buono multiuso: **nessuno scontrino alla vendita**. |
+| `giftcard.pay` (v6) | `cassa.incassa` | `{ appointmentId, code\|cardId, amount }` | `{ cardId, code, balance, payment }` | Paga **l'intero conto** con la carta: rifiuto se il conto ha già incassi ("…già un acconto…") o se `amount` ≠ totale ("…non si può dividere il conto…"), carta scaduta/disattivata, saldo insufficiente; prepagata solo del cliente dell'appuntamento. Il saldo residuo resta sulla carta (riscatto parziale). Pagamento con metodo `GIFT_CARD`/`PREPAID`. |
 | `fiscal.receipt` (v1) | `cassa.fiscale` | `{ appointmentId?, amount, documentNumber?, documentDate?, outcome: EMITTED\|UNCERTAIN\|FAILED, model, detail? }` | – | Registro esiti, nessun effetto contabile. |
 | `fiscal.closing` (v3, app 0.4.0) | `chiusure` (o admin) | `{ closingId, kind: "Z", outcome: DONE\|UNCERTAIN\|FAILED, model?, zNumber? (1-9999), closingDate: YYYY-MM-DD, total, receiptsCount, detail? }` | `{ closingId }` | Registro chiusure fiscali Z (tabella `fiscal_closings`). Stesso `closingId` = aggiornamento della stessa chiusura (es. UNCERTAIN poi verificata DONE/FAILED), mai una seconda riga; `zNumber` già noto non viene cancellato. Visibili in dashboard › Scontrini › Chiusure fiscali Z. |
 
@@ -145,6 +161,23 @@ Risposta: `{ "results": [{ "id", "ok": true, "result"?: {...} } | { "id", "ok": 
 | `customer.update` | `{ customerId, name?, phone?, email?, notes? }` | – | Solo i campi presenti; `null`/`""` svuota phone/email/notes. Email salvata minuscola. |
 | `customer.reminders` (v4) | `{ customerId, optOut: boolean }` | `{ optOut }` | Disattiva (`true`) o riattiva i promemoria automatici per il cliente (stesso campo del link "non ricevere più promemoria"). |
 | `customer.merge` | `{ customerId }` | `{ merged: [ids] }` | Unisce nel cliente i duplicati con stessa email o stesso telefono (appuntamenti, riscatti, punti sommati). Rifiuto se il cliente non ha email né telefono. |
+
+### Clienti v6 (`clienti.edit`; tipi solo `admin`)
+
+| type | data | result | note |
+|---|---|---|---|
+| `customer.update` (campo `alert` v6) | `{ customerId, …, alert?: string\|null (max 300) }` | – | Avviso importante (allergie, attenzioni) mostrato in evidenza in "Nuovo appuntamento", scheda appuntamento, incasso e scheda cliente. |
+| `customer.tech.save` | `{ entryId?, customerId, type (2-60), date: YYYY-MM-DD, text (1-4000) }` | `{ entryId }` | Scheda tecnica: crea o (stesso `entryId`) modifica una voce datata. |
+| `customer.tech.delete` | `{ entryId }` | – | |
+| `customer.tech.types` | `{ names: [..] (1-30) }` | `{ types }` | Solo admin. Sostituisce l'elenco dei tipi (predefiniti: Allergie e sensibilità, Colore, Mantenimento, Prodotti utilizzati, Struttura/stato capello, Tecnica eseguita). |
+
+### Pacchetti e carte, configurazione (v6, solo `admin`)
+
+| type | data | result | note |
+|---|---|---|---|
+| `package.template.save` | `{ templateId?, name, serviceId, sessions 1-100, price, validityDays 1-3650, active? }` | `{ templateId }` | Crea/modifica un modello di pacchetto (anche da dashboard › Pacchetti e gift card). |
+| `giftcard.active` | `{ cardId, active }` | `{ active }` | Disattiva/riattiva una carta. |
+| `wallet.settings` | `{ packageReceiptAtSale }` | | Scontrino alla vendita del pacchetto (predefinito true). |
 
 ### Magazzino (`magazzino`, modulo magazzino attivo)
 
@@ -221,6 +254,9 @@ Tutte con `Authorization` della postazione, `Cache-Control: no-store`.
 }
 ```
 Appuntamenti e pagamenti dal più recente (max 500). 400 id non valido, 404 cliente non trovato.
+
+Aggiunte v6 alla scheda cliente: `customer.alert`, `techTypes: [..]`, `techEntries: [{ id, type, date: "YYYY-MM-DD", text, author, updatedAt }]` (per tipo, dalla più recente),
+`wallet: { packages: [...], giftCards: [...] }` (tutti, anche esauriti/scaduti; formato come nella sync).
 
 ### `GET /api/postazioni/report?from=YYYY-MM-DD&to=YYYY-MM-DD`
 Stesse cifre di `/app/statistics` (ricavi solo su appuntamenti COMPLETED, al prezzo del servizio). Date mancanti/non valide/invertite → oggi.

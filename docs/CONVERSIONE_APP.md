@@ -3,7 +3,7 @@
 Principio (come AlphaMenu): **tutta l'operatività nell'app postazione**; online resta la dashboard del titolare.
 Le funzioni di configurazione sono anche nell'app, riservate agli operatori "amministratore".
 
-Stato con l'app 0.7.0 (API v5): ogni funzione della dashboard `/app` è disponibile nell'app, tranne quelle 🌐 che restano solo online.
+Stato con l'app 0.8.0 (API v6): ogni funzione della dashboard `/app` è disponibile nell'app, tranne quelle 🌐 che restano solo online.
 La dashboard può quindi essere ridotta a quelle funzioni (più eventuali viste di consultazione).
 
 Legenda: ✅ nell'app · 🌐 solo online
@@ -61,6 +61,10 @@ Legenda: ✅ nell'app · 🌐 solo online
 | | Registratore telematico (modello, indirizzo, porta, reparto, verifica) | ✅ admin "Fiscale" `fiscal.settings` (v5), "Verifica" prova la configurazione prima di salvarla |
 | | Ultimi scontrini | ✅ registro scontrini della postazione |
 | Nuovo (da AlphaMenu) | Chiusura giornaliera, incassi per metodo, contatore Z DCR13 | ✅ solo app |
+| **Clienti** (v6) | Avviso importante del cliente | ✅ "Modifica cliente" `customer.update.alert`; in dashboard nella scheda cliente |
+| | Scheda tecnica (voci datate per tipo, storico, stampa/PDF) | ✅ "Scheda tecnica" `customer.tech.*`; dashboard: consultazione e stampa; tipi in dashboard › Pacchetti e gift card |
+| **Pacchetti e gift card** `/app/pacchetti` (v6) | Modelli di pacchetto, scontrino alla vendita, elenco carte, saldi clienti | ✅ vendita/uso dall'app; modelli anche `package.template.save` (admin) |
+| **Agenda** (v6) | Appuntamento con più servizi | ✅ "Nuovo appuntamento" con scelta multipla per categoria, `appointment.create.extras` |
 
 ### Perché alcune funzioni restano solo online (🌐)
 
