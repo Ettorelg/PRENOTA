@@ -1,7 +1,8 @@
 import { sql } from "drizzle-orm";
 import { z } from "zod";
 import { db } from "@/db/client";
-import { parseModules } from "@/lib/business-settings";
+import { BUSINESS_TYPES, normalizeBusinessType, OPTIONAL_MODULES, parseModules, serializeModules } from "@/lib/business-settings";
+import { businessMediaPrefix, businessProfileSchema, MAX_GALLERY_IMAGES, saveBusinessProfileFor } from "@/lib/business-profile";
 import { ensureAdditionalServicesSchema } from "@/lib/ensure-additional-services-schema";
 import { ensureFidelitySchema } from "@/lib/ensure-fidelity-schema";
 import { ensureInventorySchema } from "@/lib/ensure-inventory-schema";
@@ -25,6 +26,7 @@ import { DomainError, type ActorContext, type DeferredTask, type Tx, type UnitOp
 import { addStaffAbsence, assignServiceToStaff, createStaffMember, deleteStaffMember, removeServiceFromStaff, saveWorkingDay, updateStaffMember } from "@/modules/staff/application/staff";
 import type { StationDevice } from "./auth";
 import { fiscalClosingSchema } from "./fiscal-closing";
+import { fiscalSettingsSchema, storeFiscalSettings } from "./fiscal-settings";
 import { ensureStationSchema } from "./schema";
 
 export class OperationError extends Error { constructor(message: string, public retry = false) { super(message); } }
@@ -32,6 +34,7 @@ export class OperationError extends Error { constructor(message: string, public 
 const uuid = z.string().uuid();
 const isoInstant = z.string().datetime({ offset: true }).transform(value => new Date(value));
 const money = z.coerce.number().min(0).max(100000);
+export const ADMIN_PERMISSION = "admin";
 export const operationSchema = z.object({ id: uuid, type: z.string(), operatorId: uuid.nullish(), at: z.string().optional(), data: z.record(z.string(), z.unknown()) });
 export type StationOperation = z.infer<typeof operationSchema>;
 export type OperationResult = { id: string; ok: boolean; error?: string; retry?: boolean; result?: unknown };
@@ -40,7 +43,7 @@ type Ctx = { tx: Tx; options: UnitOptions; actor: ActorContext; device: StationD
 type Handler = { permission: string; run: (ctx: Ctx) => Promise<unknown> };
 
 /** Permesso richiesto per tipo ("admin" = solo operatori amministratori). */
-const ADMIN = "admin";
+const ADMIN = ADMIN_PERMISSION;
 
 const serviceFields = z.object({
   categoryId: uuid, name: z.string().trim().min(2).max(100), description: z.string().trim().max(180).nullish(),
@@ -205,6 +208,28 @@ const HANDLERS: Record<string, Handler> = {
     // Le impostazioni vivono fuori dalla transazione dell'operazione (stessa funzione della dashboard).
     return saveReminderSettings(actor.businessId, { ...data, channels: { ...data.channels, SMS: false } });
   } },
+  // ---- v5: configurazione (solo operatori admin) ----
+  "fiscal.settings": { permission: ADMIN, run: async ({ tx, actor, op }) => storeFiscalSettings(tx, actor.businessId, fiscalSettingsSchema.parse(op.data)) },
+  "business.modules": { permission: ADMIN, run: async ({ tx, actor, op }) => {
+    const data = z.object({ modules: z.array(z.enum(OPTIONAL_MODULES)).max(OPTIONAL_MODULES.length), businessType: z.enum(BUSINESS_TYPES).nullish() }).parse(op.data);
+    const modules = serializeModules(data.modules), businessType = data.businessType ? normalizeBusinessType(data.businessType) : undefined;
+    const rows = await tx.execute(sql`update businesses set enabled_modules=${modules}, ${businessType ? sql`business_type=${businessType}, ` : sql``}updated_at=now() where id=${actor.businessId} returning business_type`);
+    return { modules: parseModules(modules), businessType: (rows.rows[0] as { business_type?: string } | undefined)?.business_type ?? null };
+  } },
+  "business.profile": { permission: ADMIN, run: async ({ actor, op }) => {
+    const prefix = businessMediaPrefix(actor.businessId);
+    const mediaKey = z.string().max(300).refine(key => key.startsWith(prefix) && !key.includes(".."), "Immagine non valida.");
+    const text = (max: number) => z.string().trim().max(max).nullish().transform(value => value ?? "");
+    const data = z.object({
+      name: z.string().trim().min(2).max(120), address: text(160), city: text(80), postalCode: text(16), phone: text(30),
+      email: z.string().trim().email().nullish().or(z.literal("")).transform(value => value ?? ""), description: text(800), website: text(200), instagram: text(100),
+      logoKey: mediaKey.nullish().or(z.literal("")), coverKey: mediaKey.nullish().or(z.literal("")), galleryKeys: z.array(mediaKey).max(MAX_GALLERY_IMAGES).default([]),
+    }).parse(op.data);
+    const profile = businessProfileSchema.parse({ ...data, logoKey: data.logoKey ?? "", coverKey: data.coverKey ?? "", galleryKeys: [...new Set(data.galleryKeys)].join(",") });
+    // Fuori dalla transazione dell'operazione (stessa funzione della dashboard).
+    await saveBusinessProfileFor(actor.businessId, profile);
+    return { saved: true };
+  } },
   // ---- v2: amministrazione (solo operatori admin) ----
   "category.create": { permission: ADMIN, run: async ({ actor, op, options }) => {
     const data = z.object({ categoryId: uuid.nullish(), name: z.string().trim().min(2).max(60) }).parse(op.data);
@@ -244,7 +269,7 @@ function ensureSchemas() {
 /** Permessi il cui ambito si restringe al membro dello staff collegato (come il ruolo STAFF della dashboard). */
 const SCOPED_PERMISSIONS = new Set(["agenda.edit"]);
 
-async function operatorAllowed(device: StationDevice, operatorId: string | null | undefined, permission: string) {
+export async function operatorAllowed(device: StationDevice, operatorId: string | null | undefined, permission: string) {
   if (!operatorId) throw new OperationError("Operatore mancante.");
   const rows = await db.execute(sql`select name, permissions, admin, active, staff_member_id from station_operators where id=${operatorId} and business_id=${device.businessId}`);
   const op = rows.rows[0] as { name: string; permissions: string; admin: boolean; active: boolean; staff_member_id: string | null } | undefined;

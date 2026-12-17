@@ -112,7 +112,7 @@ public class MainActivity extends Activity {
         handler.postDelayed(this, UPDATE_CHECK_MS);
     } };
 
-    @Override protected void onDestroy() { engine.removeListener(onChange); handler.removeCallbacksAndMessages(null); super.onDestroy(); }
+    @Override protected void onDestroy() { engine.removeListener(onChange); handler.removeCallbacksAndMessages(null); clockHandler.removeCallbacksAndMessages(null); super.onDestroy(); }
     int[] cut = new int[4];
     View cutBar, cutBody;
 
@@ -153,6 +153,22 @@ public class MainActivity extends Activity {
     @Override public void onBackPressed() {
         if (drawerOpen) { setDrawer(false); return; }
         super.onBackPressed();
+    }
+
+    // ---------------------------------------------------------------- risultati di altre app (foto)
+    interface ResultHandler { void handle(int resultCode, android.content.Intent data); }
+    static final int REQ_EXTERNAL = 4201;
+    ResultHandler pendingResult;
+
+    void startForResult(android.content.Intent i, ResultHandler h) {
+        pendingResult = h;
+        try { startActivityForResult(i, REQ_EXTERNAL); }
+        catch (Exception e) { pendingResult = null; toast("Nessuna app disponibile per questa azione"); }
+    }
+
+    @Override protected void onActivityResult(int requestCode, int resultCode, android.content.Intent data) {
+        super.onActivityResult(requestCode, resultCode, data);
+        if (requestCode == REQ_EXTERNAL && pendingResult != null) { ResultHandler h = pendingResult; pendingResult = null; h.handle(resultCode, data); }
     }
 
     @Override protected void onResume() { super.onResume(); immersive(); engine.startLoop(); resetLock(); engine.syncAsync(null); }
@@ -405,36 +421,67 @@ public class MainActivity extends Activity {
     // ================================================================ area di lavoro
     View topBar(boolean withLock) { return topBar(withLock, false); }
 
-    /** Barra superiore compatta (~36dp); con menu=true mostra il pulsante ☰ del cassetto laterale. */
+    /** Altezza della barra: compatta sui telefoni, più alta e leggibile sui tablet (sw >= 600dp). */
+    int barHeightDp() { return tablet(this) ? 60 : 44; }
+
+    TextView clock;
+    final android.os.Handler clockHandler = new android.os.Handler(android.os.Looper.getMainLooper());
+    final Runnable clockTick = new Runnable() { public void run() {
+        updateClock();
+        long now = System.currentTimeMillis();
+        clockHandler.postDelayed(this, 60_000 - (now % 60_000) + 50);
+    } };
+
+    String nowLabel() { return java.time.ZonedDateTime.now(engine.zone()).format(HM); }
+
+    void updateClock() {
+        if (clock != null) clock.setText(nowLabel());
+        if (nowLineUpdater != null) nowLineUpdater.run();
+    }
+
+    /** Runnable della linea "adesso" dell'agenda (null se non visibile). */
+    Runnable nowLineUpdater;
+
+    /** Barra superiore: orologio sempre visibile; con menu=true mostra il pulsante ☰ del cassetto laterale. */
     View topBar(boolean withLock, boolean menu) {
+        boolean big = tablet(this);
+        int h = barHeightDp();
         LinearLayout bar = hbox(this);
         bar.setBackgroundColor(BRAND);
-        bar.setPadding(dp(this, menu ? 2 : 12), dp(this, 2), dp(this, 6), dp(this, 2));
-        bar.setMinimumHeight(dp(this, 36));
+        bar.setPadding(dp(this, menu ? 2 : 12), 0, dp(this, 6), 0);
+        bar.setMinimumHeight(dp(this, h));
         barBase = new int[]{bar.getPaddingLeft(), bar.getPaddingTop(), bar.getPaddingRight(), bar.getPaddingBottom()};
         cutBar = bar;
         if (menu) {
-            TextView burger = text(this, "\u2630", 20, WHITE, true);
+            TextView burger = text(this, "\u2630", big ? 26 : 22, WHITE, true);
             burger.setTag("menu-button");
             burger.setContentDescription("Menu");
             burger.setGravity(Gravity.CENTER);
             burger.setOnClickListener(v -> setDrawer(!drawerOpen));
-            bar.addView(burger, lp(dp(this, 44), dp(this, 36)));
+            bar.addView(burger, lp(dp(this, big ? 56 : 44), dp(this, h)));
         }
-        TextView biz = text(this, engine.businessName().isEmpty() ? "Alpha Prenota" : engine.businessName(), 16, WHITE, true);
+        clock = text(this, nowLabel(), big ? 26 : 20, WHITE, true);
+        clock.setTag("top-clock");
+        clock.setSingleLine(true);
+        clock.setPadding(dp(this, menu ? 2 : 0), 0, dp(this, big ? 16 : 10), 0);
+        clock.setContentDescription("Ora attuale");
+        bar.addView(clock);
+        clockHandler.removeCallbacks(clockTick);
+        clockHandler.post(clockTick);
+        TextView biz = text(this, engine.businessName().isEmpty() ? "Alpha Prenota" : engine.businessName(), big ? 19 : 15, WHITE, true);
         biz.setSingleLine(true);
         biz.setEllipsize(android.text.TextUtils.TruncateAt.END);
         bar.addView(biz, weight(1));
         JSONObject op = engine.operator();
         if (op != null) {
-            TextView who = text(this, op.optString("name"), 13, WHITE, false);
+            TextView who = text(this, op.optString("name"), big ? 16 : 13, WHITE, false);
             who.setSingleLine(true);
             who.setEllipsize(android.text.TextUtils.TruncateAt.END);
             who.setMaxWidth(dp(this, 120));
             who.setPadding(dp(this, 6), 0, dp(this, 6), 0);
             bar.addView(who);
         }
-        syncChip = text(this, "", 12, WHITE, false);
+        syncChip = text(this, "", big ? 14 : 12, WHITE, false);
         syncChip.setSingleLine(true);
         syncChip.setPadding(dp(this, 8), dp(this, 3), dp(this, 8), dp(this, 3));
         syncChip.setBackground(round(0x33FFFFFF, dp(this, 12), 0, 0));
@@ -443,12 +490,12 @@ public class MainActivity extends Activity {
         updateChip();
         if (withLock) {
             Button lock = button(this, "Blocca", 0x33FFFFFF, WHITE);
-            lock.setTextSize(13);
+            lock.setTextSize(big ? 15 : 13);
             lock.setMinHeight(dp(this, 28)); lock.setMinimumHeight(dp(this, 28));
             lock.setMinWidth(0); lock.setMinimumWidth(0);
             lock.setPadding(dp(this, 10), 0, dp(this, 10), 0);
             lock.setOnClickListener(v -> engine.lock());
-            LinearLayout.LayoutParams p = lp(-2, dp(this, 30)); p.leftMargin = dp(this, 6);
+            LinearLayout.LayoutParams p = lp(-2, dp(this, big ? 40 : 32)); p.leftMargin = dp(this, 6);
             bar.addView(lock, p);
         }
         return bar;
@@ -478,6 +525,8 @@ public class MainActivity extends Activity {
         if (engine.can("magazzino")) out.add(new String[]{"magazzino", "Magazzino"});
         if (admin) out.add(new String[]{"fidelity", "Fidelity"});
         if (admin) out.add(new String[]{"promemoria", "Promemoria"});
+        if (admin) out.add(new String[]{"profilo", "Profilo attività"});
+        if (admin) out.add(new String[]{"moduli", "Moduli"});
         if (engine.can("report.view")) out.add(new String[]{"report", "Report"});
         if (engine.can("chiusure")) out.add(new String[]{"chiusura", "Chiusura"});
         if (engine.can("cassa.fiscale") || admin) out.add(new String[]{"fiscale", "Fiscale"});
@@ -577,6 +626,7 @@ public class MainActivity extends Activity {
     void showTab() {
         content.removeAllViews();
         refreshTab = null;
+        nowLineUpdater = null;
         switch (tab) {
             case "home": if (engine.can("agenda.view")) { HomeScreen.show(this); return; } break;
             case "agenda": if (engine.can("agenda.view")) { agendaTab(); return; } break;
@@ -587,6 +637,8 @@ public class MainActivity extends Activity {
             case "magazzino": if (engine.can("magazzino")) { InventoryScreen.show(this); return; } break;
             case "fidelity": if (engine.isAdmin()) { FidelityScreen.show(this); return; } break;
             case "promemoria": if (engine.isAdmin()) { RemindersScreen.show(this); return; } break;
+            case "profilo": if (engine.isAdmin()) { ProfileScreen.show(this); return; } break;
+            case "moduli": if (engine.isAdmin()) { ModulesScreen.show(this); return; } break;
             case "richieste": if (engine.can("agenda.view")) { RequestsScreen.page(this); return; } break;
             case "report": if (engine.can("report.view")) { ReportScreen.show(this); return; } break;
             case "chiusura": if (engine.can("chiusure")) { ClosingScreen.show(this); return; } break;
@@ -738,6 +790,7 @@ public class MainActivity extends Activity {
             View old = gridHolder.getChildCount() > 0 ? gridHolder.getChildAt(0) : null;
             if (old != null && old.getTag() instanceof Integer) { scroll[0] = (Integer) old.getTag(); }
             gridHolder.removeAllViews();
+            nowLineUpdater = null;
             if ("week".equals(agendaView)) {
                 LocalDate monday = day.minusDays(day.getDayOfWeek().getValue() - 1);
                 label.setText("Settimana dal " + monday.format(DateTimeFormatter.ofPattern("d MMM", Locale.ITALY)) + " al " + monday.plusDays(6).format(DateTimeFormatter.ofPattern("d MMM yyyy", Locale.ITALY)));
@@ -765,10 +818,29 @@ public class MainActivity extends Activity {
             appts.sort((x, y) -> x.optString("startsAt").compareTo(y.optString("startsAt")));
             TextView h = sectionTitle(box, capital(d.format(DateTimeFormatter.ofPattern("EEEE d MMMM", Locale.ITALY))) + " · " + appts.size());
             h.setOnClickListener(v -> { day = d; agendaView = "day"; refreshTab.run(); });
-            for (JSONObject a : appts) box.addView(apptLine(a), lpm(-1, -2, dp(this, 2)));
+            boolean today = d.equals(LocalDate.now(engine.zone())), marked = false;
+            String nowIso = Instant.now().toString();
+            for (JSONObject a : appts) {
+                if (today && !marked && a.optString("startsAt").compareTo(nowIso) > 0) { box.addView(nowMarker()); marked = true; }
+                box.addView(apptLine(a), lpm(-1, -2, dp(this, 2)));
+            }
+            if (today && !marked) box.addView(nowMarker());
             if (appts.isEmpty()) box.addView(text(this, "Nessun appuntamento", 14, MUTED, false));
         }
         return sv;
+    }
+
+    /** Segnaposto "Adesso" nell'elenco settimanale (giorno corrente). */
+    View nowMarker() {
+        LinearLayout r = hbox(this);
+        r.setTag("now-line");
+        TextView t = text(this, "Adesso " + nowLabel(), 12, 0xFFE53935, true);
+        r.addView(t);
+        View l = new View(this); l.setBackgroundColor(0xFFE53935);
+        LinearLayout.LayoutParams p = new LinearLayout.LayoutParams(0, dp(this, 2), 1); p.leftMargin = dp(this, 8);
+        r.addView(l, p);
+        r.setPadding(0, dp(this, 4), 0, dp(this, 4));
+        return r;
     }
 
     LinearLayout apptLine(JSONObject a) {
@@ -938,6 +1010,39 @@ public class MainActivity extends Activity {
             FrameLayout.LayoutParams bp = new FrameLayout.LayoutParams(colW - dp(this, 6), h);
             bp.leftMargin = timeCol + idx * colW + dp(this, 3); bp.topMargin = top + 1;
             grid.addView(block, bp);
+        }
+        // linea "adesso" (solo oggi), aggiornata ogni minuto dall'orologio della barra
+        nowLineUpdater = null;
+        if (day.equals(LocalDate.now(z)) && !staff.isEmpty()) {
+            int full = colW * staff.size();
+            final int nowColor = 0xFFE53935;
+            View line = new View(this);
+            line.setTag("now-line");
+            line.setBackgroundColor(nowColor);
+            View dot = new View(this);
+            dot.setBackground(round(nowColor, dp(this, 6), 0, 0));
+            TextView lbl = text(this, "", 11, WHITE, true);
+            lbl.setTag("now-label");
+            lbl.setBackground(round(nowColor, dp(this, 4), 0, 0));
+            lbl.setPadding(dp(this, 4), 0, dp(this, 4), 0);
+            FrameLayout.LayoutParams lpLine = new FrameLayout.LayoutParams(full, dp(this, 2));
+            FrameLayout.LayoutParams lpDot = new FrameLayout.LayoutParams(dp(this, 12), dp(this, 12));
+            FrameLayout.LayoutParams lpLbl = new FrameLayout.LayoutParams(-2, -2);
+            lpLine.leftMargin = timeCol; lpDot.leftMargin = timeCol - dp(this, 6); lpLbl.leftMargin = dp(this, 2);
+            final int maxMin = (endHour - startHour) * 60;
+            Runnable place = () -> {
+                LocalTime now = LocalTime.now(z);
+                int minutes = (now.getHour() - sh) * 60 + now.getMinute();
+                boolean visible = minutes >= 0 && minutes <= maxMin;
+                int y = Math.round(minutes * perMin);
+                line.setVisibility(visible ? View.VISIBLE : View.GONE); dot.setVisibility(line.getVisibility()); lbl.setVisibility(line.getVisibility());
+                lpLine.topMargin = y; lpDot.topMargin = y - dp(this, 5); lpLbl.topMargin = Math.max(0, y - dp(this, 8));
+                lbl.setText(now.format(HM));
+                line.setLayoutParams(lpLine); dot.setLayoutParams(lpDot); lbl.setLayoutParams(lpLbl);
+            };
+            grid.addView(line, lpLine); grid.addView(dot, lpDot); grid.addView(lbl, lpLbl);
+            place.run();
+            nowLineUpdater = place;
         }
         hs.setTag(0);
         // memoria posizione di scorrimento tra un aggiornamento e l'altro
@@ -1294,6 +1399,7 @@ public class MainActivity extends Activity {
             String reason = engine.fiscalUnavailableReason();
             if (reason != null) info.addView(text(this, reason, 15, DANGER, false));
             box.addView(info, lpm(-1, -2, dp(this, 4)));
+            if (engine.isAdmin()) fiscalConfigCard(box, f);
             if (engine.isAdmin()) {
                 LinearLayout local = vbox(this);
                 card(this, local);
@@ -1362,6 +1468,116 @@ public class MainActivity extends Activity {
             box.addView(upd, lpm(-1, -2, dp(this, 4)));
         };
         refreshTab.run();
+    }
+
+    /** Bozza della configurazione registratore (sopravvive ai ridisegni durante la sync). */
+    JSONObject fiscalDraft;
+
+    static final String[] FISCAL_MODELS = {"", "AXON_DADO", "AXON_DCR13"};
+    static final String[] FISCAL_MODEL_LABELS = {"Nessun registratore", "Axon-Micrelec Dado RT / RT30 (rete)", "Axon DCR13 / C80 (Android integrato)"};
+
+    /** Configurazione del registratore per tutte le postazioni (come dashboard › Dispositivi), operazione "fiscal.settings". */
+    void fiscalConfigCard(LinearLayout box, JSONObject saved) {
+        LinearLayout c = vbox(this);
+        card(this, c);
+        c.addView(text(this, "Configurazione registratore (tutte le postazioni)", 16, TEXT, true));
+        boolean supported = engine.apiVersion() >= 5;
+        try {
+            if (fiscalDraft == null) {
+                JSONObject f = saved == null ? new JSONObject() : saved;
+                fiscalDraft = new JSONObject().put("model", f.isNull("model") ? "" : f.optString("model")).put("host", f.isNull("host") ? "" : f.optString("host"))
+                        .put("port", String.valueOf(f.optInt("port", 80))).put("vatCode", f.optString("vatCode", "1")).put("verified", f.optBoolean("verified"));
+            }
+        } catch (Exception ignored) {}
+        JSONObject d = fiscalDraft;
+        android.widget.RadioGroup model = new android.widget.RadioGroup(this);
+        int[] ids = new int[FISCAL_MODELS.length];
+        for (int i = 0; i < FISCAL_MODELS.length; i++) {
+            android.widget.RadioButton r = new android.widget.RadioButton(this);
+            r.setText(FISCAL_MODEL_LABELS[i]); r.setTextSize(16); r.setMinHeight(dp(this, 44));
+            ids[i] = View.generateViewId(); r.setId(ids[i]); r.setTag("fiscal-model:" + (FISCAL_MODELS[i].isEmpty() ? "NONE" : FISCAL_MODELS[i]));
+            model.addView(r);
+            if (FISCAL_MODELS[i].equals(d.optString("model"))) model.check(ids[i]);
+        }
+        c.addView(model);
+        Grid g = new Grid(this, 200, 8, 3);
+        LinearLayout h1 = vbox(this), h2 = vbox(this), h3 = vbox(this);
+        EditText host = field(h1, "Indirizzo IP (Dado)", d.optString("host"), InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_VARIATION_URI);
+        EditText port = field(h2, "Porta", d.optString("port"), InputType.TYPE_CLASS_NUMBER);
+        EditText vat = field(h3, "Reparto / codice IVA", d.optString("vatCode"), InputType.TYPE_CLASS_TEXT);
+        host.setTag("fiscal-host"); port.setTag("fiscal-port"); vat.setTag("fiscal-vat");
+        g.addView(h1); g.addView(h2); g.addView(h3);
+        c.addView(g, lp(-1, -2));
+        android.widget.CheckBox verified = RemindersScreen.check(this, "Registratore verificato", d.optBoolean("verified"));
+        verified.setTag("fiscal-verified");
+        c.addView(verified);
+        Runnable keep = () -> {
+            try {
+                int sel = model.getCheckedRadioButtonId(); String mv = "";
+                for (int i = 0; i < ids.length; i++) if (ids[i] == sel) mv = FISCAL_MODELS[i];
+                d.put("model", mv).put("host", host.getText().toString().trim()).put("port", port.getText().toString().trim())
+                        .put("vatCode", vat.getText().toString().trim()).put("verified", verified.isChecked());
+                boolean dado = "AXON_DADO".equals(mv);
+                h1.setAlpha(dado ? 1f : 0.45f); h2.setAlpha(dado ? 1f : 0.45f); host.setEnabled(dado); port.setEnabled(dado);
+            } catch (Exception ignored) {}
+        };
+        android.text.TextWatcher tw = new android.text.TextWatcher() {
+            public void beforeTextChanged(CharSequence s, int a, int b, int c2) {}
+            public void onTextChanged(CharSequence s, int a, int b, int c2) {}
+            public void afterTextChanged(android.text.Editable s) { keep.run(); }
+        };
+        host.addTextChangedListener(tw); port.addTextChangedListener(tw); vat.addTextChangedListener(tw);
+        model.setOnCheckedChangeListener((gr, id) -> { verified.setChecked(false); keep.run(); });
+        verified.setOnCheckedChangeListener((v, on) -> keep.run());
+        keep.run();
+        LinearLayout bs = hbox(this);
+        Button check = secondary(this, "Verifica"), save = primary(this, "Salva");
+        check.setTag("fiscal-check"); save.setTag("fiscal-save");
+        check.setOnClickListener(v -> {
+            String err = fiscalDraftError(d);
+            if (err != null) { toast(err); return; }
+            if (d.optString("model").isEmpty()) { toast("Seleziona il modello del registratore"); return; }
+            check.setEnabled(false); check.setText("Verifica…");
+            JSONObject cfg;
+            try { cfg = new JSONObject().put("model", d.optString("model")).put("host", d.optString("host")).put("port", Integer.parseInt(d.optString("port", "80"))); }
+            catch (Exception ex) { check.setEnabled(true); check.setText("Verifica"); return; }
+            engine.testFiscal(cfg, (r, e) -> {
+                check.setEnabled(true); check.setText("Verifica");
+                if (e == null) verified.setChecked(true);
+                alert("Verifica registratore", e != null ? "Non raggiungibile: " + e.getMessage() : r + "\n\nRicorda di salvare la configurazione.");
+            });
+        });
+        save.setEnabled(supported); save.setAlpha(supported ? 1f : 0.45f);
+        save.setOnClickListener(v -> {
+            String err = fiscalDraftError(d);
+            if (err != null) { toast(err); return; }
+            try {
+                String mv = d.optString("model");
+                JSONObject data = new JSONObject().put("model", mv.isEmpty() ? JSONObject.NULL : mv).put("host", "AXON_DADO".equals(mv) ? d.optString("host") : JSONObject.NULL)
+                        .put("port", Integer.parseInt(d.optString("port", "80"))).put("vatCode", d.optString("vatCode")).put("verified", !mv.isEmpty() && d.optBoolean("verified"));
+                box.clearFocus();
+                fiscalDraft = null;
+                enqueue("fiscal.settings", data, "Configurazione registratore salvata");
+            } catch (Exception ex) { toast(ex.getMessage()); }
+        });
+        bs.addView(check, weight(1)); bs.addView(gap(this, 8)); bs.addView(save, weight(1));
+        c.addView(bs, lpm(-1, -2, dp(this, 4)));
+        if (!supported) c.addView(text(this, "Il server collegato non accetta ancora la configurazione dalla postazione: usa la dashboard online (Dispositivi).", 13, DANGER, false));
+        else c.addView(text(this, "Vale per tutte le postazioni dell'attività. \"Verifica\" prova la connessione da questa postazione senza emettere documenti.", 13, MUTED, false));
+        box.addView(c, lpm(-1, -2, dp(this, 4)));
+    }
+
+    /** Validazione come il server (null = ok). */
+    static String fiscalDraftError(JSONObject d) {
+        String mv = d.optString("model");
+        int port;
+        try { port = Integer.parseInt(d.optString("port", "80")); } catch (Exception e) { port = -1; }
+        if (port < 1 || port > 65535) return "Porta non valida (1-65535)";
+        String vat = d.optString("vatCode").trim();
+        if (vat.isEmpty() || vat.length() > 4) return "Reparto / codice IVA: da 1 a 4 caratteri";
+        if ("AXON_DADO".equals(mv) && d.optString("host").trim().isEmpty()) return "Indica l'indirizzo IP del registratore";
+        if (d.optString("host").length() > 100) return "Indirizzo troppo lungo";
+        return null;
     }
 
     EditText numberField(LinearLayout parent, String label, int value) {

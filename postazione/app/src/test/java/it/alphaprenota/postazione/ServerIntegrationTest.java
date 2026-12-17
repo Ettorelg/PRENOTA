@@ -65,6 +65,7 @@ public class ServerIntegrationTest {
     @After public void tearDown() throws Exception {
         if (pg != null) {
             try (PreparedStatement s = pg.prepareStatement("update station_operators set active=false where name like ?")) { s.setString(1, "IT % " + tag); s.executeUpdate(); }
+            try (PreparedStatement s = pg.prepareStatement("update station_devices set revoked_at=now() where name=? and revoked_at is null")) { s.setString(1, "Robolectric IT " + tag); s.executeUpdate(); }
             pg.close();
         }
         Engine.resetForTests();
@@ -125,7 +126,7 @@ public class ServerIntegrationTest {
 
         // ---- sync v2: tutti i campi
         JSONObject snap = engine.snapshot();
-        assertEquals(4, snap.getInt("apiVersion"));
+        assertEquals(5, snap.getInt("apiVersion"));
         assertTrue("bookingUrl", snap.getJSONObject("business").getString("bookingUrl").endsWith("/s/demo"));
         assertEquals(engine.bookingUrl(), snap.getJSONObject("business").getString("bookingUrl"));
         for (String k : new String[]{"services", "serviceCategories", "staff", "staffServices", "workingHours", "absences", "serviceOccurrences", "operators", "customers", "appointments", "rescheduleRequests", "waitlist"})
@@ -258,7 +259,7 @@ public class ServerIntegrationTest {
                 "channels", j("EMAIL", true, "PUSH", false, "WHATSAPP", false))));
         try (PreparedStatement s = pg.prepareStatement("insert into reminder_log(appointment_id,business_id,kind,channel,appointment_starts_at,status,detail,sent_at) select id,business_id,'MAIN','EMAIL',starts_at,'FAILED','IT errore',now() from appointments where id=?::uuid")) { s.setString(1, A2); assertEquals(1, s.executeUpdate()); }
         assertNull(engine.syncBlocking());
-        assertEquals(4, engine.snapshot().getInt("apiVersion"));
+        assertEquals(5, engine.snapshot().getInt("apiVersion"));
         assertEquals("Nota IT 1\nNota IT 2", engine.find("appointments", A2).getString("notes"));
         assertTrue(engine.find("customers", customerId).getBoolean("remindersOptOut"));
         JSONObject rs = engine.snapshot().getJSONObject("reminders").getJSONObject("settings");
@@ -399,4 +400,96 @@ public class ServerIntegrationTest {
         for (JSONObject w : engine.items("workingHours")) if (staffId.equals(w.optString("staffId"))) n++;
         return n;
     }
+
+    /** v5: registratore, moduli, profilo e caricamento immagini (bucket S3 locale finto se configurato sul server). */
+    @Test public void configurationFlowV5() throws Exception {
+        java.util.Map<String, Object> saved = new java.util.HashMap<>();
+        try (ResultSet r = pg.createStatement().executeQuery("select name,address,city,postal_code,phone,email,description,website,instagram,logo_key,cover_key,gallery_keys,enabled_modules,business_type from businesses where slug='demo'")) {
+            r.next(); for (int i = 1; i <= r.getMetaData().getColumnCount(); i++) saved.put(r.getMetaData().getColumnName(i), r.getObject(i));
+        }
+        String fiscalBefore = null;
+        try (ResultSet r = pg.createStatement().executeQuery("select row_to_json(f)::text from station_fiscal_settings f where business_id='" + businessId + "'")) { if (r.next()) fiscalBefore = r.getString(1); }
+        try {
+            activateAndLogin(adminId);
+            JSONObject snap = engine.snapshot();
+            assertEquals(5, snap.getInt("apiVersion"));
+            assertNotNull(snap.getJSONObject("profile"));
+            assertNotNull(snap.getJSONObject("modules").getJSONArray("enabled"));
+
+            // registratore: subito usato dal motore, poi confermato dal server
+            String f = engine.enqueue("fiscal.settings", j("model", "AXON_DADO", "host", "192.168.1.88", "port", 9100, "vatCode", "2", "verified", false));
+            assertEquals("AXON_DADO", engine.fiscalModel());
+            flushOk(f);
+            assertNull(engine.syncBlocking());
+            assertEquals("192.168.1.88", engine.fiscalConfig().getString("host"));
+            assertEquals(9100, engine.fiscalConfig().getInt("port"));
+            assertEquals(2, engine.department());
+
+            // moduli
+            String mo = engine.enqueue("business.modules", j("modules", new JSONArray().put("STAFF").put("STATISTICS"), "businessType", "CONSULTING"));
+            flushOk(mo);
+            assertNull(engine.syncBlocking());
+            assertFalse(engine.inventory().getBoolean("enabled"));
+            assertEquals("CONSULTING", engine.modules().getString("businessType"));
+
+            // immagine: caricamento autenticato (solo admin)
+            byte[] jpeg = new byte[30_000]; jpeg[0] = (byte) 0xFF; jpeg[1] = (byte) 0xD8; jpeg[2] = (byte) 0xFF;
+            String key = null;
+            boolean uploads = engine.profile().optBoolean("mediaUploads");
+            if (uploads) {
+                final long[] progress = {0};
+                java.util.HashMap<String, String> h = new java.util.HashMap<>();
+                h.put("X-Operator-Id", adminId);
+                JSONObject up = Api.upload(url, "/api/postazioni/media", deviceBearer(), h, "foto.jpg", "image/jpeg", jpeg, (sent, total) -> progress[0] = sent);
+                key = up.getString("key");
+                assertTrue(key, key.startsWith("businesses/" + businessId + "/"));
+                assertTrue(progress[0] >= jpeg.length);
+                JSONObject signed = engine.getBlocking("/api/postazioni/media?key=" + Engine.q(key));
+                byte[] back = Api.download(signed.getString("url"), 1_000_000);
+                assertEquals(jpeg.length, back.length);
+                // operatore non admin: rifiutato
+                h.put("X-Operator-Id", limitedId);
+                try { Api.upload(url, "/api/postazioni/media", deviceBearer(), h, "foto.jpg", "image/jpeg", jpeg, null); fail("non admin"); } catch (Api.HttpError e) { assertEquals(403, e.status); }
+                // formato non ammesso
+                h.put("X-Operator-Id", adminId);
+                try { Api.upload(url, "/api/postazioni/media", deviceBearer(), h, "a.gif", "image/gif", jpeg, null); fail("gif"); } catch (Api.HttpError e) { assertEquals(400, e.status); }
+                // oltre 5 MB
+                try { Api.upload(url, "/api/postazioni/media", deviceBearer(), h, "big.jpg", "image/jpeg", new byte[5 * 1024 * 1024 + 10], null); fail("5MB"); } catch (Api.HttpError e) { assertTrue(e.status == 400 || e.status == 413); }
+                // chiave di un'altra attività: non firmata
+                try { engine.getBlocking("/api/postazioni/media?key=" + Engine.q("businesses/00000000-0000-4000-8000-000000000000/x.jpg")); fail(); } catch (Api.HttpError e) { assertEquals(404, e.status); }
+            }
+
+            // profilo con galleria
+            JSONArray gal = new JSONArray(); if (key != null) gal.put(key);
+            String pr = engine.enqueue("business.profile", ProfileScreen.data(engine.profile(), j("name", "Demo IT " + tag, "city", "Milano", "email", "it@example.test"), key, "", toList(gal)));
+            flushOk(pr);
+            assertNull(engine.syncBlocking());
+            assertEquals("Demo IT " + tag, engine.profile().getString("name"));
+            assertEquals("Milano", engine.profile().getString("city"));
+            assertEquals(gal.length(), engine.profile().getJSONArray("galleryKeys").length());
+            // chiave estranea rifiutata
+            String bad = engine.enqueue("business.profile", ProfileScreen.data(engine.profile(), null, "businesses/00000000-0000-4000-8000-000000000000/x.jpg", "", new java.util.ArrayList<>()));
+            engine.flushBlocking();
+            assertFalse(engine.opResult(bad).optBoolean("ok"));
+
+            // operatore non admin: rifiutato
+            engine.login(engine.find("operators", limitedId));
+            String denied = engine.enqueue("business.modules", j("modules", new JSONArray()));
+            engine.flushBlocking();
+            assertEquals("Operazione riservata agli operatori amministratori.", engine.opResult(denied).optString("error"));
+            System.out.println("IT v5: upload immagini " + (uploads ? "verificato (bucket locale)" : "NON verificato (bucket non configurato)"));
+        } finally {
+            try (PreparedStatement s = pg.prepareStatement("update businesses set name=?,address=?,city=?,postal_code=?,phone=?,email=?,description=?,website=?,instagram=?,logo_key=?,cover_key=?,gallery_keys=?,enabled_modules=?,business_type=? where slug='demo'")) {
+                String[] cols = {"name", "address", "city", "postal_code", "phone", "email", "description", "website", "instagram", "logo_key", "cover_key", "gallery_keys", "enabled_modules", "business_type"};
+                for (int i = 0; i < cols.length; i++) s.setObject(i + 1, saved.get(cols[i]));
+                s.executeUpdate();
+            }
+            if (fiscalBefore == null) pg.createStatement().execute("delete from station_fiscal_settings where business_id='" + businessId + "'");
+            else try (PreparedStatement s = pg.prepareStatement("update station_fiscal_settings f set model=j.model, host=j.host, port=j.port, vat_code=j.vat_code, verified=j.verified from json_populate_record(null::station_fiscal_settings, ?::json) j where f.business_id=j.business_id")) { s.setString(1, fiscalBefore); s.executeUpdate(); }
+        }
+    }
+
+    static java.util.List<String> toList(JSONArray a) { java.util.List<String> l = new java.util.ArrayList<>(); for (int i = 0; i < a.length(); i++) l.add(a.optString(i)); return l; }
+
+    String deviceBearer() throws Exception { return engine.deviceId() + "." + SecureStore.open(engine.db.get("credential")); }
 }

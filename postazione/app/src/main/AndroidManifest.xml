@@ -9,6 +9,9 @@
     <queries>
         <package android:name="com.apesse.d1.fiscal_core" />
         <intent><action android:name="android.intent.action.DIAL" /></intent>
+        <!-- Foto del profilo attività: fotocamera e selettore immagini -->
+        <intent><action android:name="android.media.action.IMAGE_CAPTURE" /></intent>
+        <intent><action android:name="android.intent.action.GET_CONTENT" /><data android:mimeType="image/*" /></intent>
     </queries>
     <application
         android:allowBackup="false"
@@ -27,5 +30,10 @@
             </intent-filter>
         </activity>
         <receiver android:name=".AppUpdate$Receiver" android:exported="false" />
+        <provider
+            android:name=".PhotoProvider"
+            android:authorities="${applicationId}.photos"
+            android:exported="false"
+            android:grantUriPermissions="true" />
     </application>
 </manifest>

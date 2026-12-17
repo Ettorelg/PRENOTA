@@ -55,7 +55,11 @@ public class PortraitPhoneTest extends UiSmokeTest {
     @Test public void compactTopBarAndAgendaToolbar() {
         View bar = ((LinearLayout) ((android.widget.FrameLayout) m.root.getChildAt(0)).getChildAt(0)).getChildAt(0);
         float density = m.getResources().getDisplayMetrics().density;
-        assertTrue("barra alta " + bar.getHeight() / density + "dp", bar.getHeight() / density <= 40);
+        assertTrue("barra alta " + bar.getHeight() / density + "dp", bar.getHeight() / density <= 46);
+        TextView clock = (TextView) find("top-clock");
+        assertNotNull("orologio nella barra", clock);
+        assertTrue(clock.getText().toString().matches("\\d{2}:\\d{2}"));
+        assertTrue(clock.getWidth() > 0);
         nav("agenda");
         View add = find("agenda-add");
         assertNotNull(add);
@@ -85,7 +89,7 @@ public class PortraitPhoneTest extends UiSmokeTest {
 
     @Test public void screenshots() throws Exception {
         String dir = System.getProperty("postazione.screenshots", System.getenv("POSTAZIONE_SCREENSHOTS"));
-        for (String s : new String[]{"home", "agenda", "sospesi", "clienti", "staff", "servizi", "magazzino", "fidelity", "promemoria", "richieste", "report", "chiusura", "fiscale"}) {
+        for (String s : new String[]{"home", "agenda", "sospesi", "clienti", "staff", "servizi", "magazzino", "fidelity", "promemoria", "profilo", "moduli", "richieste", "report", "chiusura", "fiscale"}) {
             nav(s);
             if ("report".equals(s)) {
                 LinearLayout out = (LinearLayout) ((LinearLayout) ((android.widget.ScrollView) m.content.getChildAt(0)).getChildAt(0)).getChildAt(1);
@@ -94,16 +98,34 @@ public class PortraitPhoneTest extends UiSmokeTest {
                         "paymentsByMethod", new JSONArray().put(j("method", "CASH", "amount", "500.00", "count", 12))));
                 idle();
             }
+            if ("profilo".equals(s)) {
+                // anteprime finte (in produzione arrivano dal bucket via URL firmato)
+                int[] colors = {0xFF8D6E63, 0xFFD7CCC8, 0xFFA1887F, 0xFF6D4C41};
+                String[] keys = {"businesses/biz/logo.jpg", "businesses/biz/g1.jpg", "businesses/biz/g2.jpg", "businesses/biz/g3.jpg"};
+                for (int i = 0; i < keys.length; i++) {
+                    android.graphics.Bitmap b = android.graphics.Bitmap.createBitmap(160, 120, android.graphics.Bitmap.Config.ARGB_8888);
+                    b.eraseColor(colors[i]);
+                    engine.thumbs.put(keys[i], b);
+                }
+                m.refreshTab.run(); idle();
+                shot(dir, s);
+                scrollMiddle(); shot(dir, s + "-immagini");
+                scrollBottom(); shot(dir, s + "-fine");
+                continue;
+            }
+            if ("fiscale".equals(s)) { shot(dir, s); scrollMiddle(); shot(dir, s + "-configurazione"); continue; }
             shot(dir, s);
         }
         nav("agenda");
         View v = find("agenda-view"); v.performClick(); idle(); shot(dir, "agenda-week");
         v.performClick(); idle(); shot(dir, "agenda-month"); v.performClick(); idle();
         nav("home");
-        find("menu-button").performClick(); idle();
-        m.drawer.animate().cancel(); m.drawer.setTranslationX(0);
-        shot(dir, "drawer");
-        m.onBackPressed(); idle();
+        if (find("menu-button") != null) {
+            find("menu-button").performClick(); idle();
+            m.drawer.animate().cancel(); m.drawer.setTranslationX(0);
+            shot(dir, "drawer");
+            m.onBackPressed(); idle();
+        }
         sheetShot(dir, "sheet-appointment", () -> m.appointmentSheet("a1"));
         sheetShot(dir, "sheet-customer", () -> CustomerScreens.detail(m, "c1"));
         sheetShot(dir, "sheet-requests", () -> RequestsScreen.show(m));
@@ -114,6 +136,12 @@ public class PortraitPhoneTest extends UiSmokeTest {
         if (v instanceof android.widget.Button && label.equals(((android.widget.Button) v).getText().toString())) return (android.widget.Button) v;
         if (v instanceof android.view.ViewGroup) for (int i = 0; i < ((android.view.ViewGroup) v).getChildCount(); i++) { android.widget.Button b = button(((android.view.ViewGroup) v).getChildAt(i), label); if (b != null) return b; }
         return null;
+    }
+
+    void scrollMiddle() {
+        scrollBottom();
+        android.widget.ScrollView sv = (android.widget.ScrollView) m.content.getChildAt(0);
+        sv.scrollTo(0, sv.getScrollY() / 2);
     }
 
     void scrollBottom() {

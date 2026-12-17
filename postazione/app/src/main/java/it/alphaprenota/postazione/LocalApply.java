@@ -424,6 +424,39 @@ public final class LocalApply {
                 ls.put(new JSONObject().put("inventoryCategoryId", d.optString("inventoryCategoryId")).put(field, d.optString(field)));
                 break;
             }
+            // ---- v5: configurazione ----
+            case "fiscal.settings": {
+                JSONObject f = snap.optJSONObject("fiscal");
+                if (f == null) { f = new JSONObject().put("closings", new JSONArray()); snap.put("fiscal", f); }
+                String model = d.optString("model");
+                f.put("model", model.isEmpty() || d.isNull("model") ? JSONObject.NULL : model)
+                        .put("host", d.isNull("host") ? "" : d.optString("host").trim()).put("port", d.optInt("port", 80))
+                        .put("vatCode", d.optString("vatCode", "1").trim()).put("verified", d.optBoolean("verified"));
+                break;
+            }
+            case "business.modules": {
+                JSONObject mo = snap.optJSONObject("modules");
+                if (mo == null) { mo = new JSONObject(); snap.put("modules", mo); }
+                JSONArray on = d.optJSONArray("modules");
+                mo.put("enabled", on == null ? new JSONArray() : new JSONArray(on.toString()));
+                if (d.has("businessType") && !d.isNull("businessType")) mo.put("businessType", d.optString("businessType"));
+                boolean inv = false;
+                if (on != null) for (int i = 0; i < on.length(); i++) if ("INVENTORY".equals(on.optString(i))) inv = true;
+                inventory(snap).put("enabled", inv);
+                break;
+            }
+            case "business.profile": {
+                JSONObject p = snap.optJSONObject("profile");
+                if (p == null) { p = new JSONObject(); snap.put("profile", p); }
+                for (String k : new String[]{"name", "address", "city", "postalCode", "phone", "email", "description", "website", "instagram", "logoKey", "coverKey"}) {
+                    String v = d.isNull(k) ? "" : d.optString(k).trim();
+                    p.put(k, v.isEmpty() && !"name".equals(k) ? JSONObject.NULL : v);
+                }
+                p.put("galleryKeys", d.optJSONArray("galleryKeys") == null ? new JSONArray() : new JSONArray(d.getJSONArray("galleryKeys").toString()));
+                JSONObject b = snap.optJSONObject("business");
+                if (b != null) b.put("name", d.optString("name")).put("address", p.opt("address")).put("phone", p.opt("phone"));
+                break;
+            }
             default:
                 break; // customer.merge, series.create, fiscal.receipt, reschedule.propose, promotion.send: nessuna anteprima locale
         }

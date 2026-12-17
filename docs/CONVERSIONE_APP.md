@@ -3,7 +3,7 @@
 Principio (come AlphaMenu): **tutta l'operatività nell'app postazione**; online resta la dashboard del titolare.
 Le funzioni di configurazione sono anche nell'app, riservate agli operatori "amministratore".
 
-Stato con l'app 0.5.0 (API v4): ogni funzione della dashboard `/app` è disponibile nell'app, tranne quelle 🌐 che restano solo online.
+Stato con l'app 0.7.0 (API v5): ogni funzione della dashboard `/app` è disponibile nell'app, tranne quelle 🌐 che restano solo online.
 La dashboard può quindi essere ridotta a quelle funzioni (più eventuali viste di consultazione).
 
 Legenda: ✅ nell'app · 🌐 solo online
@@ -48,21 +48,23 @@ Legenda: ✅ nell'app · 🌐 solo online
 | | Promozioni a tempo: crea/elimina | ✅ admin `promotion.*` |
 | | Invio promozione a tutti i clienti (email/WhatsApp) + esito | ✅ admin `promotion.send` |
 | **Statistiche** `/app/statistics` | Incassi, esiti, clienti, per operatore/servizio/categoria/mese/giorno/fascia | ✅ Report (`GET /report`) |
-| **Profilo attività** `/app/profile` | Dati pubblici, logo, copertina, galleria | 🌐 |
+| **Profilo attività** `/app/profile` | Dati pubblici (nome, indirizzo, città, CAP, telefono, email, descrizione, sito, Instagram) | ✅ admin "Profilo attività" `business.profile` (v5) |
+| | Logo, copertina, galleria (foto da galleria o fotocamera, ridotte sul dispositivo, riordino ed eliminazione) | ✅ admin `POST /api/postazioni/media` + `business.profile` (v5) |
+| | Link e QR della pagina pubblica, apri pagina | ✅ |
 | **App staff** `/app/lavoro` | I miei appuntamenti, stati arrivato/completato/non presentato | ✅ (operatore collegato allo staff) |
 | | Aggiungi nota all'appuntamento | ✅ "+ Nota" `appointment.note` (v4) |
 | **Promemoria** `/app/settings/promemoria` | Attiva/disattiva, ore prima o giorno prima alle, secondo promemoria breve, canali | ✅ admin "Promemoria" `reminders.settings` (v4) |
 | | Ultimi promemoria inviati | ✅ (degli appuntamenti in agenda: da ieri a +30 giorni) |
-| **Configurazione** `/app/settings` | Tipo attività, moduli, WhatsApp (OAuth, modelli, test), account | 🌐 |
+| **Configurazione** `/app/settings` | Tipo attività, moduli attivi | ✅ admin "Moduli" `business.modules` (v5) |
+| | WhatsApp Business (OAuth, modelli, test), account | 🌐 |
 | **Dispositivi** `/app/dispositivi` | Codici attivazione, revoca, operatori PIN e permessi, collegamento operatore↔staff | 🌐 |
-| | Registratore telematico (modello, indirizzo, verifica), ultimi scontrini | 🌐 (+ test registratore e registro scontrini in app) |
+| | Registratore telematico (modello, indirizzo, porta, reparto, verifica) | ✅ admin "Fiscale" `fiscal.settings` (v5), "Verifica" prova la configurazione prima di salvarla |
+| | Ultimi scontrini | ✅ registro scontrini della postazione |
 | Nuovo (da AlphaMenu) | Chiusura giornaliera, incassi per metodo, contatore Z DCR13 | ✅ solo app |
 
 ### Perché alcune funzioni restano solo online (🌐)
 
 - **Dispositivi e operatori PIN**: una postazione non può creare codici di attivazione né cambiare permessi o PIN, altrimenti
   un dispositivo rubato o un operatore potrebbe aumentarsi i privilegi. Restano al titolare autenticato.
-- **Profilo pubblico (logo, copertina, galleria)**: caricamento media su storage S3 con URL firmati, pensato per il browser.
-- **Moduli, WhatsApp Business (OAuth Meta), modelli messaggi**: richiedono il login Meta nel browser e chiavi del server.
+- **WhatsApp Business (OAuth Meta), modelli messaggi**: richiedono il login Meta nel browser e chiavi del server.
 - **Account staff (inviti email, profilo del titolare)**: riguardano gli account utente della dashboard, non la postazione.
-- **Configurazione del registratore telematico**: modificabile solo online (in app: test del registratore e registro scontrini).

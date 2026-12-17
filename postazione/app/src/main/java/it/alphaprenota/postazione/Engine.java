@@ -260,6 +260,47 @@ public final class Engine {
         io.execute(() -> { try { deliver(cb, getBlocking(path), null); } catch (Api.HttpError h) { if (h.revoked()) wipe(); deliver(cb, null, h); } catch (Exception e) { deliver(cb, null, e); } });
     }
 
+    // ------------------------------------------------------------ v5: profilo attività, moduli, immagini
+    public synchronized int apiVersion() { return snapshot == null ? 0 : snapshot.optInt("apiVersion", 1); }
+    public synchronized JSONObject profile() { return snapshot == null ? null : snapshot.optJSONObject("profile"); }
+    public synchronized JSONObject modules() { return snapshot == null ? null : snapshot.optJSONObject("modules"); }
+
+    /** Carica un'immagine JPEG del profilo (solo amministratori). Ritorna la chiave nel bucket. */
+    public void uploadImage(byte[] jpeg, String filename, Api.Progress progress, Callback<String> cb) {
+        io.execute(() -> {
+            try {
+                java.util.Map<String, String> h = new java.util.HashMap<>();
+                synchronized (this) { if (operator != null) h.put("X-Operator-Id", operator.optString("id")); }
+                JSONObject r = Api.upload(baseUrl(), "/api/postazioni/media", bearer(), h, filename, "image/jpeg", jpeg, progress);
+                online = true;
+                String key = r.optString("key");
+                if (key.isEmpty()) throw new java.io.IOException("Risposta del server senza immagine");
+                deliver(cb, key, null);
+            } catch (Api.HttpError e) { if (e.revoked()) wipe(); deliver(cb, null, e); }
+            catch (Exception e) { deliver(cb, null, e); }
+        });
+    }
+
+    final java.util.Map<String, android.graphics.Bitmap> thumbs = java.util.Collections.synchronizedMap(new java.util.LinkedHashMap<String, android.graphics.Bitmap>(16, 0.75f, true) {
+        @Override protected boolean removeEldestEntry(java.util.Map.Entry<String, android.graphics.Bitmap> e) { return size() > 40; }
+    });
+
+    /** Anteprima di un'immagine del profilo (URL firmato dal server, poi scaricata e ridotta). */
+    public void thumbnail(String key, int maxSidePx, Callback<android.graphics.Bitmap> cb) {
+        android.graphics.Bitmap cached = thumbs.get(key);
+        if (cached != null) { cb.done(cached, null); return; }
+        io.execute(() -> {
+            try {
+                JSONObject r = getBlocking("/api/postazioni/media?key=" + q(key));
+                byte[] bytes = Api.download(r.getString("url"), 12 * 1024 * 1024);
+                android.graphics.Bitmap b = ImageTools.decode(bytes, maxSidePx);
+                if (b == null) throw new Exception("Immagine non leggibile");
+                thumbs.put(key, b);
+                deliver(cb, b, null);
+            } catch (Exception e) { deliver(cb, null, e); }
+        });
+    }
+
     public static String q(String v) { try { return java.net.URLEncoder.encode(v, "UTF-8"); } catch (Exception e) { return v; } }
 
     public int pendingOps() { return db.pendingCount(); }
@@ -535,14 +576,27 @@ public final class Engine {
         });
     }
 
-    public void testFiscal(Callback<String> cb) {
+    public void testFiscal(Callback<String> cb) { testFiscal(null, cb); }
+
+    /** Verifica il registratore; con cfg (modello/host/porta non ancora salvati) prova quella configurazione. */
+    public void testFiscal(JSONObject cfg, Callback<String> cb) {
         fiscal(() -> {
             AxonProtocol.Wire w = null;
             try {
-                String reason = fiscalUnavailableReason();
-                if (reason != null) throw new Exception(reason);
-                boolean dcr13 = "AXON_DCR13".equals(fiscalModel());
-                w = openWire(dcr13);
+                boolean dcr13;
+                if (cfg == null) {
+                    String reason = fiscalUnavailableReason();
+                    if (reason != null) throw new Exception(reason);
+                    dcr13 = "AXON_DCR13".equals(fiscalModel());
+                    w = openWire(dcr13);
+                } else {
+                    String model = cfg.optString("model");
+                    dcr13 = "AXON_DCR13".equals(model);
+                    if (dcr13 && !dcr13Installed()) throw new Exception("Questa postazione non è un dispositivo Axon DCR13/C80");
+                    if (!dcr13 && !"AXON_DADO".equals(model)) throw new Exception("Seleziona il modello del registratore");
+                    if (!dcr13 && cfg.optString("host").trim().isEmpty()) throw new Exception("Indica l'indirizzo IP del registratore");
+                    w = dcr13 ? new Dcr13Wire(context) : new AxonHttpWire(cfg.optString("host").trim(), cfg.optInt("port", 80));
+                }
                 deliver(cb, AxonProtocol.health(w, dcr13), null);
             } catch (Exception e) { deliver(cb, null, e); }
             finally { if (w instanceof AutoCloseable) try { ((AutoCloseable) w).close(); } catch (Exception ignored) {} }

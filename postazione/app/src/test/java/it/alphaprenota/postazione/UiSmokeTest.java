@@ -41,7 +41,7 @@ public class UiSmokeTest {
     static JSONObject snapshot() throws Exception {
         LocalDate today = LocalDate.now(ZoneId.of("Europe/Rome"));
         JSONArray perms = new JSONArray();
-        return j("apiVersion", 3, "serverTime", Instant.now().toString(),
+        return j("apiVersion", 5, "serverTime", Instant.now().toString(),
                 "business", j("id", "biz", "name", "Salone Test", "slug", "test", "timezone", "Europe/Rome", "bookingUrl", "https://prenota.example.test/s/test"),
                 "serviceCategories", new JSONArray().put(j("id", "k1", "name", "Capelli", "sortOrder", 0, "active", true)),
                 "services", new JSONArray()
@@ -80,7 +80,13 @@ public class UiSmokeTest {
                         "broadcasts", new JSONArray().put(j("id", "b1", "promotionId", "pr1", "status", "PARTIAL", "recipients", 10, "sent", 8, "failed", 2, "sentAt", Instant.now().toString(), "createdAt", Instant.now().toString()))),
                 "reminders", j("settings", j("enabled", false, "mode", "HOURS_BEFORE", "hoursBefore", 24, "dayBeforeTime", "18:00", "shortEnabled", false, "shortHoursBefore", 2,
                         "channels", j("EMAIL", true, "PUSH", true, "WHATSAPP", false, "SMS", false)), "available", j("EMAIL", true, "PUSH", false, "WHATSAPP", true, "SMS", false)),
-                "fiscal", j("model", JSONObject.NULL, "host", "", "port", 80, "vatCode", "1", "verified", false));
+                "fiscal", j("model", JSONObject.NULL, "host", "", "port", 80, "vatCode", "1", "verified", false),
+                "profile", j("name", "Salone Test", "address", "Via Roma 1", "city", "Milano", "postalCode", "20100", "phone", "021234567", "email", "info@salone.test",
+                        "description", "Parrucchiere e centro estetico in centro.", "website", "https://salone.test", "instagram", "@salonetest",
+                        "logoKey", "businesses/biz/logo.jpg", "coverKey", JSONObject.NULL, "galleryKeys", new JSONArray().put("businesses/biz/g1.jpg").put("businesses/biz/g2.jpg").put("businesses/biz/g3.jpg"),
+                        "mediaUploads", true),
+                "modules", j("businessType", "BEAUTY", "enabled", new JSONArray().put("STAFF").put("PAYMENTS").put("FIDELITY").put("STATISTICS").put("INVENTORY"),
+                        "available", new JSONArray().put("STAFF").put("PAYMENTS").put("FIDELITY").put("STATISTICS").put("INVENTORY")));
     }
 
     @Before public void setUp() throws Exception {
@@ -128,7 +134,7 @@ public class UiSmokeTest {
 
     @Test public void navigatesAllSectionsAndSheets() {
         assertEquals("main", m.screen);
-        for (String s : new String[]{"home", "agenda", "sospesi", "clienti", "staff", "servizi", "magazzino", "fidelity", "promemoria", "richieste", "report", "chiusura", "fiscale"}) nav(s);
+        for (String s : new String[]{"home", "agenda", "sospesi", "clienti", "staff", "servizi", "magazzino", "fidelity", "promemoria", "profilo", "moduli", "richieste", "report", "chiusura", "fiscale"}) nav(s);
         nav("agenda");
         View view = m.getWindow().getDecorView().findViewWithTag("agenda-view");
         assertTrue(view.performClick()); idle(); assertEquals("week", m.agendaView);
@@ -269,5 +275,223 @@ public class UiSmokeTest {
         engine.lock();
         idle();
         assertEquals("lock", m.screen);
+    }
+
+    View find(String tag) { View v = m.getWindow().getDecorView().findViewWithTag(tag); assertNotNull(tag, v); return v; }
+
+    JSONObject lastOp() { java.util.List<Outbox.Op> ops = engine.db.pending(100); return ops.isEmpty() ? null : ops.get(ops.size() - 1).data; }
+    String lastType() { java.util.List<Outbox.Op> ops = engine.db.pending(100); return ops.isEmpty() ? null : ops.get(ops.size() - 1).type; }
+
+    @Test public void fiscalConfigurationIsSavedAndUsedImmediately() throws Exception {
+        nav("fiscale");
+        assertNull(engine.fiscalModel());
+        find("fiscal-model:AXON_DADO").performClick(); idle();
+        assertTrue(((android.widget.RadioButton) find("fiscal-model:AXON_DADO")).isChecked());
+        ((android.widget.EditText) find("fiscal-host")).setText("192.168.1.60");
+        ((android.widget.EditText) find("fiscal-port")).setText("8080");
+        ((android.widget.EditText) find("fiscal-vat")).setText("2");
+        assertTrue(find("fiscal-save").performClick()); idle();
+        assertEquals("fiscal.settings", lastType());
+        JSONObject d = lastOp();
+        assertEquals("AXON_DADO", d.getString("model"));
+        assertEquals("192.168.1.60", d.getString("host"));
+        assertEquals(8080, d.getInt("port"));
+        assertFalse(d.getBoolean("verified"));
+        // il motore usa subito la nuova configurazione
+        assertEquals("AXON_DADO", engine.fiscalModel());
+        assertEquals(2, engine.department());
+        assertNull(engine.fiscalUnavailableReason());
+        // validazione: Dado senza indirizzo non viene salvato
+        int before = engine.pendingOps();
+        ((android.widget.EditText) find("fiscal-host")).setText("");
+        assertTrue(find("fiscal-save").performClick()); idle();
+        assertEquals(before, engine.pendingOps());
+    }
+
+    @Test public void profileSavesTextsAndManagesGallery() throws Exception {
+        nav("profilo");
+        android.widget.EditText name = (android.widget.EditText) find("profile-name");
+        name.setText("Salone Nuovo");
+        assertTrue(find("profile-save").performClick()); idle();
+        assertEquals("business.profile", lastType());
+        JSONObject d = lastOp();
+        assertEquals("Salone Nuovo", d.getString("name"));
+        assertEquals("businesses/biz/logo.jpg", d.getString("logoKey"));
+        assertTrue(d.isNull("coverKey"));
+        assertEquals(3, d.getJSONArray("galleryKeys").length());
+        assertEquals("Salone Nuovo", engine.businessName());
+        // riordino: la seconda foto diventa la prima (testi salvati invariati)
+        View grid = find("profile-gallery");
+        View secondLeft = ((android.view.ViewGroup) ((android.view.ViewGroup) ((android.view.ViewGroup) grid).getChildAt(1)).getChildAt(1)).getChildAt(0);
+        assertTrue(secondLeft.performClick()); idle();
+        JSONArray g = engine.profile().getJSONArray("galleryKeys");
+        assertEquals("businesses/biz/g2.jpg", g.getString(0));
+        assertEquals("businesses/biz/g1.jpg", g.getString(1));
+        assertEquals("Salone Nuovo", lastOp().getString("name"));
+        // eliminazione con conferma
+        assertTrue(find("gallery-del:2").performClick()); idle();
+        android.app.AlertDialog dlg = (android.app.AlertDialog) m.dialogs.get(m.dialogs.size() - 1);
+        dlg.getButton(android.content.DialogInterface.BUTTON_POSITIVE).performClick(); idle();
+        assertEquals(2, engine.profile().getJSONArray("galleryKeys").length());
+        // email non valida: nessuna operazione
+        int before = engine.pendingOps();
+        for (android.widget.TextView t : PortraitPhoneTest.texts(m.content)) if (t instanceof android.widget.EditText && "info@salone.test".equals(t.getText().toString())) t.setText("non-email");
+        assertTrue(find("profile-save").performClick()); idle();
+        assertEquals(before, engine.pendingOps());
+        assertNotNull("link pagina pubblica", find("booking-url"));
+    }
+
+    @Test public void cameraAndGalleryPickersUseIntents() throws Exception {
+        nav("profilo");
+        assertTrue(find("gallery-add").performClick()); idle();
+        android.app.AlertDialog chooser = (android.app.AlertDialog) m.dialogs.get(m.dialogs.size() - 1);
+        chooser.getListView().performItemClick(null, 1, 1); idle();
+        android.content.Intent cam = shadowOf(m).getNextStartedActivityForResult().intent;
+        assertEquals(android.provider.MediaStore.ACTION_IMAGE_CAPTURE, cam.getAction());
+        android.net.Uri out = cam.getParcelableExtra(android.provider.MediaStore.EXTRA_OUTPUT);
+        assertEquals("content", out.getScheme());
+        assertTrue((cam.getFlags() & android.content.Intent.FLAG_GRANT_WRITE_URI_PERMISSION) != 0);
+        assertNotNull(m.pendingResult);
+        m.pendingResult = null;
+        assertTrue(find("media-logo").performClick()); idle();
+        chooser = (android.app.AlertDialog) m.dialogs.get(m.dialogs.size() - 1);
+        chooser.getListView().performItemClick(null, 0, 0); idle();
+        android.content.Intent pick = shadowOf(m).getNextStartedActivityForResult().intent;
+        assertEquals(android.content.Intent.ACTION_CHOOSER, pick.getAction());
+        android.content.Intent inner = pick.getParcelableExtra(android.content.Intent.EXTRA_INTENT);
+        assertEquals(android.content.Intent.ACTION_GET_CONTENT, inner.getAction());
+        assertEquals("image/*", inner.getType());
+    }
+
+    @Test public void photoProviderServesOnlyTheCaptureFile() throws Exception {
+        PhotoProvider p = Robolectric.setupContentProvider(PhotoProvider.class, PhotoProvider.authority(m));
+        assertNotNull(p.openFile(PhotoProvider.uri(m), "rw"));
+        try { p.openFile(android.net.Uri.parse("content://" + PhotoProvider.authority(m) + "/../databases/x"), "r"); fail(); } catch (java.io.FileNotFoundException expected) {}
+        try { p.openFile(android.net.Uri.parse("content://" + PhotoProvider.authority(m) + "/other.jpg"), "r"); fail(); } catch (java.io.FileNotFoundException expected) {}
+    }
+
+    @Test public void modulesAreSavedAndInventoryFollows() throws Exception {
+        nav("moduli");
+        android.widget.CheckBox inv = (android.widget.CheckBox) find("module:INVENTORY");
+        assertTrue(inv.isChecked());
+        inv.setChecked(false);
+        find("type:PET_CARE").performClick();
+        assertTrue(find("modules-save").performClick()); idle();
+        assertEquals("business.modules", lastType());
+        JSONObject d = lastOp();
+        assertEquals("PET_CARE", d.getString("businessType"));
+        assertEquals(4, d.getJSONArray("modules").length());
+        assertFalse(engine.inventory().getBoolean("enabled"));
+        assertEquals("PET_CARE", engine.modules().getString("businessType"));
+    }
+
+    @Test public void limitedOperatorDoesNotSeeConfiguration() throws Exception {
+        JSONObject op = new JSONObject(engine.find("operators", "op1").toString()).put("admin", false).put("permissions", new JSONArray().put("agenda.view").put("cassa.fiscale"));
+        engine.login(op); idle();
+        assertNull(m.getWindow().getDecorView().findViewWithTag("nav:profilo"));
+        assertNull(m.getWindow().getDecorView().findViewWithTag("nav:moduli"));
+        nav("fiscale");
+        assertNull(m.getWindow().getDecorView().findViewWithTag("fiscal-save"));
+    }
+
+    // ---------------------------------------------------------------- scheda appuntamento (0.7.0)
+    android.app.Dialog topDialog() { return m.dialogs.get(m.dialogs.size() - 1); }
+    View inSheet(String tag) { return topDialog().getWindow().getDecorView().findViewWithTag(tag); }
+
+    void openSheet(String id) { m.closeDialogs(); idle(); m.appointmentSheet(id); idle(); }
+
+    /** Esegue l'azione e verifica l'operazione accodata (con eventuale conferma). */
+    void statusAction(String tag, String status, boolean confirm) throws Exception {
+        openSheet("a1");
+        View b = inSheet(tag);
+        assertNotNull(tag, b);
+        int before = engine.pendingOps();
+        assertTrue(b.performClick()); idle();
+        if (confirm) {
+            assertEquals("serve conferma per " + tag, before, engine.pendingOps());
+            ((android.app.AlertDialog) topDialog()).getButton(android.content.DialogInterface.BUTTON_POSITIVE).performClick(); idle();
+        }
+        assertEquals(before + 1, engine.pendingOps());
+        assertEquals("appointment.status", lastType());
+        assertEquals(status, lastOp().getString("status"));
+        assertEquals(status, engine.find("appointments", "a1").getString("status"));
+        // ripristino per l'azione successiva
+        engine.find("appointments", "a1").put("status", "BOOKED");
+    }
+
+    @Test public void appointmentSheetActions() throws Exception {
+        openSheet("a1");
+        View root = topDialog().getWindow().getDecorView();
+        for (android.widget.TextView t : PortraitPhoneTest.texts(root)) assertFalse("niente tasto chiamata: " + t.getText(), t instanceof android.widget.Button && t.getText().toString().contains("3331234567"));
+        android.widget.Button pay = (android.widget.Button) inSheet("appt-incassa");
+        assertNotNull(pay);
+        assertTrue(pay.getText().toString().startsWith("Incassa") && pay.getText().toString().contains("33"));
+        // l'incasso è il primo pulsante d'azione, a tutta larghezza
+        int[] lp = new int[2]; pay.getLocationOnScreen(lp);
+        int[] lc = new int[2]; inSheet("appt-confirm").getLocationOnScreen(lc);
+        assertTrue("Incassa sopra gli stati", lp[1] < lc[1]);
+        assertTrue("Incassa largo", pay.getWidth() >= ((View) pay.getParent()).getWidth() - 2 * pay.getPaddingLeft());
+        assertTrue(pay.performClick()); idle();
+        assertTrue(PortraitPhoneTest.texts(topDialog().getWindow().getDecorView()).stream().anyMatch(t -> t.getText().toString().startsWith("Incassa · Anna Rossi")));
+
+        statusAction("appt-confirm", "CONFIRMED", false);
+        statusAction("appt-arrived", "ARRIVED", false);
+        statusAction("appt-complete", "COMPLETED", false);
+        statusAction("appt-noshow", "NO_SHOW", true);
+        statusAction("appt-cancel", "CANCELLED", true);
+
+        // ogni pulsante di modifica apre la propria finestra
+        String[][] opens = {{"appt-move", "Sposta"}, {"appt-service", "Cambia servizio"}, {"appt-extra", "aggiuntivo"}, {"appt-product", "rticolo"}, {"appt-price", "rezzo"}, {"appt-note", "ota"}, {"appt-customer", "Anna Rossi"}, {"appt-redeem", "remio"}};
+        for (String[] o : opens) {
+            openSheet("a1");
+            View b = inSheet(o[0]);
+            assertNotNull(o[0], b);
+            assertTrue(b.performClick()); idle();
+            assertFalse(o[0] + " apre una finestra", m.dialogs.isEmpty());
+            boolean found = false;
+            for (android.widget.TextView t : PortraitPhoneTest.texts(topDialog().getWindow().getDecorView())) if (t.getText().toString().contains(o[1])) found = true;
+            assertTrue(o[0] + " → " + o[1], found);
+        }
+        m.closeDialogs(); idle();
+    }
+
+    @Test public void appointmentSheetHidesInvalidActions() throws Exception {
+        // completato con residuo: solo incasso/prezzo/nota, nessun cambio di stato o annullamento
+        openSheet("a2");
+        assertNotNull(inSheet("appt-incassa"));
+        for (String t : new String[]{"appt-confirm", "appt-arrived", "appt-complete", "appt-move", "appt-cancel", "appt-noshow", "appt-service"}) assertNull(t, inSheet(t));
+        // arrivato: si può ancora segnare non presentato (come il server)
+        engine.find("appointments", "a1").put("status", "ARRIVED");
+        openSheet("a1");
+        assertNotNull(inSheet("appt-noshow"));
+        assertNull(inSheet("appt-arrived"));
+        assertNull(inSheet("appt-move"));
+        // annullato: niente incasso, prezzo, premio
+        engine.find("appointments", "a1").put("status", "CANCELLED");
+        openSheet("a1");
+        for (String t : new String[]{"appt-incassa", "appt-price", "appt-redeem", "appt-cancel", "appt-complete"}) assertNull(t, inSheet(t));
+        // operatore senza cassa: niente incasso
+        engine.find("appointments", "a1").put("status", "BOOKED");
+        JSONObject op = new JSONObject(engine.find("operators", "op1").toString()).put("admin", false).put("permissions", new JSONArray().put("agenda.view").put("agenda.edit"));
+        engine.login(op); idle();
+        openSheet("a1");
+        assertNull(inSheet("appt-incassa"));
+        assertNotNull(inSheet("appt-confirm"));
+        m.closeDialogs();
+    }
+
+    @Test public void clockAndNowLine() throws Exception {
+        android.widget.TextView clock = (android.widget.TextView) m.getWindow().getDecorView().findViewWithTag("top-clock");
+        assertNotNull(clock);
+        assertEquals(java.time.ZonedDateTime.now(engine.zone()).format(MainActivity.HM), clock.getText().toString());
+        View bar = (View) clock.getParent();
+        float density = m.getResources().getDisplayMetrics().density;
+        if (Ui.tablet(m)) assertTrue("barra tablet " + bar.getHeight() / density, bar.getHeight() / density >= 56);
+        nav("agenda");
+        assertNotNull("linea adesso (giorno)", m.content.findViewWithTag("now-line"));
+        assertNotNull(m.nowLineUpdater);
+        m.updateClock();
+        m.content.findViewWithTag("agenda-view").performClick(); idle();
+        assertNotNull("linea adesso (settimana)", m.content.findViewWithTag("now-line"));
     }
 }

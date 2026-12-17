@@ -5,7 +5,8 @@ import { z } from "zod";
 import { db } from "@/db/client";
 import { requireBusinessContext } from "@/lib/business-context";
 import { activationCode, hashPin, normalizeCode, sha256 } from "@/lib/stations/crypto";
-import { ensureStationSchema, FISCAL_MODELS, STATION_PERMISSIONS } from "@/lib/stations/schema";
+import { fiscalSettingsFields, storeFiscalSettings } from "@/lib/stations/fiscal-settings";
+import { ensureStationSchema, STATION_PERMISSIONS } from "@/lib/stations/schema";
 
 async function owner() {
   const c = await requireBusinessContext();
@@ -60,8 +61,7 @@ export async function deactivateOperator(formData: FormData) {
 
 export async function saveFiscalSettings(formData: FormData) {
   const c = await owner();
-  const models = FISCAL_MODELS.map(([id]) => id) as [string, ...string[]];
-  const input = z.object({ model: z.enum(models).optional().or(z.literal("")), host: z.string().trim().max(100).optional(), port: z.coerce.number().int().min(1).max(65535).default(80), vatCode: z.string().trim().min(1).max(4).default("1"), verified: z.literal("on").optional() }).parse(Object.fromEntries(formData));
-  await db.execute(sql`insert into station_fiscal_settings(business_id,model,host,port,vat_code,verified) values(${c.businessId},${input.model || null},${input.host || null},${input.port},${input.vatCode},${Boolean(input.verified)}) on conflict(business_id) do update set model=excluded.model, host=excluded.host, port=excluded.port, vat_code=excluded.vat_code, verified=excluded.verified, updated_at=now()`);
+  const input = z.object({ ...fiscalSettingsFields, verified: z.literal("on").optional() }).parse(Object.fromEntries(formData));
+  await storeFiscalSettings(db, c.businessId, { ...input, verified: Boolean(input.verified) });
   revalidatePath("/app/dispositivi");
 }
