@@ -10,6 +10,8 @@ import { businessMemberships, businesses, locations } from "@/db/schema";
 import { auth } from "@/lib/auth";
 import { normalizeBusinessSlug } from "@/modules/businesses/domain/business-slug";
 import { ensureBusinessProfileSchema } from "@/lib/ensure-business-profile-schema";
+import { ensureBillingSchema } from "@/lib/billing/schema";
+import { startTrial } from "@/lib/billing/service";
 
 const onboardingSchema = z.object({
   businessName: z.string().trim().min(2).max(100),
@@ -39,7 +41,7 @@ export async function onboardBusiness(formData: FormData) {
   const suffix = crypto.randomUUID().slice(0, 6);
   const slug = `${baseSlug}-${suffix}`;
 
-  await ensureBusinessProfileSchema();
+  await Promise.all([ensureBusinessProfileSchema(), ensureBillingSchema()]);
 
   await db.transaction(async (tx) => {
     const [business] = await tx
@@ -58,6 +60,8 @@ export async function onboardBusiness(formData: FormData) {
       userId: session.user.id,
       role: "OWNER",
     });
+    // Nuovo salone: prova gratuita automatica, senza carta.
+    await startTrial(tx, business.id);
   });
 
   redirect("/app");

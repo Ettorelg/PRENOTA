@@ -15,6 +15,7 @@ import { getReminderSettings } from "@/lib/reminders/settings";
 import { ensureCustomerExtrasSchema } from "@/lib/ensure-customer-extras-schema";
 import { techTypes } from "@/modules/customers/application/tech-card";
 import { walletSnapshot } from "@/modules/wallet/application/wallet";
+import { planLimits } from "@/lib/billing/service";
 import { ensureStationSchema } from "./schema";
 
 const money = (value: unknown) => Number(value ?? 0).toFixed(2);
@@ -25,6 +26,8 @@ type Row = Record<string, unknown>;
 export async function stationSnapshot(businessId: string) {
   await Promise.all([ensureStationSchema(), ensurePaymentSchema(), ensureFidelitySchema(), ensureAdditionalServicesSchema(), ensureInventorySchema(), ensureServicePricingSchema(), ensureRescheduleSchema(), ensureReminderSchema(), ensureBusinessProfileSchema(), ensureCustomerExtrasSchema()]);
   const q = async (query: ReturnType<typeof sql>) => (await db.execute(query)).rows as Row[];
+  // Moduli disponibili limitati dal piano dell'abbonamento (la postazione nasconde quelli non inclusi).
+  const limits = await planLimits(businessId);
   const [business] = await q(sql`select id, name, slug, timezone, address, city, postal_code, phone, email, description, website, instagram, logo_key, cover_key, gallery_keys, business_type, enabled_modules from businesses where id=${businessId}`);
   const [services, staff, operators, customers, appointments, fiscal, closings] = await Promise.all([
     q(sql`select s.id, s.name, s.description, s.category_id, s.duration_minutes, s.price, s.repeat_price, s.repeat_price_enabled, s.repeat_duration_minutes, s.online_bookable, s.capacity, s.waitlist_enabled, s.waitlist_confirmation_minutes, s.adds_duration, s.additional_service_mode, s.active, c.name as category,
@@ -116,7 +119,7 @@ export async function stationSnapshot(businessId: string) {
     profile: business ? { name: business.name, address: business.address ?? null, city: business.city ?? null, postalCode: business.postal_code ?? null, phone: business.phone ?? null, email: business.email ?? null,
       description: business.description ?? null, website: business.website ?? null, instagram: business.instagram ?? null, logoKey: business.logo_key || null, coverKey: business.cover_key || null,
       galleryKeys: String(business.gallery_keys ?? "").split(",").map(k => k.trim()).filter(Boolean), mediaUploads: bucketConfigured() } : null,
-    modules: { businessType: business?.business_type ?? "BEAUTY", enabled: parseModules(business?.enabled_modules as string | null), available: OPTIONAL_MODULES, businessTypes: BUSINESS_TYPES },
+    modules: { businessType: business?.business_type ?? "BEAUTY", enabled: parseModules(business?.enabled_modules as string | null).filter(module => limits.modules.includes(module)), available: OPTIONAL_MODULES.filter(module => limits.modules.includes(module)), businessTypes: BUSINESS_TYPES },
     // aggiunte compatibili (apiVersion 6): avviso cliente, scheda tecnica (tipi), pacchetti, prepagate, gift card
     wallet,
     techTypes: technicalTypes,

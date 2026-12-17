@@ -27,6 +27,9 @@ import { consumePackageSession, payWithVoucher, savePackageTemplate, saveWalletS
 import { createFidelityRule, createPromotion, deleteFidelityRule, deletePromotion, saveFidelitySettings, sendPromotionToAllCustomers } from "@/modules/fidelity/application/config";
 import { redeemFidelityReward } from "@/modules/fidelity/application/points";
 import { createInventoryCategory, createInventoryProduct, linkInventoryCategoryToService, linkInventoryCategoryToServiceCategory, linkProductToService, moveStock } from "@/modules/inventory/application/inventory";
+import { assertPlanModules } from "@/lib/billing/service";
+import { ensureBillingSchema } from "@/lib/billing/schema";
+import { PlanLimitError } from "@/lib/billing/state";
 import { DomainError, type ActorContext, type DeferredTask, type Tx, type UnitOptions } from "@/modules/shared/application/actor";
 import { addStaffAbsence, assignServiceToStaff, createStaffMember, deleteStaffMember, removeServiceFromStaff, saveWorkingDay, updateStaffMember } from "@/modules/staff/application/staff";
 import type { StationDevice } from "./auth";
@@ -257,6 +260,7 @@ const HANDLERS: Record<string, Handler> = {
   "fiscal.settings": { permission: ADMIN, run: async ({ tx, actor, op }) => storeFiscalSettings(tx, actor.businessId, fiscalSettingsSchema.parse(op.data)) },
   "business.modules": { permission: ADMIN, run: async ({ tx, actor, op }) => {
     const data = z.object({ modules: z.array(z.enum(OPTIONAL_MODULES)).max(OPTIONAL_MODULES.length), businessType: z.enum(BUSINESS_TYPES).nullish() }).parse(op.data);
+    try { await assertPlanModules(actor.businessId, data.modules, undefined, tx); } catch (error) { if (error instanceof PlanLimitError) throw new DomainError(error.message); throw error; }
     const modules = serializeModules(data.modules), businessType = data.businessType ? normalizeBusinessType(data.businessType) : undefined;
     const rows = await tx.execute(sql`update businesses set enabled_modules=${modules}, ${businessType ? sql`business_type=${businessType}, ` : sql``}updated_at=now() where id=${actor.businessId} returning business_type`);
     return { modules: parseModules(modules), businessType: (rows.rows[0] as { business_type?: string } | undefined)?.business_type ?? null };
@@ -343,7 +347,7 @@ export const OPERATION_TYPES = Object.fromEntries(Object.entries(HANDLERS).map((
 
 let schemasReady: Promise<unknown> | undefined;
 function ensureSchemas() {
-  schemasReady ??= Promise.all([ensureStationSchema(), ensurePaymentSchema(), ensureFidelitySchema(), ensureAdditionalServicesSchema(), ensureInventorySchema(), ensureServicePricingSchema(), ensureRescheduleSchema(), ensureReminderSchema(), ensureCustomerExtrasSchema(), ensureBusinessProfileSchema()]).catch(error => { schemasReady = undefined; throw error; });
+  schemasReady ??= Promise.all([ensureStationSchema(), ensurePaymentSchema(), ensureFidelitySchema(), ensureAdditionalServicesSchema(), ensureInventorySchema(), ensureServicePricingSchema(), ensureRescheduleSchema(), ensureReminderSchema(), ensureCustomerExtrasSchema(), ensureBusinessProfileSchema(), ensureBillingSchema()]).catch(error => { schemasReady = undefined; throw error; });
   return schemasReady;
 }
 

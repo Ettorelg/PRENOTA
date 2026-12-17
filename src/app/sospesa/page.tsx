@@ -22,7 +22,7 @@ export default async function SuspendedPage() {
     <section className="panel">
       <h1>Licenza sospesa</h1>
       {owner
-        ? <><p>La licenza di <strong>{membership.name}</strong> è sospesa: dashboard, app Staff, postazioni e prenotazioni online sono temporaneamente bloccate. I dati restano conservati.</p><p className="muted">Per riattivarla contatta l’assistenza Alpha Prenota.</p></>
+        ? <><p>La licenza di <strong>{membership.name}</strong> è sospesa: dashboard, app Staff, postazioni e prenotazioni online sono temporaneamente bloccate. I dati restano conservati.</p><p><Link className="primary-button link-button" href="/app/abbonamento">Riattiva dalla pagina Abbonamento</Link></p><p className="muted">Per una sospensione decisa dall’amministrazione contatta l’assistenza Alpha Prenota.</p></>
         : <p>L’accesso all’area di lavoro di {membership.name} non è al momento disponibile. Rivolgiti al titolare.</p>}
       <p><Link href="/account">Vai alla tua area clienti</Link></p>
     </section>

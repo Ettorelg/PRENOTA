@@ -13,7 +13,7 @@ import { addAbsence, assignCategory, assignService, createOwnerStaffProfile, cre
 const weekdays = ["Lunedì", "Martedì", "Mercoledì", "Giovedì", "Venerdì", "Sabato", "Domenica"];
 const weekdayValues = [1, 2, 3, 4, 5, 6, 0];
 
-export default async function StaffPage({ searchParams }: { searchParams: Promise<{ invito?: string; inviato?: string }> }) {
+export default async function StaffPage({ searchParams }: { searchParams: Promise<{ invito?: string; inviato?: string; errore?: string }> }) {
   const inviteParams = await searchParams;
   const context = await requireBusinessContext();
   if (context.role === "STAFF") {
@@ -55,6 +55,7 @@ export default async function StaffPage({ searchParams }: { searchParams: Promis
 
   return <main className="dashboard-shell"><AppNav businessName={context.businessName} role={context.role}/>
     <div className="page-heading"><div><p className="eyebrow">Organizzazione</p><h1>Staff</h1></div><p className="muted">Operatori, competenze, turni, assenze e accessi all’app Staff.</p></div>
+    {inviteParams.errore ? <p className="error-message" role="alert">{inviteParams.errore}</p> : null}
     {inviteParams.invito && inviteParams.invito.startsWith(`${(process.env.BETTER_AUTH_URL ?? process.env.APP_URL ?? "http://localhost:3000").replace(/\/$/, "")}/staff-invite/`) && /\/staff-invite\/[A-Za-z0-9_-]{32,}$/.test(inviteParams.invito) ? <div className="panel" id="staff-invite-link"><strong>{inviteParams.inviato === "1" ? "Invito inviato via email." : "Invito creato."}</strong><p className="muted">Puoi anche condividere questo link personale (valido 7 giorni, una sola volta):</p><div className="dash-copy"><input readOnly value={inviteParams.invito} aria-label="Link di invito"/><a className="ghost-button link-button" href={`https://wa.me/?text=${encodeURIComponent(`Ecco il tuo invito all’app Alpha Prenota Staff: ${inviteParams.invito}`)}`} target="_blank" rel="noreferrer">WhatsApp</a></div></div> : null}
     {!emailConfigured ? <div className="empty-state"><strong>Invio email non ancora attivo.</strong><br/>Configura RESEND_API_KEY e RESEND_FROM_EMAIL su Railway. Gli inviti inseriti resteranno pronti per il reinvio.</div> : null}
     <section className="management-grid compact-management-grid"><details className="panel action-disclosure"><summary><span><b>Nuovo operatore</b><small>Aggiungi una persona allo staff</small></span><i>＋</i></summary><div className="action-disclosure-body"><form action={createStaffMember} className="compact-form stacked"><input name="name" placeholder="Nome e cognome" required/><input name="title" placeholder="Ruolo, es. Hair stylist"/><input name="email" type="email" placeholder="Email per invito (opzionale)"/><p className="muted">Se inserisci l’email, il sistema invia automaticamente il link di registrazione.</p><button className="primary-button">Aggiungi operatore</button></form>

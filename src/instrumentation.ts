@@ -4,5 +4,7 @@ export async function register(){
     await ensureFidelitySchema();
     const {startAppointmentReminderWorker}=await import("@/lib/appointment-reminders");
     startAppointmentReminderWorker();
+    const {startBillingWorker}=await import("@/lib/billing/worker");
+    startBillingWorker();
   }
 }
