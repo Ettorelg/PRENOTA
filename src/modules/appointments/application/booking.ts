@@ -56,6 +56,17 @@ export async function findStaffConflict(tx: Tx, businessId: string, staffId: str
   return row?.id;
 }
 
+/** L'intervallo [from, to) (minuti dalla mezzanotte) è coperto da turni, unendo quelli contigui (es. 8-13 + 13-20)? */
+export function withinShifts(shifts: { start: number; end: number }[], from: number, to: number) {
+  let reached = from;
+  for (const shift of [...shifts].sort((a, b) => a.start - b.start)) {
+    if (shift.start > reached) break;
+    if (shift.end > reached) reached = shift.end;
+    if (reached >= to) return true;
+  }
+  return reached >= to;
+}
+
 /** Lock per operatore (stesso usato da prenotazione, spostamento, lista d'attesa e modifiche di durata). */
 export async function lockStaffSchedule(tx: Tx, staffId: string) {
   await tx.execute(sql`select pg_advisory_xact_lock(hashtext(${staffId}))`);
@@ -69,8 +80,8 @@ export async function assertSlotAvailable(tx: Tx, input: { businessId: string; s
   if ((input.schedule ?? "full") === "full") {
     const local = localParts(input.startsAt, input.timezone);
     const minutes = Math.round((input.endsAt.getTime() - input.startsAt.getTime()) / 60_000);
-    const [shift] = await tx.select({ id: workingHours.id }).from(workingHours).where(and(eq(workingHours.businessId, input.businessId), eq(workingHours.staffId, input.staffId), eq(workingHours.weekday, local.weekday), sql`${workingHours.startMinutes} <= ${local.minutes}`, sql`${workingHours.endMinutes} >= ${local.minutes + minutes}`)).limit(1);
-    if (!shift) throw new DomainError("Orario fuori dal turno dell’operatore.", { code: "OUTSIDE_WORKING_HOURS" });
+    const shifts = await tx.select({ start: workingHours.startMinutes, end: workingHours.endMinutes }).from(workingHours).where(and(eq(workingHours.businessId, input.businessId), eq(workingHours.staffId, input.staffId), eq(workingHours.weekday, local.weekday)));
+    if (!withinShifts(shifts, local.minutes, local.minutes + minutes)) throw new DomainError("Orario fuori dal turno dell’operatore.", { code: "OUTSIDE_WORKING_HOURS" });
     const [absence] = await tx.select({ id: staffAbsences.id }).from(staffAbsences).where(and(eq(staffAbsences.businessId, input.businessId), eq(staffAbsences.staffId, input.staffId), lt(staffAbsences.startsAt, input.endsAt), gt(staffAbsences.endsAt, input.startsAt))).limit(1);
     if (absence) throw new DomainError("Operatore assente nella fascia selezionata.", { code: "STAFF_ABSENT" });
   }
