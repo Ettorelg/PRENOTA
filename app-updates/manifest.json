@@ -20,5 +20,16 @@
     "notes": "Aggiornamenti in-app solo tramite connessione https.",
     "minSupportedVersionCode": 0,
     "publishedAt": "2026-12-17T12:35:06.031Z"
+  },
+  "clienti": {
+    "packageName": "it.alphasystemsrl.prenota.clienti",
+    "versionCode": 1,
+    "versionName": "1.0.0",
+    "file": "alpha-prenota-clienti-1.0.0.apk",
+    "sha256": "7f1da85b30f22888a42f0fa12713139e72a36f406316d68021d301ffab7ac702",
+    "size": 13838201,
+    "notes": "Prima versione dell'app Alpha Prenota per i clienti: saloni via QR, link o ricerca; prenotazioni, Fidelity e wallet di tutti i saloni; accesso con codice email o Google.",
+    "minSupportedVersionCode": 0,
+    "publishedAt": "2026-12-17T16:26:23.801Z"
   }
 }

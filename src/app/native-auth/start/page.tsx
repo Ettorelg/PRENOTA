@@ -6,8 +6,10 @@ import { authClient } from "@/lib/auth-client";
 export default function NativeAuthStart() {
   const [error, setError] = useState("");
   useEffect(() => {
-    const provider = new URLSearchParams(location.search).get("provider") === "apple" ? "apple" : "google";
-    authClient.signIn.social({ provider, callbackURL: "/api/native-auth/complete", errorCallbackURL: "/api/native-auth/complete" })
+    const search = new URLSearchParams(location.search);
+    const provider = search.get("provider") === "apple" ? "apple" : "google";
+    const complete = search.get("app") === "clienti" ? "/api/native-auth/complete?app=clienti" : "/api/native-auth/complete";
+    authClient.signIn.social({ provider, callbackURL: complete, errorCallbackURL: complete })
       .then(result => { if (result.error) setError("Accesso non disponibile. Torna all'app e riprova."); })
       .catch(() => setError("Servizio di accesso temporaneamente non disponibile."));
   }, []);

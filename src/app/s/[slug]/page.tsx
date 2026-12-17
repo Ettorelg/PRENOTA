@@ -1,5 +1,9 @@
 import { SUSPENDED_PUBLIC_MESSAGE } from "@/lib/licence";
-import type { Metadata } from "next";
+import type { Metadata, Viewport } from "next";
+import { sql } from "drizzle-orm";
+import { themeColorFor } from "@/lib/customer-app/pwa";
+import { ensureCustomerAppSchema } from "@/lib/customer-app/schema";
+import { SalonInstall } from "./salon-install";
 import { and, asc, eq, gte, lt, inArray } from "drizzle-orm";
 import { headers } from "next/headers";
 import Link from "next/link";
@@ -40,6 +44,17 @@ const after = (v: string, n: number) => {
   d.setUTCDate(d.getUTCDate() + n);
   return d.toISOString().slice(0, 10);
 };
+async function salonTheme(slug: string) {
+  await ensureCustomerAppSchema();
+  const [row] = (await db.execute(sql`select business_category from businesses where slug=${slug} limit 1`)).rows as { business_category: string | null }[];
+  return themeColorFor(row?.business_category);
+}
+
+export async function generateViewport({ params }: { params: Promise<{ slug: string }> }): Promise<Viewport> {
+  const { slug } = await params;
+  return { themeColor: await salonTheme(slug) };
+}
+
 export async function generateMetadata({ params }: { params: Promise<{ slug: string }> }): Promise<Metadata> {
   const { slug } = await params;
   const [b] = await db.select({ name: businesses.name, description: businesses.description }).from(businesses).where(eq(businesses.slug, slug)).limit(1);
@@ -49,6 +64,7 @@ export async function generateMetadata({ params }: { params: Promise<{ slug: str
     description: b.description ?? `Prenota online da ${b.name}`,
     manifest: `/s/${slug}/manifest.webmanifest`,
     appleWebApp: { capable: true, title: b.name, statusBarStyle: "default" },
+    icons: { icon: [{ url: `/s/${slug}/icon/192`, type: "image/png", sizes: "192x192" }], apple: [{ url: `/s/${slug}/icon/apple`, type: "image/png", sizes: "180x180" }] },
   };
 }
 
@@ -302,8 +318,10 @@ export default async function Page({
         ? `${items.length} operatori disponibili`
         : items[0].staffName,
   }));
+  const theme = catProfile?.color ?? themeColorFor(null);
   return (
     <main className="public-shell">
+      <SalonInstall slug={slug} name={b.name} color={theme} />
       <header className="public-header">
         {b.logoKey ? (
           <img

@@ -58,3 +58,11 @@ describe("manifest aggiornamenti app", () => {
     expect(createHash("sha256").update(Buffer.from(await dl.arrayBuffer())).digest("hex")).toBe(sha);
   });
 });
+
+describe("app clienti negli aggiornamenti in-app", () => {
+  it("'clienti' è un'app aggiornabile", async () => {
+    const { isUpdateApp } = await import("./manifest");
+    expect(isUpdateApp("clienti")).toBe(true);
+    expect(isUpdateApp("altro")).toBe(false);
+  });
+});

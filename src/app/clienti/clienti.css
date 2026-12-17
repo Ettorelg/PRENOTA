@@ -1,0 +1,24 @@
+.client-shell{width:min(720px,100%);margin:0 auto;padding:18px 16px 96px;display:grid;gap:16px}
+.client-shell h1{margin:0;font-size:1.5rem}
+.client-card{background:#fff;border:1px solid #e6dfdb;border-radius:16px;padding:14px 16px;display:grid;gap:8px}
+.client-salon{display:grid;grid-template-columns:52px 1fr auto;gap:12px;align-items:center;text-decoration:none;color:inherit}
+.client-salon img{width:52px;height:52px;border-radius:14px;background:#eee}
+.client-salon small{color:#756a65}
+.client-actions{display:flex;flex-wrap:wrap;gap:8px}
+.client-search{display:flex;gap:8px}.client-search input{flex:1;min-height:44px;border:1px solid #d8cec8;border-radius:12px;padding:0 12px;font:inherit}
+.client-empty{color:#756a65;text-align:center;padding:18px}
+.client-row{display:flex;justify-content:space-between;gap:10px;align-items:baseline}
+.client-badge{font-size:.78rem;border-radius:999px;padding:2px 9px;background:#f1ebe8;color:#6f5145}
+.client-tabs{position:fixed;z-index:900;left:0;right:0;bottom:0;display:grid;grid-template-columns:repeat(4,1fr);background:#fff;border-top:1px solid #e3dcd8;padding:6px 4px calc(6px + env(safe-area-inset-bottom));box-shadow:0 -4px 18px rgba(32,28,26,.08)}
+.client-tabs a{display:grid;justify-items:center;gap:2px;font-size:.74rem;color:#756a65;text-decoration:none;padding:4px 0;border-radius:10px}
+.client-tabs a span{font-size:1.25rem}
+.client-tabs a.active{color:#6f5145;font-weight:700;background:#f6f0ed}
+html.client-app body{padding-bottom:76px}
+html.client-app .product-brand-bar,html.client-app .site-footer,html.client-app .pwa-install-banner,html.client-app .salon-install{display:none!important}
+.salon-install{position:fixed;z-index:1000;left:50%;bottom:14px;transform:translateX(-50%);width:min(620px,calc(100% - 24px));display:grid;grid-template-columns:auto 1fr auto auto;align-items:center;gap:12px;padding:12px 14px;border:2px solid #d8cec8;border-radius:16px;background:#fff;box-shadow:0 12px 35px rgba(32,28,26,.2)}
+.salon-install div{display:grid;gap:4px}.salon-install span{color:#6f625c;font-size:.86rem}
+@media(max-width:600px){.salon-install{grid-template-columns:auto 1fr auto}.salon-install .primary-button{grid-column:1/-1}}
+.salon-install-guide{position:fixed;inset:0;z-index:1001;background:rgba(20,16,14,.5);display:flex;align-items:flex-end;justify-content:center}
+.salon-install-sheet{background:#fff;width:min(560px,100%);border-radius:20px 20px 0 0;padding:20px 20px calc(20px + env(safe-area-inset-bottom));display:grid;gap:12px}
+.salon-install-sheet header{display:flex;gap:12px;align-items:center}.salon-install-sheet header div{display:grid}.salon-install-sheet header span{color:#6f625c;font-size:.88rem}
+.salon-install-sheet ol{margin:0;padding-left:22px;display:grid;gap:8px;line-height:1.4}
