@@ -292,6 +292,33 @@ Orari liberi (stessa logica dell'agenda e della prenotazione online: turni, asse
 - **Documento fiscale**: se lo scontrino dell'incasso era già stato emesso, per legge serve un documento di **annullo o reso** sul registratore telematico. La postazione **non** lo invia automaticamente: AlphaMenu ha un comando di annullo referenziato per Axon Dado (`AxonReferencedVoid`), ma richiede il richiamo e la verifica del documento originale dal giornale elettronico; finché non è portato e collaudato sul Dado/DCR13 della postazione, l'operatore esegue l'annullo/reso **dal registratore** (menu documenti › annullo/reso, con numero Z e numero documento dello scontrino originale) e la postazione lo ricorda dopo lo storno.
 - La chiusura cassa locale della postazione registra lo storno come uscita (importo negativo) solo dopo la conferma del server.
 
+## Categorie e consensi informati (apiVersion 7, app 0.10.0)
+
+Aggiunte compatibili: le app precedenti ignorano i campi nuovi.
+
+**Sync** (`GET /api/postazioni/sync`):
+- `category`: `{ key, label, color, consentKinds }` oppure `null` (categoria non scelta). Chiavi: `HAIR`, `BARBER`, `AESTHETICS`, `NAILS`, `LASHES`, `MASSAGE_SPA`, `TATTOO` (vedi docs/CATEGORIE.md).
+- `labels`: vocabolario `{ customer, customers, service, services, staffMember, staff, appointment, appointments, techCard, bookCta }`; sempre completo (predefiniti dove la categoria non ridefinisce). L'app usa il predefinito se la chiave manca.
+- `consentTemplates`: ultima versione di ogni modello `{ id, kind: TATTOO|PIERCING, version, title, body, questions[], privacyNotice }`.
+- `services[].requiresConsent`, `services[].consentKind`; `appointments[].consentSigned` (esiste una firma legata all'appuntamento).
+
+**Operazioni**
+
+| Tipo | Permesso | Dati | Risultato |
+|---|---|---|---|
+| `consent.sign` | `clienti.edit` | `{ recordId, customerId, appointmentId?, templateId, templateVersion, answers: [{question, answer: bool, note?}], signerName, minor?, guardianName? (obbligatorio se minor), signedAt?, signaturePng (base64 PNG ≤ 512 KB) }` | `{ recordId, duplicate }` — idempotente su `recordId`. Il testo del modello viene copiato nella registrazione. |
+| `consent.template` | admin | `{ kind, title, body, questions[], privacyNotice }` | `{ templateId, version }` — ogni salvataggio è una nuova versione |
+| `service.consent` | admin | `{ serviceId, kind: TATTOO|PIERCING|null }` | `{ requiresConsent }` |
+| `business.category` | admin | `{ category, services?: chiavi[], techTypes?: nomi[], modules?: [] }` | `{ category, servicesAdded, categoriesAdded, techTypesAdded, modulesAdded }` — aggiunge solo ciò che manca |
+
+**Letture**
+- `GET /api/postazioni/clienti/{id}` aggiunge `consents: [{ id, kind, title, templateVersion, appointmentId, signerName, guardianName, signedAt }]`.
+- `GET /api/postazioni/consensi/{id}` (`clienti.view`): `{ consent, signatureUrl (firmato, 10 minuti), html }` — `html` è il documento stampabile (Stampa → PDF).
+
+**Conservazione**: firme nel bucket sotto `consents/<businessId>/<recordId>.png`, fuori dal prefisso dei media pubblici (mai servite da `/api/media` né da `/api/postazioni/media`), solo via URL firmati. Registrazioni `consent_records` immutabili (trigger: nessuna modifica né cancellazione; unica eccezione lo spostamento del cliente durante l'unione dei duplicati e la cancellazione a cascata dell'intera attività). Impronta SHA-256 della firma salvata.
+
+**App 0.10.0**: niente più blocco automatico a tempo dell'operatore; si esce solo con "Blocca" o cambiando operatore.
+
 ## Modello di minaccia (PIN operatore e letture)
 
 - **Dispositivo**: autenticato da credenziale (Bearer) e lease firmato; una licenza sospesa o un dispositivo revocato riceve 403 su tutte le chiamate.

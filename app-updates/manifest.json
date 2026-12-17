@@ -1,14 +1,14 @@
 {
   "postazione": {
     "packageName": "it.alphasystemsrl.prenota.postazione",
-    "versionCode": 14,
-    "versionName": "0.9.0",
-    "file": "alpha-prenota-postazione-0.9.0.apk",
-    "sha256": "43f949415df57a65d829381f75508e17a586425a819799da54e7a3cf1674a2cc",
-    "size": 6459063,
-    "notes": "Cassa: incassato separato dal consumo di buoni e pacchetti. Storno di incassi, pacchetti e gift card (permesso cassa.storno) con istruzioni per l'annullo sul registratore. Attesa crescente dopo PIN errati. Forzatura orario solo dove consentita. Aggiornamenti solo via https.",
+    "versionCode": 15,
+    "versionName": "0.10.0",
+    "file": "alpha-prenota-postazione-0.10.0.apk",
+    "sha256": "2b2981b3b5c4c4c1bc55d7989e38efc5cab34741ba1d835a2302389a92a7d992",
+    "size": 6470899,
+    "notes": "Versione 0.10.0: categorie di attività (parrucchiere, barbiere, estetista, unghie, ciglia, massaggi e SPA, tatuatori e piercing) con nomi personalizzati per servizi, staff e clienti; firma del consenso informato sul tablet per tatuaggi e piercing, obbligatoria prima del servizio quando richiesto, con stampa/PDF; rimosso il blocco automatico a tempo: l'operatore resta collegato finché preme Blocca o cambia operatore.",
     "minSupportedVersionCode": 0,
-    "publishedAt": "2026-12-17T12:34:08.292Z"
+    "publishedAt": "2026-12-17T15:51:47.856Z"
   },
   "staff": {
     "packageName": "it.alphasystemsrl.prenota",

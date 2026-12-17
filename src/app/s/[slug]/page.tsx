@@ -3,6 +3,9 @@ import type { Metadata } from "next";
 import { and, asc, eq, gte, lt, inArray } from "drizzle-orm";
 import { headers } from "next/headers";
 import Link from "next/link";
+import { readBusinessCategory } from "@/lib/categories/apply";
+import { categoryProfile } from "@/lib/categories/catalogue";
+import { parseVocabularyOverrides, vocabularyFor } from "@/lib/categories/vocabulary";
 import { notFound } from "next/navigation";
 import { db } from "@/db/client";
 import {
@@ -66,6 +69,10 @@ export default async function Page({
   if (!b.active) return <main className="customer-shell"><section className="panel"><p className="eyebrow">Prenotazioni online</p><h1>{b.name}</h1><p>{SUSPENDED_PUBLIC_MESSAGE}</p></section></main>;
   await ensureFidelitySchema();
   await ensureServicePricingSchema();
+  // Vocabolario e testi della categoria (predefiniti se la categoria non è impostata).
+  const cat = await readBusinessCategory(b.id);
+  const words = vocabularyFor({ category: cat.category, businessType: cat.businessType, overrides: parseVocabularyOverrides(cat.vocabularyOverrides) });
+  const catProfile = categoryProfile(cat.category);
   const session = await auth.api.getSession({ headers: await headers() });
   const [profile] = session
     ? await db
@@ -313,6 +320,7 @@ export default async function Page({
         <div>
           <p className="eyebrow">Alpha Prenota · Prenotazione online</p>
           <h1>{b.name}</h1>
+          {catProfile ? <p className="muted category-intro" data-category={catProfile.category}>{catProfile.booking.intro}</p> : null}
         </div>
         <div className="public-account-actions">
           <Link className="ghost-button link-button" href="/account">
@@ -398,7 +406,7 @@ export default async function Page({
       ) : null}
       <section className="booking-layout">
         <div>
-          <h2>1. Scegli il servizio</h2>
+          <h2>1. {catProfile?.booking.chooseService ?? `Scegli il ${words.service.toLowerCase()}`}</h2>
           <div className="service-grid">
             {catalogByCategory.map(([category, items]) => (
               <details className="service-category" key={category}>
@@ -482,7 +490,7 @@ export default async function Page({
               minimumDate={today}
               extras={selectedExtraIds.join(",")}
             />
-            <details className="service-category"><summary>Aggiungi altri servizi<span>{selectedExtras.length ? `${selectedExtras.length} selezionati` : "Facoltativo"}</span></summary>{compatibleExtraCatalog.length ? <div className="service-grid">{compatibleExtraCatalog.map(item => { const active = selectedExtraIds.includes(item.id); const next = active ? selectedExtraIds.filter(id => id !== item.id) : [...selectedExtraIds, item.id].slice(0, 5); const query = new URLSearchParams({ service: service.id, date }); if (staffId) query.set("staff", staffId); if (next.length) query.set("extras", next.join(",")); return <Link className={`service-card ${active ? "selected" : ""}`} href={`/s/${slug}?${query}`} key={item.id}><strong>{active ? "✓ " : "+ "}{item.name}</strong><p>€ {Number(item.price).toFixed(2)} · {item.addsDuration ? `+${item.duration} min` : "nessun tempo aggiuntivo"}</p></Link>})}</div> : <p className="empty-state">Nessun altro servizio compatibile con {staffId ? "l’operatore scelto" : "questa combinazione"}.</p>}</details>
+            <details className="service-category"><summary>Aggiungi altri {words.services.toLowerCase()}<span>{selectedExtras.length ? `${selectedExtras.length} selezionati` : "Facoltativo"}</span></summary>{compatibleExtraCatalog.length ? <div className="service-grid">{compatibleExtraCatalog.map(item => { const active = selectedExtraIds.includes(item.id); const next = active ? selectedExtraIds.filter(id => id !== item.id) : [...selectedExtraIds, item.id].slice(0, 5); const query = new URLSearchParams({ service: service.id, date }); if (staffId) query.set("staff", staffId); if (next.length) query.set("extras", next.join(",")); return <Link className={`service-card ${active ? "selected" : ""}`} href={`/s/${slug}?${query}`} key={item.id}><strong>{active ? "✓ " : "+ "}{item.name}</strong><p>€ {Number(item.price).toFixed(2)} · {item.addsDuration ? `+${item.duration} min` : "nessun tempo aggiuntivo"}</p></Link>})}</div> : <p className="empty-state">Nessun altro servizio compatibile con {staffId ? "l’operatore scelto" : "questa combinazione"}.</p>}</details>
             {!selectedCombinationCompatible && selectedExtras.length ? <p className="error-message">L’operatore scelto non esegue tutti i servizi selezionati. Rimuovi il servizio incompatibile oppure scegli un altro operatore.</p> : null}
             {compact.length ? (
               <>
@@ -526,7 +534,7 @@ export default async function Page({
           </div>
         ) : (
           <aside className="booking-panel empty-prompt">
-            <p>Seleziona un servizio.</p>
+            <p>Seleziona un {words.service.toLowerCase()}.</p>
           </aside>
         )}
       </section>

@@ -50,6 +50,7 @@ public final class Labels {
             case "appointment.create": return "Nuovo appuntamento";
             case "payment.record": return "Incasso";
             case "customer.tech.save": return "Scheda tecnica";
+            case "consent.sign": return "Consenso firmato";
             case "customer.tech.delete": return "Eliminazione voce scheda tecnica";
             case "package.sell": return "Vendita pacchetto";
             case "package.consume": return "Seduta da pacchetto";

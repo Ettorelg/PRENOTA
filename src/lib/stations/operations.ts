@@ -12,6 +12,11 @@ import { ensureServicePricingSchema } from "@/lib/ensure-service-pricing-schema"
 import { ensureCustomerExtrasSchema } from "@/lib/ensure-customer-extras-schema";
 import { ensureBusinessProfileSchema } from "@/lib/ensure-business-profile-schema";
 import { ensureReminderSchema } from "@/lib/reminders/schema";
+import { consentKind, saveConsentTemplate, signConsent, templateInput, type SignInput } from "@/lib/consents/service";
+import { ensureConsentSchema } from "@/lib/consents/schema";
+import { ensureBusinessSettingsSchema } from "@/lib/ensure-business-settings-schema";
+import { applyCategoryProfile } from "@/lib/categories/apply";
+import { BUSINESS_CATEGORIES } from "@/lib/categories/catalogue";
 import { saveReminderSettings } from "@/lib/reminders/settings";
 import { addAppointmentNote } from "@/modules/appointments/application/staff-app";
 import { bookAppointment } from "@/modules/appointments/application/booking";
@@ -279,6 +284,23 @@ const HANDLERS: Record<string, Handler> = {
     await saveBusinessProfileFor(actor.businessId, profile, tx);
     return { saved: true };
   } },
+  // ---- v7: categoria, consensi informati ----
+  "consent.sign": { permission: "clienti.edit", run: async ({ actor, op, options, device }) => signConsent(actor, op.data as SignInput, { ...options, deviceId: device.id }) },
+  "consent.template": { permission: ADMIN, run: async ({ actor, op, options }) => {
+    const data = templateInput.extend({ kind: consentKind }).parse(op.data);
+    const t = await saveConsentTemplate(actor, data.kind, data, options);
+    return { templateId: t.id, version: t.version };
+  } },
+  "service.consent": { permission: ADMIN, run: async ({ tx, actor, op }) => {
+    const data = z.object({ serviceId: uuid, kind: consentKind.nullable() }).parse(op.data);
+    const r = await tx.execute(sql`update services set requires_consent=${data.kind !== null}, consent_kind=${data.kind}, updated_at=now() where id=${data.serviceId} and business_id=${actor.businessId} returning id`);
+    if (!r.rows.length) throw new DomainError("Servizio non trovato.");
+    return { requiresConsent: data.kind !== null };
+  } },
+  "business.category": { permission: ADMIN, run: async ({ actor, op, options }) => {
+    const data = z.object({ category: z.enum(BUSINESS_CATEGORIES), services: z.array(z.string().max(60)).max(50).optional(), techTypes: z.array(z.string().max(60)).max(30).optional(), modules: z.array(z.enum(OPTIONAL_MODULES)).optional() }).parse(op.data);
+    return applyCategoryProfile(actor.businessId, data.category, data, options);
+  } },
   // ---- v6: scheda tecnica, pacchetti, prepagate e gift card ----
   "customer.tech.save": { permission: "clienti.edit", run: async ({ actor, op, options }) => {
     const data = z.object({ entryId: uuid.nullish(), customerId: uuid, type: z.string().trim().min(2).max(60), date: z.string().regex(/^\d{4}-\d{2}-\d{2}$/), text: z.string().trim().min(1).max(4000) }).parse(op.data);
@@ -347,7 +369,7 @@ export const OPERATION_TYPES = Object.fromEntries(Object.entries(HANDLERS).map((
 
 let schemasReady: Promise<unknown> | undefined;
 function ensureSchemas() {
-  schemasReady ??= Promise.all([ensureStationSchema(), ensurePaymentSchema(), ensureFidelitySchema(), ensureAdditionalServicesSchema(), ensureInventorySchema(), ensureServicePricingSchema(), ensureRescheduleSchema(), ensureReminderSchema(), ensureCustomerExtrasSchema(), ensureBusinessProfileSchema(), ensureBillingSchema()]).catch(error => { schemasReady = undefined; throw error; });
+  schemasReady ??= Promise.all([ensureStationSchema(), ensurePaymentSchema(), ensureFidelitySchema(), ensureAdditionalServicesSchema(), ensureInventorySchema(), ensureServicePricingSchema(), ensureRescheduleSchema(), ensureReminderSchema(), ensureCustomerExtrasSchema(), ensureBusinessProfileSchema(), ensureBillingSchema(), ensureConsentSchema(), ensureBusinessSettingsSchema()]).catch(error => { schemasReady = undefined; throw error; });
   return schemasReady;
 }
 

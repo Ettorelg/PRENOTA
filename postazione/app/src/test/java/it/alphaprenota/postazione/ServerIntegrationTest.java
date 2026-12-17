@@ -126,7 +126,7 @@ public class ServerIntegrationTest {
 
         // ---- sync v2: tutti i campi
         JSONObject snap = engine.snapshot();
-        assertEquals(6, snap.getInt("apiVersion"));
+        assertEquals(7, snap.getInt("apiVersion"));
         assertTrue("bookingUrl", snap.getJSONObject("business").getString("bookingUrl").endsWith("/s/demo"));
         assertEquals(engine.bookingUrl(), snap.getJSONObject("business").getString("bookingUrl"));
         for (String k : new String[]{"services", "serviceCategories", "staff", "staffServices", "workingHours", "absences", "serviceOccurrences", "operators", "customers", "appointments", "rescheduleRequests", "waitlist"})
@@ -259,7 +259,7 @@ public class ServerIntegrationTest {
                 "channels", j("EMAIL", true, "PUSH", false, "WHATSAPP", false))));
         try (PreparedStatement s = pg.prepareStatement("insert into reminder_log(appointment_id,business_id,kind,channel,appointment_starts_at,status,detail,sent_at) select id,business_id,'MAIN','EMAIL',starts_at,'FAILED','IT errore',now() from appointments where id=?::uuid")) { s.setString(1, A2); assertEquals(1, s.executeUpdate()); }
         assertNull(engine.syncBlocking());
-        assertEquals(6, engine.snapshot().getInt("apiVersion"));
+        assertEquals(7, engine.snapshot().getInt("apiVersion"));
         assertEquals("Nota IT 1\nNota IT 2", engine.find("appointments", A2).getString("notes"));
         assertTrue(engine.find("customers", customerId).getBoolean("remindersOptOut"));
         JSONObject rs = engine.snapshot().getJSONObject("reminders").getJSONObject("settings");
@@ -412,7 +412,7 @@ public class ServerIntegrationTest {
         try {
             activateAndLogin(adminId);
             JSONObject snap = engine.snapshot();
-            assertEquals(6, snap.getInt("apiVersion"));
+            assertEquals(7, snap.getInt("apiVersion"));
             assertNotNull(snap.getJSONObject("profile"));
             assertNotNull(snap.getJSONObject("modules").getJSONArray("enabled"));
 
@@ -556,6 +556,59 @@ public class ServerIntegrationTest {
             pg.createStatement().execute("delete from package_templates where name='IT pacchetto " + tag + "'");
             pg.createStatement().execute("delete from appointments where customer_relation_id='" + customerId + "'");
             pg.createStatement().execute("delete from customer_relations where id='" + customerId + "'");
+        }
+    }
+
+    /** v7: vocabolario, modelli di consenso, firma in coda offline → server (S3 locale finto), consenso legato all'appuntamento. */
+    @Test public void consentFlowV7() throws Exception {
+        activateAndLogin(adminId);
+        JSONObject snap = engine.snapshot();
+        assertEquals(7, snap.getInt("apiVersion"));
+        assertFalse(snap.getJSONObject("labels").getString("customers").isEmpty());
+        JSONObject tpl = Consents.template(engine, "TATTOO");
+        assertNotNull("modello tatuaggio", tpl);
+        JSONArray ss = snap.getJSONArray("staffServices");
+        Assume.assumeTrue("serve almeno un servizio assegnato", ss.length() > 0);
+        String staffId = ss.getJSONObject(0).getString("staffId"), serviceId = ss.getJSONObject(0).getString("serviceId");
+        boolean before = engine.find("services", serviceId).optBoolean("requiresConsent");
+        String appointmentId = Crypto.uuid(), customerId = null;
+        try {
+            assertTrue(engine.submitBlocking("service.consent", j("serviceId", serviceId, "kind", "TATTOO")).optBoolean("ok"));
+            int hv = Math.abs(tag.hashCode());
+            String start = java.time.LocalDate.now(engine.zone()).plusDays(5 + hv % 10).atTime(4, 0).plusMinutes(15L * (hv % 12)).atZone(engine.zone()).toInstant().toString();
+            String c = engine.enqueue("appointment.create", j("appointmentId", appointmentId, "staffId", staffId, "serviceId", serviceId, "startsAt", start, "customer", j("name", "IT Consenso " + tag, "phone", "33311" + tag.substring(0, 4))));
+            flushOk(c);
+            customerId = engine.opResult(c).getJSONObject("result").getString("customerId");
+            assertNull(engine.syncBlocking());
+            JSONObject a = engine.find("appointments", appointmentId);
+            assertTrue("servizio con consenso", Consents.missing(engine, a));
+            android.graphics.Bitmap bmp = android.graphics.Bitmap.createBitmap(300, 120, android.graphics.Bitmap.Config.ARGB_8888);
+            bmp.eraseColor(0xFFFFFFFF);
+            java.io.ByteArrayOutputStream png = new java.io.ByteArrayOutputStream();
+            bmp.compress(android.graphics.Bitmap.CompressFormat.PNG, 100, png);
+            String recordId = Crypto.uuid();
+            String sig = engine.enqueue("consent.sign", j("recordId", recordId, "customerId", customerId, "appointmentId", appointmentId, "templateId", tpl.getString("id"), "templateVersion", tpl.getInt("version"),
+                    "answers", new JSONArray().put(j("question", "Allergie?", "answer", false)), "signerName", "IT Consenso " + tag, "minor", false,
+                    "signedAt", java.time.Instant.now().toString(), "signaturePng", android.util.Base64.encodeToString(png.toByteArray(), android.util.Base64.NO_WRAP)));
+            assertTrue("anteprima locale", engine.find("appointments", appointmentId).optBoolean("consentSigned"));
+            flushOk(sig);
+            assertNull(engine.syncBlocking());
+            assertTrue("firmato sul server", engine.find("appointments", appointmentId).optBoolean("consentSigned"));
+            JSONObject h = engine.getBlocking("/api/postazioni/clienti/" + customerId);
+            assertEquals(1, h.getJSONArray("consents").length());
+            JSONObject doc = engine.getBlocking("/api/postazioni/consensi/" + recordId);
+            assertTrue(doc.getString("html").contains(tpl.getString("title")));
+            assertFalse("chiave non esposta", doc.getJSONObject("consent").has("signatureKey"));
+            // operatore senza clienti.edit: firma rifiutata
+            engine.login(engine.find("operators", limitedId));
+            JSONObject refused = engine.submitBlocking("consent.sign", j("recordId", Crypto.uuid(), "customerId", customerId, "templateId", tpl.getString("id"), "templateVersion", tpl.getInt("version"), "signerName", "X Y", "signaturePng", android.util.Base64.encodeToString(png.toByteArray(), android.util.Base64.NO_WRAP)));
+            assertFalse(refused.optBoolean("ok"));
+            // immutabile
+            try { pg.createStatement().execute("update consent_records set signer_name='x' where id='" + recordId + "'"); fail("modificabile"); } catch (java.sql.SQLException expected) {}
+        } finally {
+            pg.createStatement().execute("update services set requires_consent=" + before + ", consent_kind=" + (before ? "consent_kind" : "null") + " where id='" + serviceId + "'");
+            pg.createStatement().execute("delete from appointments where id='" + appointmentId + "'");
+            // i consensi sono immutabili: il cliente di prova resta collegato alla registrazione firmata
         }
     }
 

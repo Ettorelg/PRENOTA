@@ -5,6 +5,7 @@ import { ensureInventorySchema } from "@/lib/ensure-inventory-schema";
 import { ensureAdditionalServicesSchema } from "@/lib/ensure-additional-services-schema";
 import { ensurePaymentSchema } from "@/lib/ensure-payment-schema";
 import { ensureCustomerExtrasSchema } from "@/lib/ensure-customer-extras-schema";
+import { listConsents } from "@/lib/consents/service";
 import { techEntries, techTypes } from "@/modules/customers/application/tech-card";
 import { customerWallet } from "@/modules/wallet/application/wallet";
 
@@ -18,7 +19,7 @@ export async function stationCustomerHistory(businessId: string, customerId: str
   const q = async (query: ReturnType<typeof sql>) => (await db.execute(query)).rows as Row[];
   const [customer] = await q(sql`select id, name, phone, email, notes, alert, user_id, created_at from customer_relations where id=${customerId} and business_id=${businessId}`);
   if (!customer) return null;
-  const [appointments, payments, card, redemptions, tech, types, wallet] = await Promise.all([
+  const [appointments, payments, card, redemptions, tech, types, wallet, consents] = await Promise.all([
     q(sql`select a.id, a.staff_id, s.name as staff_name, a.service_id, a.service_name, a.starts_at, a.ends_at, a.status, a.price, a.amount_paid, a.payment_status, a.notes, a.source,
       a.price::numeric + coalesce((select sum(x.price::numeric) from appointment_additional_services x where x.appointment_id=a.id),0) + coalesce((select sum(p.quantity*p.unit_price) from appointment_products p where p.appointment_id=a.id),0) as total
       from appointments a left join staff_members s on s.id=a.staff_id where a.business_id=${businessId} and a.customer_relation_id=${customerId} order by a.starts_at desc limit 500`),
@@ -28,12 +29,15 @@ export async function stationCustomerHistory(businessId: string, customerId: str
     techEntries(businessId, customerId),
     techTypes(businessId),
     customerWallet(businessId, customerId),
+    listConsents(businessId, { customerId, limit: 100 }),
   ]);
   const completed = appointments.filter(a => a.status === "COMPLETED");
   return {
     customer: { id: customer.id, name: customer.name, phone: customer.phone ?? null, email: customer.email ?? null, notes: customer.notes ?? null, alert: customer.alert || null, hasAccount: Boolean(customer.user_id), createdAt: iso(customer.created_at) },
     // v6: scheda tecnica e portafoglio (pacchetti, prepagate, gift card)
     techTypes: types, techEntries: tech, wallet,
+    // v7: consensi informati firmati (testo completo da GET /api/postazioni/consensi/{id})
+    consents: consents.map(c => ({ id: c.id, kind: c.kind, title: c.title, templateVersion: c.templateVersion, appointmentId: c.appointmentId, signerName: c.signerName, guardianName: c.guardianName, signedAt: c.signedAt })),
     summary: {
       appointments: appointments.length, completed: completed.length, noShow: appointments.filter(a => a.status === "NO_SHOW").length, cancelled: appointments.filter(a => a.status === "CANCELLED").length,
       spent: money(completed.reduce((sum, a) => sum + Number(a.total), 0)), paid: money(payments.reduce((sum, p) => sum + Number(p.amount), 0)),

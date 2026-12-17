@@ -69,6 +69,7 @@ export default async function AppPage() {
 
   return <main className="dashboard-shell">
     <AppNav businessName={context.businessName} role={context.role}/>
+    {context.role === "OWNER" && !context.category ? <section className="panel setup-banner"><h2>Completa la configurazione</h2><p className="muted">Scegli la categoria della tua attività: ti proponiamo servizi, scheda tecnica e funzioni adatti.</p><Link className="primary-button link-button" href="/onboarding/configura">Inizia la configurazione guidata</Link></section> : null}
 
     <header className="dash-home-head">
       <div><p className="eyebrow" style={{ margin: 0 }}>{context.locationName} · {dateLabel}</p><h1>Ciao, {context.user.name}</h1><p>Ecco l’andamento della tua attività.</p></div>

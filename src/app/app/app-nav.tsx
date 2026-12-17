@@ -16,7 +16,8 @@ export async function AppNav({ businessName, role, agendaAccess = false, staffAc
   const staffOnly = role === "STAFF";
   if (staffOnly && !agendaAccess && !staffAccess) redirect("/app/lavoro");
   const context = await requireBusinessContext();
-  const words = terminology(context.businessType);
+  const legacy = terminology(context.businessType), v = context.vocabulary;
+  const words = { ...legacy, services: v.services, customers: legacy.customers === "Clienti" ? v.customers : legacy.customers, staff: v.staff };
   const has = (module: string) => context.modules.includes(module as never);
 
   const groups: NavGroup[] = staffOnly
@@ -35,6 +36,7 @@ export async function AppNav({ businessName, role, agendaAccess = false, staffAc
       ] },
       { title: "Clienti", items: [
         { href: "/app/customers", icon: "●", label: words.customers },
+        ...(context.category === "TATTOO" ? [{ href: "/app/consensi", icon: "✍", label: "Consensi informati" }] : []),
         { href: "/app/agenda", icon: "▦", label: "Agenda (consultazione)" },
         ...(has("FIDELITY") ? [{ href: "/app/fidelity", icon: "★", label: "Fidelity" }, { href: "/app/fidelity#promozioni", icon: "%", label: "Promozioni" }] : []),
       ] },
@@ -49,7 +51,7 @@ export async function AppNav({ businessName, role, agendaAccess = false, staffAc
         { href: "/app/dispositivi", icon: "▣", label: "Postazioni" },
         { href: "/app/dispositivi#registratore", icon: "⎙", label: "Registratore fiscale" },
       ] },
-      { title: "Account", items: [{ href: "/app/settings/promemoria", icon: "⏰", label: "Promemoria clienti" }, { href: "/app/settings", icon: "⚙", label: "Account e funzioni" }, { href: "/app/abbonamento", icon: "€", label: "Abbonamento" }] },
+      { title: "Account", items: [{ href: "/app/settings/promemoria", icon: "⏰", label: "Promemoria clienti" }, { href: "/app/settings/profilo", icon: "◎", label: "Categoria e profilo" }, { href: "/app/settings", icon: "⚙", label: "Account e funzioni" }, { href: "/app/abbonamento", icon: "€", label: "Abbonamento" }] },
     ];
 
   if (staffOnly) return <AppNavLinks groups={[]} businessName={businessName} roleLabel="App Staff" tabs={STAFF_TABS}/>;

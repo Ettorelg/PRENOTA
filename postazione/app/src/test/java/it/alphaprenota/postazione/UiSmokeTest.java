@@ -97,6 +97,14 @@ public class UiSmokeTest {
     }
 
     @Before public void setUp() throws Exception {
+        engine = seed(snapshot());
+        controller = Robolectric.buildActivity(MainActivity.class).setup();
+        m = controller.get();
+        idle();
+    }
+
+    /** Prepara un Engine registrato (lease valido, operatore admin collegato) con l'istantanea data. */
+    static Engine seed(JSONObject snap) throws Exception {
         SecureStore.impl = new FakeSealer();
         Engine.resetForTests();
         Application app = RuntimeEnvironment.getApplication();
@@ -113,16 +121,14 @@ public class UiSmokeTest {
         seed.db.put("clock_max", String.valueOf(now));
         seed.db.put("lease_public_key", Crypto.b64url(key.generatePublicKey().getEncoded()));
         seed.db.put("device_name", "Test");
-        seed.db.put("snapshot", snapshot().toString());
+        seed.db.put("snapshot", snap.toString());
         seed.db.put("device_id", "dev1");
         Engine.resetForTests();
-        engine = Engine.get(app);
+        Engine engine = Engine.get(app);
         engine.autoFlush = false;
         assertTrue(engine.leaseValid());
         engine.login(engine.find("operators", "op1"));
-        controller = Robolectric.buildActivity(MainActivity.class).setup();
-        m = controller.get();
-        idle();
+        return engine;
     }
 
     @After public void tearDown() { if (controller != null) controller.pause().stop().destroy(); Engine.resetForTests(); }
