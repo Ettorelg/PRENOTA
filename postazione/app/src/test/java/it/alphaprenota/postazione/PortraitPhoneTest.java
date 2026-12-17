@@ -109,6 +109,43 @@ public class PortraitPhoneTest extends UiSmokeTest {
         sheetShot(dir, "sheet-requests", () -> RequestsScreen.show(m));
     }
 
+    static android.widget.Button button(View v, String label) {
+        if (v instanceof android.widget.Button && label.equals(((android.widget.Button) v).getText().toString())) return (android.widget.Button) v;
+        if (v instanceof android.view.ViewGroup) for (int i = 0; i < ((android.view.ViewGroup) v).getChildCount(); i++) { android.widget.Button b = button(((android.view.ViewGroup) v).getChildAt(i), label); if (b != null) return b; }
+        return null;
+    }
+
+    void scrollBottom() {
+        android.widget.ScrollView sv = (android.widget.ScrollView) m.content.getChildAt(0);
+        View root = m.getWindow().getDecorView();
+        root.measure(View.MeasureSpec.makeMeasureSpec(root.getWidth(), View.MeasureSpec.EXACTLY), View.MeasureSpec.makeMeasureSpec(root.getHeight(), View.MeasureSpec.EXACTLY));
+        root.layout(0, 0, root.getWidth(), root.getHeight());
+        sv.scrollTo(0, Math.max(0, sv.getChildAt(0).getHeight() - sv.getHeight()));
+    }
+
+    /** Chiusura Z (Axon Dado): conferma con riepilogo e avviso scontrini incerti (non bloccante), poi stato incerto con "Verifica". */
+    @Test public void closingZScreen() throws Exception {
+        String dir = System.getProperty("postazione.screenshots", System.getenv("POSTAZIONE_SCREENSHOTS"));
+        m.engine.snapshot().getJSONObject("fiscal").put("model", "AXON_DADO").put("host", "192.168.1.50");
+        FiscalJournal.Entry r = new FiscalJournal.Entry();
+        r.id = Crypto.uuid(); r.model = "AXON_DADO"; r.state = FiscalJournal.UNCERTAIN; r.amount = "30.00"; r.method = "CASH"; r.createdAt = System.currentTimeMillis();
+        m.engine.db.save(r);
+        nav("home"); nav("chiusura"); scrollBottom();
+        android.widget.Button z = button(m.content, "CHIUSURA FISCALE Z");
+        assertNotNull(z); assertTrue("scontrini incerti non bloccano", z.isEnabled());
+        shot(dir, "chiusura-z");
+        sheetShot(dir, "chiusura-z-conferma", z::performClick);
+
+        FiscalClosing.Entry c = new FiscalClosing.Entry();
+        c.id = Crypto.uuid(); c.kind = FiscalClosing.Z; c.model = "AXON_DADO"; c.state = FiscalClosing.UNCERTAIN; c.day = m.engine.today();
+        c.total = "0.00"; c.operator = "Admin"; c.createdAt = System.currentTimeMillis(); c.detail = "Esito non ricevuto (timeout)";
+        m.engine.db.saveClosing(c);
+        nav("home"); nav("chiusura"); scrollBottom();
+        assertFalse("Z incerta blocca nuova Z", button(m.content, "CHIUSURA FISCALE Z").isEnabled());
+        assertNotNull(button(m.content, "Verifica chiusura"));
+        shot(dir, "chiusura-z-incerta");
+    }
+
     void sheetShot(String dir, String name, Runnable open) throws Exception {
         open.run(); idle();
         assertFalse(m.dialogs.isEmpty());

@@ -65,7 +65,8 @@ Tutte le altre chiamate: `Authorization: Bearer <deviceId>.<credential>`. 401 = 
                 "rules": [{ "id", "points", "type", "value", "serviceId" }],
                 "promotions": [{ "id", "serviceId", "discountPercent", "startsAt", "endsAt" }],            // v2 (attive o future)
                 "broadcasts": [{ "id", "promotionId", "status": "SENDING"|"SENT"|"PARTIAL"|"FAILED", "recipients", "sent", "failed", "sentAt", "createdAt" }] }, // v3 ultimi 20 invii
-  "fiscal": { "model": "AXON_DADO" | "AXON_DCR13" | null, "host": "192.168.1.50", "port": 80, "vatCode": "1", "verified": false }
+  "fiscal": { "model": "AXON_DADO" | "AXON_DCR13" | null, "host": "192.168.1.50", "port": 80, "vatCode": "1", "verified": false,
+              "closings": [{ "id", "deviceId", "outcome": "DONE"|"UNCERTAIN"|"FAILED", "zNumber"|null, "closingDate": "YYYY-MM-DD", "total", "receiptsCount", "createdAt" }] } // aggiunta compatibile: ultime 10 chiusure Z
 }
 ```
 Appuntamenti: da ieri a +30 giorni (tutti gli stati). `total` = prezzo + aggiuntivi + articoli. `version` aumenta ad ogni modifica (usarla come `expectedVersion`). Verifica PIN: PBKDF2-HMAC-SHA256(pin, salt, iterations, 32 byte) == pinHash.
@@ -122,6 +123,7 @@ Risposta: `{ "results": [{ "id", "ok": true, "result"?: {...} } | { "id", "ok": 
 | `appointment.price` | `cassa.incassa` | `{ appointmentId, price ≥ 0, expectedVersion? }` | `{ price }` | Con `expectedVersion` diversa dall'attuale → "L’appuntamento è stato modificato...". Se COMPLETED adegua i punti Fidelity. |
 | `fidelity.redeem` | `cassa.incassa` | `{ customerId, ruleId, appointmentId? }` | `{ redemptionId, pointsSpent }` | Scala i punti della regola ("Punti insufficienti..."). Con `appointmentId` il riscatto è stornato se l'appuntamento viene annullato. |
 | `fiscal.receipt` (v1) | `cassa.fiscale` | `{ appointmentId?, amount, documentNumber?, documentDate?, outcome: EMITTED\|UNCERTAIN\|FAILED, model, detail? }` | – | Registro esiti, nessun effetto contabile. |
+| `fiscal.closing` (v3, app 0.4.0) | `chiusure` (o admin) | `{ closingId, kind: "Z", outcome: DONE\|UNCERTAIN\|FAILED, model?, zNumber? (1-9999), closingDate: YYYY-MM-DD, total, receiptsCount, detail? }` | `{ closingId }` | Registro chiusure fiscali Z (tabella `fiscal_closings`). Stesso `closingId` = aggiornamento della stessa chiusura (es. UNCERTAIN poi verificata DONE/FAILED), mai una seconda riga; `zNumber` già noto non viene cancellato. Visibili in dashboard › Scontrini › Chiusure fiscali Z. |
 
 ### Clienti (`clienti.edit`)
 

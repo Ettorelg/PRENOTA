@@ -98,8 +98,16 @@ BouncyCastle `bcprov-jdk18on` (licenza MIT) per Ed25519 su Android 9; ZXing `cor
   singola operazione con id nuovo. Usato per assenze (conflitti → conferma → nuova operazione `force:true`) e unione clienti.
 - **Totali**: prezzo + aggiuntivi + articoli, come il server.
 - **Chiusura giornaliera**: gli incassi della postazione sono registrati localmente (`payments_log`, DB v2) al momento
-  dell'accodamento. Nessun comando fiscale di chiusura Z: la Z si fa sul registratore; per DCR13 si legge solo il contatore
-  (`i/`, già usato per l'emissione).
+  dell'accodamento.
+- **Chiusura fiscale Z / lettura X (0.4.0, `FiscalClosing`)**, permesso `chiusure` (o admin):
+  - Axon Dado (HTTP): come AlphaMenu, preflight `X/` (inattivo, nessun documento aperto) poi un solo pacchetto
+    `x/7//////` (Z) o `x/1//////` (X). Numero periodo Z letto (best effort) da `GET /_io?cmd=0` → `ej.lastdoc.zno` prima dell'invio.
+  - DCR13: come AlphaMenu nessun comando Z dall'app (si esegue dal programma Fiscal Core); "Registra chiusura Z eseguita"
+    legge il contatore `i/` e registra la Z solo se è aumentato rispetto all'ultima registrata.
+  - Intento salvato in `fiscal_closings` (DB v3) prima dell'invio; esito incerto mai reinviato, blocca nuove Z/X e nuovi
+    scontrini finché "Verifica chiusura" (lettura stato/giornale + scelta Eseguita/Non eseguita). Seconda Z nello stesso giorno
+    (anche da altra postazione, via sync `fiscal.closings`) solo con doppia conferma. Scontrini con esito incerto NON bloccano:
+    avviso nel dialogo di conferma con riepilogo (totale, numero scontrini). La Z viene registrata sul server con `fiscal.closing`.
 
 ### Novità v3 (0.3.0)
 

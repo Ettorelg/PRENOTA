@@ -344,6 +344,30 @@ public class ServerIntegrationTest {
         assertTrue(sealer.destroyed);
     }
 
+    /** fiscal.closing: permesso "chiusure", upsert per closingId (incerta → verificata), visibile in sync. */
+    @Test public void fiscalClosingFlow() throws Exception {
+        activateAndLogin(adminId);
+        String closing = Crypto.uuid(), day = LocalDate.now(engine.zone()).toString();
+        engine.login(engine.find("operators", limitedId));
+        engine.enqueue("fiscal.closing", j("closingId", closing, "kind", "Z", "outcome", "DONE", "closingDate", day, "total", "10.00", "receiptsCount", 1));
+        assertEquals(1, engine.flushBlocking().failed);
+        assertTrue(engine.takeOperationErrors().get(0).contains("Permesso negato"));
+        engine.login(engine.find("operators", adminId));
+        flushOk(engine.enqueue("fiscal.closing", j("closingId", closing, "kind", "Z", "outcome", "UNCERTAIN", "model", "AXON_DADO", "closingDate", day, "total", "123.40", "receiptsCount", 5, "detail", "timeout")));
+        flushOk(engine.enqueue("fiscal.closing", j("closingId", closing, "kind", "Z", "outcome", "DONE", "model", "AXON_DADO", "closingDate", day, "total", "123.40", "receiptsCount", 5, "zNumber", 42, "detail", "verificata")));
+        try (PreparedStatement s = pg.prepareStatement("select count(*), max(outcome), max(z_number), max(total::text), max(receipts_count) from fiscal_closings where id=?::uuid")) {
+            s.setString(1, closing);
+            try (ResultSet r = s.executeQuery()) { r.next(); assertEquals(1, r.getInt(1)); assertEquals("DONE", r.getString(2)); assertEquals(42, r.getInt(3)); assertEquals("123.40", r.getString(4)); assertEquals(5, r.getInt(5)); }
+        }
+        assertNull(engine.syncBlocking());
+        JSONArray cl = engine.fiscalConfig().getJSONArray("closings");
+        boolean found = false;
+        for (int i = 0; i < cl.length(); i++) if (closing.equals(cl.getJSONObject(i).optString("id"))) { found = true; assertEquals(42, cl.getJSONObject(i).getInt("zNumber")); assertEquals(day, cl.getJSONObject(i).getString("closingDate")); }
+        assertTrue("chiusura in sync", found);
+        assertNotNull("Z di oggi vista da altre postazioni", ClosingScreen.serverZ(engine, day));
+        try (PreparedStatement s = pg.prepareStatement("delete from fiscal_closings where id=?::uuid")) { s.setString(1, closing); s.executeUpdate(); }
+    }
+
     int countHours(String staffId) {
         int n = 0;
         for (JSONObject w : engine.items("workingHours")) if (staffId.equals(w.optString("staffId"))) n++;

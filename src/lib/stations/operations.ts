@@ -21,6 +21,7 @@ import { createInventoryCategory, createInventoryProduct, linkInventoryCategoryT
 import { DomainError, type ActorContext, type DeferredTask, type Tx, type UnitOptions } from "@/modules/shared/application/actor";
 import { addStaffAbsence, assignServiceToStaff, createStaffMember, deleteStaffMember, removeServiceFromStaff, saveWorkingDay, updateStaffMember } from "@/modules/staff/application/staff";
 import type { StationDevice } from "./auth";
+import { fiscalClosingSchema } from "./fiscal-closing";
 import { ensureStationSchema } from "./schema";
 
 export class OperationError extends Error { constructor(message: string, public retry = false) { super(message); } }
@@ -77,6 +78,15 @@ const HANDLERS: Record<string, Handler> = {
     const data = z.object({ appointmentId: uuid.nullish(), amount: z.coerce.number().min(0), documentNumber: z.string().max(60).nullish(), documentDate: z.string().max(40).nullish(), outcome: z.enum(["EMITTED", "UNCERTAIN", "FAILED"]), model: z.string().max(40).nullish(), detail: z.string().max(2000).nullish() }).parse(op.data);
     if (data.appointmentId) await lockAppointment(tx, actor.businessId, data.appointmentId);
     await tx.execute(sql`insert into fiscal_receipts(id,business_id,device_id,operator_id,appointment_id,amount,outcome,model,document_number,document_date,detail) values(${op.id},${device.businessId},${device.id},${op.operatorId ?? null},${data.appointmentId ?? null},${data.amount.toFixed(2)},${data.outcome},${data.model ?? null},${data.documentNumber ?? null},${data.documentDate ?? null},${data.detail ?? null}) on conflict(id) do nothing`);
+  } },
+  // Chiusura Z: stesso closingId = aggiornamento (es. esito incerto poi verificato), mai una seconda riga.
+  "fiscal.closing": { permission: "chiusure", run: async ({ tx, device, op }) => {
+    const data = fiscalClosingSchema.parse(op.data);
+    await tx.execute(sql`insert into fiscal_closings(id,business_id,device_id,operator_id,kind,outcome,model,z_number,closing_date,total,receipts_count,detail)
+      values(${data.closingId},${device.businessId},${device.id},${op.operatorId ?? null},${data.kind},${data.outcome},${data.model ?? null},${data.zNumber ?? null},${data.closingDate}::date,${data.total.toFixed(2)},${data.receiptsCount},${data.detail ?? null})
+      on conflict(id) do update set outcome=excluded.outcome, z_number=coalesce(excluded.z_number, fiscal_closings.z_number), detail=excluded.detail, operator_id=excluded.operator_id, updated_at=now()
+      where fiscal_closings.business_id=excluded.business_id`);
+    return { closingId: data.closingId };
   } },
   // ---- v2: agenda ----
   "appointment.reschedule": { permission: "agenda.edit", run: async ({ actor, op, options, business }) => {

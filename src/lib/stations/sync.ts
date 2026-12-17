@@ -18,7 +18,7 @@ export async function stationSnapshot(businessId: string) {
   await Promise.all([ensureStationSchema(), ensurePaymentSchema(), ensureFidelitySchema(), ensureAdditionalServicesSchema(), ensureInventorySchema(), ensureServicePricingSchema(), ensureRescheduleSchema()]);
   const q = async (query: ReturnType<typeof sql>) => (await db.execute(query)).rows as Row[];
   const [business] = await q(sql`select id, name, slug, timezone, address, phone, enabled_modules from businesses where id=${businessId}`);
-  const [services, staff, operators, customers, appointments, fiscal] = await Promise.all([
+  const [services, staff, operators, customers, appointments, fiscal, closings] = await Promise.all([
     q(sql`select s.id, s.name, s.description, s.category_id, s.duration_minutes, s.price, s.repeat_price, s.repeat_price_enabled, s.repeat_duration_minutes, s.online_bookable, s.capacity, s.waitlist_enabled, s.waitlist_confirmation_minutes, s.adds_duration, s.additional_service_mode, s.active, c.name as category,
       coalesce((select json_agg(x.additional_service_id) from service_additional_compatibilities x where x.primary_service_id=s.id), '[]'::json) as compatible_ids from services s left join service_categories c on c.id=s.category_id where s.business_id=${businessId} order by c.name nulls last, s.name`),
     q(sql`select id, name, title, active from staff_members where business_id=${businessId} order by name`),
@@ -30,6 +30,7 @@ export async function stationSnapshot(businessId: string) {
       where a.business_id=${businessId} and a.starts_at >= date_trunc('day', now() - interval '1 day') and a.starts_at < now() + interval '31 days'
       order by a.starts_at`),
     q(sql`select model, host, port, vat_code, verified from station_fiscal_settings where business_id=${businessId}`),
+    q(sql`select id, device_id, outcome, z_number, to_char(closing_date,'YYYY-MM-DD') as closing_date, total, receipts_count, created_at from fiscal_closings where business_id=${businessId} order by created_at desc limit 10`),
   ]);
   const appointmentIds = appointments.map(a => String(a.id));
   const [categories, staffServices, hours, absences, extras, products, requests, waitlist, invCategories, invProducts, fidelity, rules, promotions, occurrences, productLinks, categoryLinks, categoryGroupLinks, movements, broadcasts] = await Promise.all([
@@ -92,6 +93,8 @@ export async function stationSnapshot(businessId: string) {
     appointments: appointments.map(a => ({ id: a.id, staffId: a.staff_id, serviceId: a.service_id, serviceName: a.service_name, customerId: a.customer_relation_id, customerName: a.customer_name, customerPhone: a.customer_phone ?? null, startsAt: iso(a.starts_at), endsAt: iso(a.ends_at), status: a.status, price: money(a.price), total: money(a.total), amountPaid: money(a.amount_paid), paymentStatus: a.payment_status, notes: a.notes ?? null, source: a.source,
       version: Number(a.version), updatedAt: iso(a.updated_at), durationMinutes: Number(a.duration_minutes), extras: extrasBy[String(a.id)] ?? [], products: productsBy[String(a.id)] ?? [] })),
     apiVersion: 3,
-    fiscal: { model: f?.model ?? null, host: f?.host ?? null, port: f ? Number(f.port) : 80, vatCode: f?.vat_code ?? "1", verified: Boolean(f?.verified) },
+    fiscal: { model: f?.model ?? null, host: f?.host ?? null, port: f ? Number(f.port) : 80, vatCode: f?.vat_code ?? "1", verified: Boolean(f?.verified),
+      // aggiunta compatibile (apiVersion 3): ultime 10 chiusure Z di tutte le postazioni
+      closings: closings.map(c => ({ id: c.id, deviceId: c.device_id, outcome: c.outcome, zNumber: c.z_number == null ? null : Number(c.z_number), closingDate: c.closing_date, total: money(c.total), receiptsCount: Number(c.receipts_count), createdAt: iso(c.created_at) })) },
   };
 }
