@@ -398,7 +398,7 @@ export async function createPublicAppointment(formData: FormData) {
     address: selection.address,
     phone: selection.phone,
   });
-  await notifyBusinessTeam({businessId:selection.businessId,staffId,title:"Nuova prenotazione online",body:`${input.customerName} · ${selection.serviceName} · ${startsAt.toLocaleString("it-IT",{dateStyle:"short",timeStyle:"short",timeZone:selection.timezone})}`,url:"/app/agenda"}).catch(error=>console.error("Team push failed",error));
+  await notifyBusinessTeam({businessId:selection.businessId,staffId,title:"Nuova prenotazione online",body:`${input.customerName} · ${selection.serviceName} · ${startsAt.toLocaleString("it-IT",{dateStyle:"short",timeStyle:"short",timeZone:selection.timezone})}`,url:"/app/lavoro"}).catch(error=>console.error("Team push failed",error));
   redirect(`/s/${input.slug}/conferma${signedIn ? "" : "?account=1"}`);
 }
 

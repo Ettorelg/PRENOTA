@@ -60,7 +60,7 @@ final class HomeScreen {
             m.sectionTitle(box, "Oggi · " + MainActivity.capital(d.format(MainActivity.DAY)));
             List<JSONObject> appts = e.appointmentsOn(d);
             Today t = today(appts);
-            LinearLayout tiles = hbox(m);
+            Grid tiles = new Grid(m, 150, 6, 4);
             tile(m, tiles, "Appuntamenti", String.valueOf(t.appointments));
             tile(m, tiles, "Arrivati", String.valueOf(t.arrived));
             tile(m, tiles, "Da incassare", Money.fmt(t.toCollect));
@@ -68,7 +68,7 @@ final class HomeScreen {
             // il dato del server include gli incassi registrati oggi; quelli locali ancora in coda si sommano solo se maggiori
             if (d.toString().equals(serverCollectedDay) && serverCollected != null && e.pendingOps() == 0) collected = Money.of(serverCollected);
             tile(m, tiles, "Incassato oggi", Money.fmt(collected));
-            box.addView(tiles, lp(-1, -2));
+            box.addView(tiles, lpm(-1, -2, dp(m, 3)));
             int req = e.list("rescheduleRequests").length(), wait = e.list("waitlist").length();
             if (req > 0 || wait > 0) {
                 Button b = button(m, "Richieste di spostamento: " + req + " · Lista d'attesa: " + wait, 0xFFFFF3E0, 0xFFE65100);
@@ -106,6 +106,7 @@ final class HomeScreen {
             LinearLayout quick = hbox(m);
             if (e.can("agenda.edit") && !e.editableStaff().isEmpty()) {
                 Button add = primary(m, "+ Appuntamento");
+                add.setSingleLine(true); add.setPadding(dp(m, 8), 0, dp(m, 8), 0);
                 add.setOnClickListener(v -> { m.day = d; m.newAppointment(null, null); });
                 quick.addView(add, weight(1));
                 quick.addView(gap(m, 8));
@@ -114,11 +115,11 @@ final class HomeScreen {
             agenda.setOnClickListener(v -> { m.day = d; m.go("agenda"); });
             quick.addView(agenda, weight(1));
             box.addView(quick, lpm(-1, -2, dp(m, 8)));
-            LinearLayout counts = hbox(m);
+            Grid counts = new Grid(m, 150, 6, 3);
             if (e.can("clienti.view")) tile(m, counts, "Clienti", String.valueOf(e.list("customers").length()));
             tile(m, counts, "Collaboratori attivi", String.valueOf(e.activeStaff().size()));
             tile(m, counts, "Servizi attivi", String.valueOf(e.activeServices().size()));
-            box.addView(counts, lp(-1, -2));
+            box.addView(counts, lpm(-1, -2, dp(m, 3)));
             shareSection(m, box);
         };
         m.refreshTab.run();
@@ -163,13 +164,22 @@ final class HomeScreen {
         box.addView(c, lpm(-1, -2, dp(m, 3)));
     }
 
-    static void tile(MainActivity m, LinearLayout row, String label, String value) {
+    static void tile(MainActivity m, android.view.ViewGroup row, String label, String value) {
         LinearLayout t = vbox(m);
         card(m, t);
-        t.addView(text(m, label, 14, MUTED, false));
-        t.addView(text(m, value, 24, TEXT, true));
-        LinearLayout.LayoutParams p = weight(1);
-        p.setMargins(dp(m, 3), dp(m, 3), dp(m, 3), dp(m, 3));
-        row.addView(t, p);
+        t.setPadding(dp(m, 12), dp(m, 10), dp(m, 12), dp(m, 10));
+        TextView l = text(m, label, 13, MUTED, false);
+        l.setMaxLines(2);
+        l.setEllipsize(android.text.TextUtils.TruncateAt.END);
+        t.addView(l);
+        TextView v = text(m, value, 22, TEXT, true);
+        v.setMaxLines(2);
+        t.addView(v);
+        if (row instanceof Grid) row.addView(t);
+        else {
+            LinearLayout.LayoutParams p = weight(1);
+            p.setMargins(dp(m, 3), dp(m, 3), dp(m, 3), dp(m, 3));
+            row.addView(t, p);
+        }
     }
 }

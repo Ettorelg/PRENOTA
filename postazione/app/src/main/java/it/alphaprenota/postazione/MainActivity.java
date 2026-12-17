@@ -76,15 +76,72 @@ public class MainActivity extends Activity {
         super.onCreate(b);
         engine = Engine.get(this);
         getWindow().setStatusBarColor(BRAND);
+        if (android.os.Build.VERSION.SDK_INT >= 28) {
+            WindowManager.LayoutParams wl = getWindow().getAttributes();
+            wl.layoutInDisplayCutoutMode = (android.os.Build.VERSION.SDK_INT >= 30 ? WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_ALWAYS : WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_SHORT_EDGES);
+            getWindow().setAttributes(wl);
+        }
         root = new FrameLayout(this);
         root.setBackgroundColor(BG);
+        // contenuti fuori dal notch: padding pari alle zone sicure del ritaglio (le barre di sistema sono nascoste)
+        // la finestra disegna fino ai bordi (anche sotto il notch): barra e sfondo a tutta larghezza,
+        // solo i contenuti interattivi rientrano della zona sicura del ritaglio
+        root.setOnApplyWindowInsetsListener((v, in) -> {
+            android.view.DisplayCutout c = in.getDisplayCutout();
+            int[] n = c == null ? new int[4] : new int[]{c.getSafeInsetLeft(), c.getSafeInsetTop(), c.getSafeInsetRight(), c.getSafeInsetBottom()};
+            if (!java.util.Arrays.equals(n, cut)) { cut = n; applyCutout(); }
+            return in;
+        });
         setContentView(root);
+        immersive();
         engine.addListener(onChange);
         render();
     }
 
     @Override protected void onDestroy() { engine.removeListener(onChange); handler.removeCallbacksAndMessages(null); super.onDestroy(); }
-    @Override protected void onResume() { super.onResume(); engine.startLoop(); resetLock(); engine.syncAsync(null); }
+    int[] cut = new int[4];
+    View cutBar, cutBody;
+
+    /** Rientro dal notch: la barra marrone si estende sotto il ritaglio ma i suoi controlli no; il corpo rientra con sfondo uguale. */
+    void applyCutout() {
+        if (cutBar != null) cutBar.setPadding(barBase[0] + cut[0], barBase[1] + cut[1], barBase[2] + cut[2], barBase[3]);
+        if (cutBody != null) cutBody.setPadding(cut[0], 0, cut[2], cut[3]);
+        if (drawer != null) drawer.setPadding(cut[0], 0, 0, cut[3]);
+    }
+    int[] barBase = new int[4];
+
+    /** Schermo intero "sticky immersive": barre di stato e navigazione nascoste, ricompaiono con uno swipe dal bordo. */
+    @SuppressWarnings("deprecation")
+    void immersive() {
+        Window w = getWindow();
+        if (android.os.Build.VERSION.SDK_INT >= 30) {
+            w.setDecorFitsSystemWindows(false);
+            android.view.WindowInsetsController c = w.getInsetsController();
+            if (c != null) {
+                c.hide(android.view.WindowInsets.Type.systemBars());
+                c.setSystemBarsBehavior(android.view.WindowInsetsController.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE);
+            }
+        } else {
+            w.getDecorView().setSystemUiVisibility(View.SYSTEM_UI_FLAG_IMMERSIVE_STICKY | View.SYSTEM_UI_FLAG_FULLSCREEN | View.SYSTEM_UI_FLAG_HIDE_NAVIGATION
+                    | View.SYSTEM_UI_FLAG_LAYOUT_STABLE | View.SYSTEM_UI_FLAG_LAYOUT_FULLSCREEN | View.SYSTEM_UI_FLAG_LAYOUT_HIDE_NAVIGATION);
+        }
+    }
+
+    @Override public void onWindowFocusChanged(boolean focus) { super.onWindowFocusChanged(focus); if (focus) immersive(); }
+
+    @Override public void onConfigurationChanged(android.content.res.Configuration c) {
+        super.onConfigurationChanged(c);
+        immersive();
+        if ("main".equals(screen)) render();
+    }
+
+    @SuppressWarnings("deprecation")
+    @Override public void onBackPressed() {
+        if (drawerOpen) { setDrawer(false); return; }
+        super.onBackPressed();
+    }
+
+    @Override protected void onResume() { super.onResume(); immersive(); engine.startLoop(); resetLock(); engine.syncAsync(null); }
     @Override public void onUserInteraction() { super.onUserInteraction(); resetLock(); }
 
     void resetLock() { handler.removeCallbacks(autoLock); handler.postDelayed(autoLock, AUTO_LOCK_MS); }
@@ -103,10 +160,11 @@ public class MainActivity extends Activity {
         screen = wantedScreen();
         renderedOperator = operatorKey();
         root.removeAllViews();
-        refreshTab = null; syncChip = null;
+        refreshTab = null; syncChip = null; cutBar = null; cutBody = null;
         if (screen.equals("activation")) root.addView(activationView());
         else if (screen.equals("lock")) root.addView(lockView());
         else root.addView(mainView());
+        applyCutout();
     }
 
     void onEngineChanged() {
@@ -141,6 +199,7 @@ public class MainActivity extends Activity {
     // ================================================================ attivazione
     View activationView() {
         ScrollView sv = new ScrollView(this);
+        cutBody = sv;
         LinearLayout box = vbox(this);
         int pad = dp(this, 24);
         box.setPadding(pad, pad, pad, pad);
@@ -194,6 +253,7 @@ public class MainActivity extends Activity {
         body.setPadding(pad, pad, pad, pad);
         sv.addView(body);
         box.addView(sv, new LinearLayout.LayoutParams(-1, 0, 1));
+        cutBody = sv;
         body.addView(text(this, "Chi sta lavorando?", 24, TEXT, true));
         if (!engine.leaseValid()) {
             body.addView(text(this, engine.leaseError == null ? "Licenza non valida" : engine.leaseError, 16, DANGER, false));
@@ -224,19 +284,43 @@ public class MainActivity extends Activity {
         return box;
     }
 
+    /** Area utile della finestra in pixel (schermo intero, meno il ritaglio). */
+    int[] usable() {
+        android.util.DisplayMetrics dm = getResources().getDisplayMetrics();
+        return new int[]{dm.widthPixels - cut[0] - cut[2], dm.heightPixels - cut[1] - cut[3]};
+    }
+
+    /** Tastierino PIN: sta sempre nello schermo. Su schermi bassi (orizzontale) nome/punti a sinistra e tasti a destra. */
     void pinPad(JSONObject op) {
         if (!engine.leaseValid()) { alert("Licenza", engine.leaseError + "\n\nCollega la postazione a Internet per rinnovarla."); return; }
         Dialog d = track(new Dialog(this));
         d.requestWindowFeature(Window.FEATURE_NO_TITLE);
-        LinearLayout box = vbox(this);
+        int[] u = usable();
+        int availH = u[1] - dp(this, 24); // margini della finestra
+        boolean side = u[0] > u[1] || availH < dp(this, 560);
+        LinearLayout box = side ? hbox(this) : vbox(this);
         card(this, box);
-        box.setGravity(Gravity.CENTER_HORIZONTAL);
-        box.addView(text(this, op.optString("name"), 22, TEXT, true));
-        TextView dots = text(this, "", 32, BRAND, true);
+        int padV = dp(this, side ? 10 : 14);
+        box.setPadding(dp(this, 16), padV, dp(this, 16), padV);
+        box.setGravity(Gravity.CENTER);
+        LinearLayout info = vbox(this);
+        info.setGravity(Gravity.CENTER_HORIZONTAL);
+        TextView name = text(this, op.optString("name"), side ? 20 : 22, TEXT, true);
+        name.setGravity(Gravity.CENTER);
+        info.addView(name, lp(-1, -2));
+        TextView dots = text(this, "", side ? 26 : 32, BRAND, true);
+        dots.setTag("pin-dots");
         dots.setGravity(Gravity.CENTER);
+        dots.setSingleLine(true);
         TextView msg = text(this, "Inserisci il PIN", 15, MUTED, false);
-        box.addView(dots, lp(-1, dp(this, 56)));
-        box.addView(msg);
+        msg.setGravity(Gravity.CENTER);
+        info.addView(dots, lp(-1, dp(this, side ? 44 : 56)));
+        info.addView(msg, lp(-1, -2));
+        // tasti dimensionati sull'altezza disponibile: 4 righe + (in verticale) l'intestazione
+        int gapK = dp(this, side ? 3 : 4);
+        int header = side ? 0 : dp(this, 130);
+        int keyH = Math.max(dp(this, 40), Math.min(dp(this, 72), (availH - 2 * padV - header) / 4 - 2 * gapK));
+        int keyW = Math.min(dp(this, 96), Math.max(dp(this, 64), keyH * 5 / 4));
         StringBuilder pin = new StringBuilder();
         GridLayout g = new GridLayout(this);
         g.setColumnCount(3);
@@ -244,10 +328,13 @@ public class MainActivity extends Activity {
         Runnable show = () -> { StringBuilder s = new StringBuilder(); for (int i = 0; i < pin.length(); i++) s.append("● "); dots.setText(s.toString().trim()); };
         for (String k : keys) {
             Button b = k.equals("OK") ? primary(this, k) : secondary(this, k);
-            b.setTextSize(24);
+            b.setTag("pin-" + k);
+            b.setTextSize(keyH < dp(this, 56) ? 20 : 24);
+            b.setMinHeight(0); b.setMinimumHeight(0); b.setMinWidth(0); b.setMinimumWidth(0);
+            b.setPadding(0, 0, 0, 0);
             GridLayout.LayoutParams p = new GridLayout.LayoutParams();
-            p.width = dp(this, 88); p.height = dp(this, 72);
-            p.setMargins(dp(this, 5), dp(this, 5), dp(this, 5), dp(this, 5));
+            p.width = keyW; p.height = keyH;
+            p.setMargins(gapK, gapK, gapK, gapK);
             b.setOnClickListener(v -> {
                 if (k.equals("C")) { pin.setLength(0); show.run(); return; }
                 if (!k.equals("OK")) { if (pin.length() < 12) pin.append(k); show.run(); return; }
@@ -262,35 +349,91 @@ public class MainActivity extends Activity {
             });
             g.addView(b, p);
         }
-        box.addView(g);
-        d.setContentView(box);
+        if (side) {
+            box.addView(info, new LinearLayout.LayoutParams(dp(this, 200), -2));
+            box.addView(gap(this, 12));
+            box.addView(g);
+        } else {
+            box.addView(info, lp(-1, -2));
+            box.addView(g);
+        }
+        // ripiego: se comunque non entra, si scorre
+        ScrollView sv = new ScrollView(this);
+        sv.setFillViewport(false);
+        sv.addView(box);
+        d.setContentView(sv);
+        fitDialog(d);
         d.show();
     }
 
+    /** Finestre di dialogo a schermo intero (niente barre di sistema), altezza limitata allo schermo. */
+    @SuppressWarnings("deprecation")
+    void fitDialog(Dialog d) { fitDialog(d, null); }
+
+    @SuppressWarnings("deprecation")
+    void fitDialog(Dialog d, Runnable onShow) {
+        Window w = d.getWindow();
+        if (w == null) return;
+        w.setFlags(WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE, WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE);
+        w.getDecorView().setSystemUiVisibility(getWindow().getDecorView().getSystemUiVisibility());
+        if (android.os.Build.VERSION.SDK_INT >= 28) w.getAttributes().layoutInDisplayCutoutMode = WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_SHORT_EDGES;
+        d.setOnShowListener(x -> {
+            if (onShow != null) onShow.run();
+            w.clearFlags(WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE);
+            if (android.os.Build.VERSION.SDK_INT >= 30) {
+                android.view.WindowInsetsController c = w.getInsetsController();
+                if (c != null) { c.hide(android.view.WindowInsets.Type.systemBars()); c.setSystemBarsBehavior(android.view.WindowInsetsController.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE); }
+            }
+        });
+    }
+
     // ================================================================ area di lavoro
-    View topBar(boolean withLock) {
+    View topBar(boolean withLock) { return topBar(withLock, false); }
+
+    /** Barra superiore compatta (~36dp); con menu=true mostra il pulsante ☰ del cassetto laterale. */
+    View topBar(boolean withLock, boolean menu) {
         LinearLayout bar = hbox(this);
         bar.setBackgroundColor(BRAND);
-        bar.setPadding(dp(this, 16), dp(this, 8), dp(this, 8), dp(this, 8));
-        TextView biz = text(this, engine.businessName().isEmpty() ? "Alpha Prenota" : engine.businessName(), 20, WHITE, true);
+        bar.setPadding(dp(this, menu ? 2 : 12), dp(this, 2), dp(this, 6), dp(this, 2));
+        bar.setMinimumHeight(dp(this, 36));
+        barBase = new int[]{bar.getPaddingLeft(), bar.getPaddingTop(), bar.getPaddingRight(), bar.getPaddingBottom()};
+        cutBar = bar;
+        if (menu) {
+            TextView burger = text(this, "\u2630", 20, WHITE, true);
+            burger.setTag("menu-button");
+            burger.setContentDescription("Menu");
+            burger.setGravity(Gravity.CENTER);
+            burger.setOnClickListener(v -> setDrawer(!drawerOpen));
+            bar.addView(burger, lp(dp(this, 44), dp(this, 36)));
+        }
+        TextView biz = text(this, engine.businessName().isEmpty() ? "Alpha Prenota" : engine.businessName(), 16, WHITE, true);
         biz.setSingleLine(true);
+        biz.setEllipsize(android.text.TextUtils.TruncateAt.END);
         bar.addView(biz, weight(1));
         JSONObject op = engine.operator();
         if (op != null) {
-            TextView who = text(this, op.optString("name"), 16, WHITE, false);
-            who.setPadding(dp(this, 8), 0, dp(this, 8), 0);
+            TextView who = text(this, op.optString("name"), 13, WHITE, false);
+            who.setSingleLine(true);
+            who.setEllipsize(android.text.TextUtils.TruncateAt.END);
+            who.setMaxWidth(dp(this, 120));
+            who.setPadding(dp(this, 6), 0, dp(this, 6), 0);
             bar.addView(who);
         }
-        syncChip = text(this, "", 14, WHITE, false);
-        syncChip.setPadding(dp(this, 12), dp(this, 8), dp(this, 12), dp(this, 8));
-        syncChip.setBackground(round(0x33FFFFFF, dp(this, 16), 0, 0));
+        syncChip = text(this, "", 12, WHITE, false);
+        syncChip.setSingleLine(true);
+        syncChip.setPadding(dp(this, 8), dp(this, 3), dp(this, 8), dp(this, 3));
+        syncChip.setBackground(round(0x33FFFFFF, dp(this, 12), 0, 0));
         syncChip.setOnClickListener(v -> { engine.syncAsync((x, e) -> { if (e != null) toast("Sincronizzazione non riuscita: " + e.getMessage()); }); });
         bar.addView(syncChip);
         updateChip();
         if (withLock) {
             Button lock = button(this, "Blocca", 0x33FFFFFF, WHITE);
+            lock.setTextSize(13);
+            lock.setMinHeight(dp(this, 28)); lock.setMinimumHeight(dp(this, 28));
+            lock.setMinWidth(0); lock.setMinimumWidth(0);
+            lock.setPadding(dp(this, 10), 0, dp(this, 10), 0);
             lock.setOnClickListener(v -> engine.lock());
-            LinearLayout.LayoutParams p = lp(-2, -2); p.leftMargin = dp(this, 8);
+            LinearLayout.LayoutParams p = lp(-2, dp(this, 30)); p.leftMargin = dp(this, 6);
             bar.addView(lock, p);
         }
         return bar;
@@ -321,43 +464,93 @@ public class MainActivity extends Activity {
         return out;
     }
 
+    boolean drawerOpen, railPinned;
+    View drawer, scrim;
+
+    /** Menu fisso solo su schermi larghi (>= 900dp, tablet orizzontali); altrimenti cassetto a scomparsa. */
+    boolean pinnedRail() { return getResources().getConfiguration().screenWidthDp >= 900; }
+
+    int railWidth() { return dp(this, railPinned ? 168 : 240); }
+
     View mainView() {
         if (day == null) day = LocalDate.now(engine.zone());
         List<String[]> secs = sections();
         boolean found = false;
         for (String[] x : secs) if (x[0].equals(tab)) found = true;
         if (!found && !secs.isEmpty()) tab = secs.get(0)[0];
+        railPinned = pinnedRail();
+        drawerOpen = false;
+        FrameLayout frame = new FrameLayout(this);
         LinearLayout box = vbox(this);
-        box.addView(topBar(true));
+        box.addView(topBar(true, !railPinned));
         LinearLayout body = hbox(this);
         body.setGravity(Gravity.TOP);
         ScrollView railScroll = new ScrollView(this);
+        railScroll.setTag("drawer");
         LinearLayout rail = vbox(this);
         rail.setBackgroundColor(WHITE);
         rail.setPadding(dp(this, 6), dp(this, 8), dp(this, 6), dp(this, 8));
+        if (!railPinned) {
+            TextView head = text(this, engine.businessName().isEmpty() ? "Alpha Prenota" : engine.businessName(), 18, BRAND, true);
+            head.setPadding(dp(this, 14), dp(this, 8), dp(this, 10), dp(this, 10));
+            rail.addView(head);
+        }
         railScroll.addView(rail);
         railScroll.setBackgroundColor(WHITE);
         for (String[] x : secs) {
             boolean on = x[0].equals(tab);
-            TextView t = text(this, x[1], tablet(this) ? 17 : 14, on ? WHITE : TEXT, on);
+            TextView t = text(this, x[1], 16, on ? WHITE : TEXT, on);
             t.setTag("nav:" + x[0]);
-            t.setPadding(dp(this, 14), dp(this, 14), dp(this, 10), dp(this, 14));
+            t.setSingleLine(true);
+            t.setPadding(dp(this, 14), dp(this, 12), dp(this, 10), dp(this, 12));
             t.setBackground(on ? round(BRAND, dp(this, 10), 0, 0) : null);
-            t.setOnClickListener(v -> { tab = x[0]; render(); });
+            t.setOnClickListener(v -> { drawerOpen = false; tab = x[0]; render(); });
             rail.addView(t, lpm(-1, -2, dp(this, 2)));
         }
-        body.addView(railScroll, new LinearLayout.LayoutParams(dp(this, tablet(this) ? 168 : 104), -1));
-        View sep = new View(this); sep.setBackgroundColor(LINE);
-        body.addView(sep, new LinearLayout.LayoutParams(1, -1));
+        if (railPinned) {
+            body.addView(railScroll, new LinearLayout.LayoutParams(railWidth(), -1));
+            View sep = new View(this); sep.setBackgroundColor(LINE);
+            body.addView(sep, new LinearLayout.LayoutParams(1, -1));
+        }
         content = new FrameLayout(this);
         body.addView(content, new LinearLayout.LayoutParams(0, -1, 1));
         box.addView(body, new LinearLayout.LayoutParams(-1, 0, 1));
+        cutBody = body;
+        frame.addView(box, new FrameLayout.LayoutParams(-1, -1));
+        if (railPinned) { drawer = null; scrim = null; }
+        else {
+            scrim = new View(this);
+            scrim.setTag("drawer-scrim");
+            scrim.setBackgroundColor(0x66000000);
+            scrim.setVisibility(View.GONE);
+            scrim.setOnClickListener(v -> setDrawer(false));
+            frame.addView(scrim, new FrameLayout.LayoutParams(-1, -1));
+            railScroll.setElevation(dp(this, 8));
+            railScroll.setVisibility(View.GONE);
+            frame.addView(railScroll, new FrameLayout.LayoutParams(Math.min(railWidth(), getResources().getDisplayMetrics().widthPixels * 4 / 5), -1, Gravity.START));
+            drawer = railScroll;
+        }
         showTab();
-        return box;
+        return frame;
     }
 
-    /** Larghezza utile dell'area contenuti (schermo meno barra laterale). */
-    int contentWidth() { return getResources().getDisplayMetrics().widthPixels - dp(this, tablet(this) ? 169 : 105); }
+    /** Apre/chiude il cassetto laterale con scorrimento da sinistra. */
+    void setDrawer(boolean open) {
+        if (drawer == null) return;
+        drawerOpen = open;
+        drawer.animate().cancel();
+        if (open) {
+            drawer.setVisibility(View.VISIBLE); scrim.setVisibility(View.VISIBLE);
+            drawer.setTranslationX(-railWidth());
+            drawer.animate().translationX(0).setDuration(180).start();
+        } else {
+            scrim.setVisibility(View.GONE);
+            drawer.animate().translationX(-drawer.getWidth()).setDuration(160).withEndAction(() -> { if (!drawerOpen) drawer.setVisibility(View.GONE); }).start();
+        }
+    }
+
+    /** Larghezza utile dell'area contenuti (schermo meno eventuale barra laterale fissa). */
+    int contentWidth() { return getResources().getDisplayMetrics().widthPixels - root.getPaddingLeft() - root.getPaddingRight() - (railPinned ? railWidth() + 1 : 0); }
 
     void go(String section) { tab = section; render(); }
 
@@ -460,35 +653,58 @@ public class MainActivity extends Activity {
     }
 
     // ================================================================ agenda
+    /** Pulsante più basso (40dp) per barre strumenti dense. */
+    Button compact(Button b) {
+        b.setTextSize(14); b.setSingleLine(true);
+        b.setMinHeight(dp(this, 40)); b.setMinimumHeight(dp(this, 40));
+        b.setMinWidth(dp(this, 44)); b.setMinimumWidth(dp(this, 44));
+        b.setPadding(dp(this, 12), 0, dp(this, 12), 0);
+        return b;
+    }
+
     void agendaTab() {
         LinearLayout box = vbox(this);
+        // barra compatta: riga 1 = navigazione data, riga 2 (scorrevole) = azioni; in orizzontale largo tutto su una riga
+        boolean wide = getResources().getConfiguration().screenWidthDp >= 720;
         LinearLayout nav = hbox(this);
-        nav.setPadding(dp(this, 12), dp(this, 8), dp(this, 12), dp(this, 8));
-        Button prev = secondary(this, "◀"), today = secondary(this, "Oggi"), next = secondary(this, "▶");
-        TextView label = text(this, "", 18, TEXT, true);
-        label.setPadding(dp(this, 12), 0, dp(this, 12), 0);
+        nav.setPadding(dp(this, 8), dp(this, 6), dp(this, 8), dp(this, 2));
+        Button prev = compact(secondary(this, "\u25C0")), today = compact(secondary(this, "Oggi")), next = compact(secondary(this, "\u25B6"));
+        TextView label = text(this, "", wide ? 17 : 15, TEXT, true);
+        label.setSingleLine(true);
+        label.setEllipsize(android.text.TextUtils.TruncateAt.END);
+        label.setPadding(dp(this, 8), 0, dp(this, 4), 0);
         label.setOnClickListener(v -> track(new DatePickerDialog(this, (dp, y, m, d) -> { day = LocalDate.of(y, m + 1, d); refreshTab.run(); },
                 day.getYear(), day.getMonthValue() - 1, day.getDayOfMonth())).show());
         prev.setOnClickListener(v -> { day = "month".equals(agendaView) ? day.minusMonths(1) : day.minusDays("week".equals(agendaView) ? 7 : 1); refreshTab.run(); });
         next.setOnClickListener(v -> { day = "month".equals(agendaView) ? day.plusMonths(1) : day.plusDays("week".equals(agendaView) ? 7 : 1); refreshTab.run(); });
         today.setOnClickListener(v -> { day = LocalDate.now(engine.zone()); refreshTab.run(); });
-        nav.addView(prev); nav.addView(gap(this, 6)); nav.addView(today); nav.addView(gap(this, 6)); nav.addView(next);
+        nav.addView(prev); nav.addView(gap(this, 4)); nav.addView(today); nav.addView(gap(this, 4)); nav.addView(next);
         nav.addView(label, weight(1));
+        LinearLayout actions = hbox(this);
         if (engine.can("agenda.edit")) {
-            Button add = primary(this, "+ Appuntamento");
+            Button add = compact(primary(this, "+ Appuntamento"));
+            add.setTag("agenda-add");
             add.setOnClickListener(v -> newAppointment(null, null));
-            nav.addView(add);
+            actions.addView(add);
+            actions.addView(gap(this, 6));
         }
-        Button view = secondary(this, "");
+        Button view = compact(secondary(this, ""));
         view.setTag("agenda-view");
         view.setOnClickListener(v -> { agendaView = "day".equals(agendaView) ? "week" : "week".equals(agendaView) ? "month" : "day"; refreshTab.run(); });
-        nav.addView(gap(this, 6));
-        nav.addView(view);
-        Button req = secondary(this, "Richieste");
+        actions.addView(view);
+        Button req = compact(secondary(this, "Richieste"));
         req.setOnClickListener(v -> RequestsScreen.show(this));
-        nav.addView(gap(this, 6));
-        nav.addView(req);
-        box.addView(nav);
+        actions.addView(gap(this, 6));
+        actions.addView(req);
+        if (wide) { nav.addView(gap(this, 6)); nav.addView(actions); box.addView(nav, lp(-1, -2)); }
+        else {
+            box.addView(nav, lp(-1, -2));
+            HorizontalScrollView hs = new HorizontalScrollView(this);
+            hs.setHorizontalScrollBarEnabled(false);
+            actions.setPadding(dp(this, 8), dp(this, 2), dp(this, 8), dp(this, 6));
+            hs.addView(actions);
+            box.addView(hs, lp(-1, -2));
+        }
         FrameLayout gridHolder = new FrameLayout(this);
         box.addView(gridHolder, new LinearLayout.LayoutParams(-1, 0, 1));
         content.addView(box);
@@ -736,7 +952,7 @@ public class MainActivity extends Activity {
         Window w = d.getWindow();
         if (w != null) {
             w.setBackgroundDrawable(new android.graphics.drawable.ColorDrawable(0));
-            d.setOnShowListener(x -> w.setLayout(Math.min(dp(this, 640), getResources().getDisplayMetrics().widthPixels), WindowManager.LayoutParams.WRAP_CONTENT));
+            fitDialog(d, () -> w.setLayout(Math.min(dp(this, 640), getResources().getDisplayMetrics().widthPixels), WindowManager.LayoutParams.WRAP_CONTENT));
         }
         return d;
     }

@@ -1,7 +1,7 @@
 <?xml version='1.0' encoding='utf-8'?>
 <resources>
-    <string name="app_name">Alpha Prenota</string>
-    <string name="title_activity_main">Alpha Prenota</string>
+    <string name="app_name">Alpha Prenota Staff</string>
+    <string name="title_activity_main">Alpha Prenota Staff</string>
     <string name="package_name">it.alphasystemsrl.prenota</string>
     <string name="custom_url_scheme">it.alphasystemsrl.prenota</string>
 </resources>

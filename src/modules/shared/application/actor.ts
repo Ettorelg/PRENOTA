@@ -1,6 +1,7 @@
 import { and, eq } from "drizzle-orm";
 import { db } from "@/db/client";
 import { staffMembers } from "@/db/schema";
+import { canActOnAppointment } from "@/modules/staff/domain/permissions";
 
 export type Tx = Parameters<Parameters<typeof db.transaction>[0]>[0];
 export type DeferredTask = () => Promise<unknown>;
@@ -40,7 +41,7 @@ export function actorNote(actor: ActorContext, note?: string | null): string | u
 }
 
 export function assertStaffScope(actor: ActorContext, staffId: string, message: string) {
-  if (actor.staffRestrictionId && actor.staffRestrictionId !== staffId) throw new DomainError(message);
+  if (!canActOnAppointment(actor, staffId)) throw new DomainError(message);
 }
 
 export async function staffIdForUser(businessId: string, userId: string) {

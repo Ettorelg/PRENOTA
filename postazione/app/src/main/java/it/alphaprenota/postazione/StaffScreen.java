@@ -54,12 +54,12 @@ final class StaffScreen {
                 abs.sort((x, y) -> x.optString("startsAt").compareTo(y.optString("startsAt")));
                 for (JSONObject a : abs) c.addView(text(m, "Assenza: " + m.fmtDayTime(a.optString("startsAt")) + " → " + m.fmtDayTime(a.optString("endsAt"))
                         + (a.optString("reason").isEmpty() || a.isNull("reason") ? "" : " · " + a.optString("reason")) + (a.optBoolean("local") ? " (da sincronizzare)" : ""), 14, 0xFFE65100, false));
-                LinearLayout bs = hbox(m);
-                if (e.canEditFor(s.optString("id"))) bs.addView(ApptSheet.btn(m, "+ Assenza", () -> addAbsence(m, s)), weight(1));
+                Grid bs = new Grid(m, 120, 6, 4);
+                if (e.canEditFor(s.optString("id"))) bs.addView(ApptSheet.btn(m, "+ Assenza", () -> addAbsence(m, s)));
                 if (e.isAdmin()) {
-                    bs.addView(gap(m, 6)); bs.addView(ApptSheet.btn(m, "Modifica", () -> editStaff(m, s)), weight(1));
-                    bs.addView(gap(m, 6)); bs.addView(ApptSheet.btn(m, "Servizi", () -> services(m, s)), weight(1));
-                    bs.addView(gap(m, 6)); bs.addView(ApptSheet.btn(m, "Orari", () -> hours(m, s)), weight(1));
+                    bs.addView(ApptSheet.btn(m, "Modifica", () -> editStaff(m, s)));
+                    bs.addView(ApptSheet.btn(m, "Servizi", () -> services(m, s)));
+                    bs.addView(ApptSheet.btn(m, "Orari", () -> hours(m, s)));
                 }
                 c.addView(bs, lpm(-1, -2, dp(m, 2)));
                 box.addView(c, lpm(-1, -2, dp(m, 3)));

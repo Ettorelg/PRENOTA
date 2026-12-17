@@ -1,0 +1,139 @@
+package it.alphaprenota.postazione;
+
+import android.graphics.Bitmap;
+import android.view.View;
+import android.widget.LinearLayout;
+import android.widget.TextView;
+
+import org.json.JSONArray;
+import org.junit.Test;
+import org.robolectric.annotation.Config;
+import org.robolectric.annotation.GraphicsMode;
+
+import java.io.File;
+import java.io.FileOutputStream;
+
+import static org.junit.Assert.*;
+
+/**
+ * Stessi test di UiSmokeTest su telefono verticale 360x800dp, più: cassetto laterale a scomparsa,
+ * barra superiore compatta e screenshot (se -Dpostazione.screenshots=dir o env POSTAZIONE_SCREENSHOTS).
+ */
+@Config(sdk = 34, qualifiers = "w360dp-h800dp-port-xhdpi")
+@GraphicsMode(GraphicsMode.Mode.NATIVE)
+public class PortraitPhoneTest extends UiSmokeTest {
+
+    String prefix() { return m.getResources().getConfiguration().orientation == android.content.res.Configuration.ORIENTATION_LANDSCAPE ? "landscape-" + m.getResources().getConfiguration().screenWidthDp + "dp-" : "portrait-"; }
+
+    View find(String tag) { return m.getWindow().getDecorView().findViewWithTag(tag); }
+
+    @Test public void drawerOpensAndClosesOnPhone() {
+        assertFalse(m.railPinned);
+        View drawer = find("drawer"), scrim = find("drawer-scrim"), burger = find("menu-button");
+        assertNotNull(burger);
+        assertEquals(View.GONE, drawer.getVisibility());
+        assertTrue(burger.performClick()); idle();
+        assertTrue(m.drawerOpen);
+        assertEquals(View.VISIBLE, drawer.getVisibility());
+        assertEquals(View.VISIBLE, scrim.getVisibility());
+        // tocco fuori = chiude
+        assertTrue(scrim.performClick()); idle();
+        assertFalse(m.drawerOpen);
+        // tasto indietro = chiude
+        burger.performClick(); idle();
+        m.onBackPressed(); idle();
+        assertFalse(m.drawerOpen);
+        assertEquals("main", m.screen);
+        // voce di menu = naviga e chiude
+        find("menu-button").performClick(); idle();
+        assertTrue(find("nav:report").performClick()); idle();
+        assertEquals("report", m.tab);
+        assertFalse(m.drawerOpen);
+        assertEquals(View.GONE, find("drawer").getVisibility());
+    }
+
+    @Test public void compactTopBarAndAgendaToolbar() {
+        View bar = ((LinearLayout) ((android.widget.FrameLayout) m.root.getChildAt(0)).getChildAt(0)).getChildAt(0);
+        float density = m.getResources().getDisplayMetrics().density;
+        assertTrue("barra alta " + bar.getHeight() / density + "dp", bar.getHeight() / density <= 40);
+        nav("agenda");
+        View add = find("agenda-add");
+        assertNotNull(add);
+        assertTrue(add.getHeight() > 0);
+        int[] loc = new int[2]; add.getLocationOnScreen(loc);
+        assertTrue("+ Appuntamento in alto", loc[1] / density < 120);
+    }
+
+    @Test public void kpiLabelsAreNotBrokenMidWord() {
+        nav("home");
+        int checked = 0;
+        for (TextView t : texts(m.content)) {
+            String s = t.getText().toString();
+            if (s.equals("Appuntamenti") || s.equals("Da incassare") || s.equals("Incassato oggi")) {
+                assertEquals(s, 1, t.getLineCount()); checked++;
+            }
+        }
+        assertEquals(3, checked);
+    }
+
+    static java.util.List<TextView> texts(View v) {
+        java.util.List<TextView> out = new java.util.ArrayList<>();
+        if (v instanceof TextView) out.add((TextView) v);
+        if (v instanceof android.view.ViewGroup) for (int i = 0; i < ((android.view.ViewGroup) v).getChildCount(); i++) out.addAll(texts(((android.view.ViewGroup) v).getChildAt(i)));
+        return out;
+    }
+
+    @Test public void screenshots() throws Exception {
+        String dir = System.getProperty("postazione.screenshots", System.getenv("POSTAZIONE_SCREENSHOTS"));
+        for (String s : new String[]{"home", "agenda", "sospesi", "clienti", "staff", "servizi", "magazzino", "fidelity", "report", "chiusura", "fiscale"}) {
+            nav(s);
+            if ("report".equals(s)) {
+                LinearLayout out = (LinearLayout) ((LinearLayout) ((android.widget.ScrollView) m.content.getChildAt(0)).getChildAt(0)).getChildAt(1);
+                out.removeAllViews();
+                ReportScreen.fill(m, out, j("revenue", "1234.50", "previousRevenue", "980.00", "growthPercent", 26, "averageTicket", "41.15", "completed", 30, "appointments", 34, "completionRatePercent", 88,
+                        "paymentsByMethod", new JSONArray().put(j("method", "CASH", "amount", "500.00", "count", 12))));
+                idle();
+            }
+            shot(dir, s);
+        }
+        nav("agenda");
+        View v = find("agenda-view"); v.performClick(); idle(); shot(dir, "agenda-week");
+        v.performClick(); idle(); shot(dir, "agenda-month"); v.performClick(); idle();
+        nav("home");
+        find("menu-button").performClick(); idle();
+        m.drawer.animate().cancel(); m.drawer.setTranslationX(0);
+        shot(dir, "drawer");
+        m.onBackPressed(); idle();
+        sheetShot(dir, "sheet-appointment", () -> m.appointmentSheet("a1"));
+        sheetShot(dir, "sheet-customer", () -> CustomerScreens.detail(m, "c1"));
+        sheetShot(dir, "sheet-requests", () -> RequestsScreen.show(m));
+    }
+
+    void sheetShot(String dir, String name, Runnable open) throws Exception {
+        open.run(); idle();
+        assertFalse(m.dialogs.isEmpty());
+        android.app.Dialog d = m.dialogs.get(m.dialogs.size() - 1);
+        if (dir != null && !dir.isEmpty()) {
+            View v = d.getWindow().getDecorView();
+            int w = m.getWindow().getDecorView().getWidth(), h = m.getWindow().getDecorView().getHeight();
+            v.measure(View.MeasureSpec.makeMeasureSpec(w, View.MeasureSpec.EXACTLY), View.MeasureSpec.makeMeasureSpec(h, View.MeasureSpec.AT_MOST));
+            v.layout(0, 0, v.getMeasuredWidth(), v.getMeasuredHeight());
+            Bitmap b = Bitmap.createBitmap(w, Math.max(1, v.getMeasuredHeight()), Bitmap.Config.ARGB_8888);
+            b.eraseColor(0xFF888888);
+            v.draw(new android.graphics.Canvas(b));
+            try (FileOutputStream f = new FileOutputStream(new File(dir, prefix() + name + ".png"))) { b.compress(Bitmap.CompressFormat.PNG, 100, f); }
+        }
+        m.closeDialogs(); idle();
+    }
+
+    void shot(String dir, String name) throws Exception {
+        if (dir == null || dir.isEmpty()) return;
+        View root = m.getWindow().getDecorView();
+        root.measure(View.MeasureSpec.makeMeasureSpec(root.getWidth(), View.MeasureSpec.EXACTLY), View.MeasureSpec.makeMeasureSpec(root.getHeight(), View.MeasureSpec.EXACTLY));
+        root.layout(0, 0, root.getWidth(), root.getHeight());
+        Bitmap b = Bitmap.createBitmap(root.getWidth(), root.getHeight(), Bitmap.Config.ARGB_8888);
+        root.draw(new android.graphics.Canvas(b));
+        new File(dir).mkdirs();
+        try (FileOutputStream f = new FileOutputStream(new File(dir, prefix() + name + ".png"))) { b.compress(Bitmap.CompressFormat.PNG, 100, f); }
+    }
+}

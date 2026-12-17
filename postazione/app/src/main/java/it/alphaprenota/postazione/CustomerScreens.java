@@ -33,19 +33,16 @@ final class CustomerScreens {
             box.addView(m.row("Punti", String.valueOf(c.optInt("points"))));
             if (!c.optString("notes").isEmpty()) box.addView(m.row("Note", c.optString("notes")));
         }
-        LinearLayout actions = hbox(m);
+        Grid actions = new Grid(m, 140, 6, 4);
         if (c != null && !c.optString("phone").isEmpty()) actions.addView(ApptSheet.btn(m, "📞 Chiama", () -> {
             try { m.startActivity(new Intent(Intent.ACTION_DIAL, Uri.parse("tel:" + c.optString("phone")))); } catch (Exception ex) { m.toast("Nessuna app telefono"); }
-        }), weight(1));
+        }));
         if (c != null && e.can("clienti.edit")) {
-            actions.addView(gap(m, 6));
-            actions.addView(ApptSheet.btn(m, "Modifica", () -> { sh.dialog.dismiss(); edit(m, customerId); }), weight(1));
-            actions.addView(gap(m, 6));
-            actions.addView(ApptSheet.btn(m, "Unisci duplicati", () -> merge(m, c, sh)), weight(1));
+            actions.addView(ApptSheet.btn(m, "Modifica", () -> { sh.dialog.dismiss(); edit(m, customerId); }));
+            actions.addView(ApptSheet.btn(m, "Unisci duplicati", () -> merge(m, c, sh)));
         }
         if (c != null && e.can("cassa.incassa") && LocalApply.fidelityRules(e.snapshot()).length() > 0) {
-            actions.addView(gap(m, 6));
-            actions.addView(ApptSheet.btn(m, "Riscatta premio", () -> { sh.dialog.dismiss(); redeem(m, customerId, null); }), weight(1));
+            actions.addView(ApptSheet.btn(m, "Riscatta premio", () -> { sh.dialog.dismiss(); redeem(m, customerId, null); }));
         }
         box.addView(actions, lpm(-1, -2, dp(m, 2)));
 

@@ -1,4 +1,29 @@
-# Alpha Prenota – App gestionale (iOS / Android)
+# Alpha Prenota Staff – App gestionale (iOS / Android)
+
+> Dalla **1.3.0 (versionCode 4)** l'app si chiama **"Alpha Prenota Staff"** (stesso appId `it.alphasystemsrl.prenota`,
+> si aggiorna sopra la 1.2.0). Serve sia agli **operatori** sia al **titolare**.
+
+## App Staff (1.3.0)
+
+| Chi | Cosa vede | Navigazione |
+|---|---|---|
+| Operatore (ruolo STAFF) | "Il mio lavoro": oggi (`/app/lavoro`), settimana (`/app/lavoro/agenda`), dettaglio appuntamento con chiama/WhatsApp, note, storico (`/app/lavoro/appuntamenti/[id]`), i clienti serviti in sola lettura (`/app/lavoro/clienti`), le proprie assenze (`/app/staff`), profilo e notifiche (`/app/lavoro/profilo`) | barra a schede in basso (Oggi, Agenda, Clienti, Assenze, Profilo) + intestazione compatta |
+| Titolare | tutta la dashboard come online + le stesse schermate "Oggi/Settimana" su tutti gli operatori (filtro per operatore) | menu a cassetto |
+
+- **Azioni consentite**: segna arrivato, completato (senza incasso: stato pagamento conservato), non presentato, aggiungi nota.
+  Annullamenti, nuovi appuntamenti, incassi e scontrini restano alla **postazione**.
+- **Permessi lato server**: `setStatusFromStaffApp` / `addAppointmentNote` (`src/modules/appointments/application/staff-app.ts`)
+  usano `canActOnAppointment` (`src/modules/staff/domain/permissions.ts`): l'operatore agisce solo sui propri appuntamenti
+  (le pagine filtrano per `staff_id` e rispondono 404 sugli altri), il titolare su tutti. Test: `permissions.test.ts`, `staff-app.test.ts`.
+- **Invito all'app**: Dashboard → Staff → operatore → "Invita all'app" (email). Viene inviata l'email (Resend) e al titolare
+  viene mostrato il link personale (7 giorni, monouso) da condividere anche via WhatsApp. L'operatore apre il link, entra con
+  **codice via email** (emailOTP, crea l'account se non esiste), Google o password, e accetta: viene creato il ruolo STAFF e
+  l'account è collegato al profilo operatore. "Revoca accesso" scollega l'account, rimuove il ruolo STAFF e l'invito
+  (storico invariato). Anche `/login` offre l'accesso con codice via email per lo staff.
+- **Push**: nuove prenotazioni online (già esistente), annullamenti del cliente e richieste di spostamento del cliente
+  arrivano al titolare e all'operatore assegnato (`notifyBusinessTeam`). Gli annullamenti fatti dalla postazione non notificano (ancora).
+- Nessuna modifica al database: usa `business_memberships`, `staff_members.user_id`, `staff_invitations`, `appointment_events` (tipo `NOTE_ADDED`).
+- Non ancora presente: permesso "vedi agenda colleghi" in sola lettura per gli operatori.
 
 Approccio **ibrido**: l'app nativa (Capacitor, cartella `mobile/`) carica il gestionale
 `https://prenota.alphasystemsrl.it/app`; le schermate più usate verranno poi riscritte in nativo.

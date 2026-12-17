@@ -30,13 +30,13 @@ final class InventoryScreen {
         }
         EditText search = input(m, "Cerca articolo (nome o SKU)", android.text.InputType.TYPE_CLASS_TEXT);
         LinearLayout list = vbox(m);
-        LinearLayout head = hbox(m);
-        head.addView(text(m, "Magazzino", 20, TEXT, true), weight(1));
+        m.sectionTitle(box, "Magazzino");
+        Grid head = new Grid(m, 120, 6, 3);
         Button links = secondary(m, "Collegamenti"), cat = secondary(m, "+ Categoria"), add = primary(m, "+ Articolo");
         links.setOnClickListener(v -> links(m));
         cat.setOnClickListener(v -> newCategory(m));
         add.setOnClickListener(v -> newProduct(m));
-        head.addView(links); head.addView(gap(m, 6)); head.addView(cat); head.addView(gap(m, 6)); head.addView(add);
+        for (Button b : new Button[]{links, cat, add}) { b.setSingleLine(true); b.setPadding(dp(m, 8), 0, dp(m, 8), 0); head.addView(b); }
         box.addView(head, lpm(-1, -2, dp(m, 4)));
         box.addView(search, lp(-1, -2));
         box.addView(list);

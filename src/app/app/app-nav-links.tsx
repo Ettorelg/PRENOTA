@@ -16,7 +16,8 @@ function isActive(pathname: string, href: string) {
   return pathname === path || pathname.startsWith(`${path}/`);
 }
 
-export function AppNavLinks({ groups, businessName, roleLabel }: { groups: NavGroup[]; businessName: string; roleLabel: string }) {
+/** Con `tabs` (operatore): intestazione compatta + barra a schede in basso, senza menu laterale. Altrimenti menu a cassetto (titolare). */
+export function AppNavLinks({ groups, businessName, roleLabel, tabs }: { groups: NavGroup[]; businessName: string; roleLabel: string; tabs?: NavItem[] }) {
   const pathname = usePathname();
   const [open, setOpen] = useState(false);
   useEffect(() => {
@@ -28,6 +29,18 @@ export function AppNavLinks({ groups, businessName, roleLabel }: { groups: NavGr
   // Evidenzia una sola voce: la più specifica che corrisponde al percorso.
   const activeHref = groups.flatMap(group => group.items).filter(item => !item.href.includes("#") && isActive(pathname, item.href)).sort((a, b) => b.href.length - a.href.length)[0]?.href;
 
+  if (tabs) {
+    const activeTab = tabs.filter(item => isActive(pathname, item.href)).sort((a, b) => b.href.length - a.href.length)[0]?.href;
+    return <>
+      <div className="dash-topbar staff-topbar">
+        <span className="dash-brand-mark" aria-hidden="true">{businessName.slice(0, 1).toUpperCase()}</span>
+        <div className="dash-topbar-title"><small>{roleLabel}</small><strong>{businessName}</strong></div>
+      </div>
+      <nav className="staff-tabbar" aria-label="Navigazione app Staff">
+        {tabs.map(item => <Link key={item.href} href={item.href} aria-current={item.href === activeTab ? "page" : undefined}><span aria-hidden="true">{item.icon}</span>{item.label}</Link>)}
+      </nav>
+    </>;
+  }
   return <>
     <div className="dash-topbar">
       <button type="button" className="dash-menu-button" onClick={() => setOpen(true)} aria-expanded={open} aria-controls="dash-sidebar" aria-label="Apri menu">☰</button>

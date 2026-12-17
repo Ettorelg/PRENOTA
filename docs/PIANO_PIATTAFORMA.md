@@ -13,7 +13,7 @@ Stato: proposta da approvare. Riferimento: repository `Ettorelg/Ettorelg` (Alpha
 | Componente | Per chi | Tecnologia | Stato |
 |---|---|---|---|
 | Dashboard online | Titolare | Next.js (`/app`) | ✅ da ampliare (dispositivi, cassa, fiscale) |
-| App titolare | Titolare | Capacitor Android (`mobile/`) | ✅ 1.2.0 con login Google e push |
+| App Staff (ex app titolare) | Operatori e titolare | Capacitor Android (`mobile/`) | ✅ 1.3.0 "Alpha Prenota Staff": il mio lavoro, stati appuntamento, note, clienti serviti, assenze, inviti/revoca accesso |
 | **App postazione** | Reception/cassa e operatori | Java nativo come "Alpha Menu Locale" (Windows Swing + Android) | 🆕 |
 | Webapp clienti | Clienti finali | PWA per salone su `/s/[slug]` con sessione lunga | 🔶 da completare |
 

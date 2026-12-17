@@ -22,7 +22,7 @@ export default async function AppPage() {
   if (session && isSuperAdminEmail(session.user.email)) redirect("/admin/licenses");
 
   const context = await requireBusinessContext();
-  if (context.role === "STAFF") redirect("/app/agenda");
+  if (context.role === "STAFF") redirect("/app/lavoro");
   await ensureStationSchema();
 
   const bookingUrl = `${process.env.APP_URL ?? "https://prenota.alphasystemsrl.it"}/s/${context.businessSlug}`;

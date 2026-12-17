@@ -2,12 +2,13 @@
 
 import { and, eq } from "drizzle-orm";
 import { revalidatePath } from "next/cache";
+import { redirect } from "next/navigation";
 import { z } from "zod";
 import { db } from "@/db/client";
 import { serviceCategories, services, staffMembers, staffServices, workingHours } from "@/db/schema";
 import { requireBusinessContext } from "@/lib/business-context";
 import { issueStaffInvitation } from "@/lib/staff-invitations";
-import { addStaffAbsence, assignServiceToStaff, createStaffMember as createStaff, deleteStaffMember as deleteStaff, removeServiceFromStaff, saveWorkingDay as saveDay, updateStaffMember as updateStaff } from "@/modules/staff/application/staff";
+import { addStaffAbsence, assignServiceToStaff, createStaffMember as createStaff, deleteStaffMember as deleteStaff, removeServiceFromStaff, revokeStaffAccess as revokeAccess, saveWorkingDay as saveDay, updateStaffMember as updateStaff } from "@/modules/staff/application/staff";
 import type { ActorContext } from "@/modules/shared/application/actor";
 import { parseTimeToMinutes } from "@/modules/availability/domain/time-slots";
 import { validateDailyShifts } from "@/modules/availability/domain/staff-shifts";
@@ -46,7 +47,16 @@ export async function inviteStaffMember(formData: FormData) {
     .where(and(eq(staffMembers.id, input.staffId), eq(staffMembers.businessId, context.businessId), eq(staffMembers.active, true))).limit(1);
   if (!staff) throw new Error("Operatore non valido.");
   if (staff.userId) throw new Error("Questo operatore possiede già un account collegato.");
-  await issueStaffInvitation({ businessId: context.businessId, businessName: context.businessName, staffId: staff.id, email: input.email, createdBy: context.user.id });
+  const result = await issueStaffInvitation({ businessId: context.businessId, businessName: context.businessName, staffId: staff.id, email: input.email, createdBy: context.user.id });
+  refreshStaffPages();
+  // Il link viene mostrato al titolare una sola volta, da condividere anche via WhatsApp se l'email non arriva.
+  redirect(`/app/staff?invito=${encodeURIComponent(result.invitationUrl)}&inviato=${result.sent ? "1" : "0"}#staff-invite-link`);
+}
+
+export async function revokeStaffAccess(formData: FormData) {
+  const context = await requireBusinessContext(); ownerOnly(context.role);
+  const staffId = z.string().uuid().parse(formData.get("staffId"));
+  await revokeAccess(actorOf(context), { staffId });
   refreshStaffPages();
 }
 

@@ -167,7 +167,7 @@ export async function issueStaffInvitation({
       updatedAt: new Date(),
     })
     .where(eq(staffInvitations.id, invitation.id));
-  return delivery;
+  return { ...delivery, invitationUrl };
 }
 
 export async function sendBookingConfirmation({
