@@ -41,7 +41,7 @@ public class UiSmokeTest {
     static JSONObject snapshot() throws Exception {
         LocalDate today = LocalDate.now(ZoneId.of("Europe/Rome"));
         JSONArray perms = new JSONArray();
-        return j("apiVersion", 5, "serverTime", Instant.now().toString(),
+        return j("apiVersion", 6, "serverTime", Instant.now().toString(),
                 "business", j("id", "biz", "name", "Salone Test", "slug", "test", "timezone", "Europe/Rome", "bookingUrl", "https://prenota.example.test/s/test"),
                 "serviceCategories", new JSONArray().put(j("id", "k1", "name", "Capelli", "sortOrder", 0, "active", true)),
                 "services", new JSONArray()
@@ -53,7 +53,7 @@ public class UiSmokeTest {
                 "absences", new JSONArray().put(j("id", "ab1", "staffId", "t2", "startsAt", at(today, 9, 0), "endsAt", at(today.plusDays(1), 0, 0), "reason", "Ferie")),
                 "serviceOccurrences", new JSONArray().put(j("id", "o1", "serviceId", "s2", "staffId", "t1", "startsAt", at(today.plusDays(2), 18, 0), "endsAt", at(today.plusDays(2), 19, 0), "capacity", 8)),
                 "operators", new JSONArray().put(j("id", "op1", "name", "Titolare", "pinSalt", "AAAA", "pinHash", "AAAA", "iterations", 210000, "permissions", perms, "admin", true)),
-                "customers", new JSONArray().put(j("id", "c1", "name", "Anna Rossi", "phone", "3331234567", "email", "anna@example.test", "points", 12, "notes", "", "remindersOptOut", false)),
+                "customers", new JSONArray().put(j("id", "c1", "name", "Anna Rossi", "phone", "3331234567", "email", "anna@example.test", "points", 12, "notes", "Preferisce Giulia", "remindersOptOut", false, "alert", "Allergica al PPD: test cutaneo prima del colore")),
                 "appointments", new JSONArray()
                         .put(j("id", "a1", "staffId", "t1", "serviceId", "s1", "serviceName", "Piega", "customerId", "c1", "customerName", "Anna Rossi", "customerPhone", "3331234567",
                                 "startsAt", at(today, 23, 0), "endsAt", at(today, 23, 30), "status", "BOOKED", "price", "20.00", "total", "33.00", "amountPaid", "0.00", "paymentStatus", "UNPAID",
@@ -80,6 +80,13 @@ public class UiSmokeTest {
                         "broadcasts", new JSONArray().put(j("id", "b1", "promotionId", "pr1", "status", "PARTIAL", "recipients", 10, "sent", 8, "failed", 2, "sentAt", Instant.now().toString(), "createdAt", Instant.now().toString()))),
                 "reminders", j("settings", j("enabled", false, "mode", "HOURS_BEFORE", "hoursBefore", 24, "dayBeforeTime", "18:00", "shortEnabled", false, "shortHoursBefore", 2,
                         "channels", j("EMAIL", true, "PUSH", true, "WHATSAPP", false, "SMS", false)), "available", j("EMAIL", true, "PUSH", false, "WHATSAPP", true, "SMS", false)),
+                "techTypes", new JSONArray().put("Allergie e sensibilità").put("Colore").put("Tecnica eseguita"),
+                "wallet", j("settings", j("packageReceiptAtSale", true),
+                        "packageTemplates", new JSONArray().put(j("id", "pt1", "name", "5 pieghe", "serviceId", "s1", "sessions", 5, "price", "80.00", "validityDays", 365, "active", true)),
+                        "packages", new JSONArray().put(j("id", "pk1", "customerId", "c1", "templateId", "pt1", "name", "5 pieghe", "serviceId", "s1", "sessionsTotal", 5, "sessionsUsed", 2, "price", "80.00",
+                                "paymentMethod", "CARD", "expiresAt", Instant.now().plusSeconds(86400L * 200).toString(), "createdAt", Instant.now().toString())),
+                        "giftCards", new JSONArray().put(j("id", "g1", "kind", "PREPAID", "code", "GC-AB12-CD34", "customerId", "c1", "beneficiary", JSONObject.NULL, "initialAmount", "100.00", "balance", "64.00",
+                                "paymentMethod", "CASH", "expiresAt", JSONObject.NULL, "active", true, "createdAt", Instant.now().toString()))),
                 "fiscal", j("model", JSONObject.NULL, "host", "", "port", 80, "vatCode", "1", "verified", false),
                 "profile", j("name", "Salone Test", "address", "Via Roma 1", "city", "Milano", "postalCode", "20100", "phone", "021234567", "email", "info@salone.test",
                         "description", "Parrucchiere e centro estetico in centro.", "website", "https://salone.test", "instagram", "@salonetest",
@@ -168,6 +175,96 @@ public class UiSmokeTest {
         dialog(() -> InventoryScreen.links(m));
         dialog(() -> FidelityScreen.newRule(m));
         dialog(() -> FidelityScreen.newPromotion(m));
+        dialog(() -> WalletScreens.sellPackage(m, "c1"));
+        dialog(() -> WalletScreens.sellCard(m, "c1", "GIFT"));
+        dialog(() -> WalletScreens.sellCard(m, "c1", "PREPAID"));
+        dialog(() -> TechCard.show(m, "c1"));
+        dialog(() -> m.incassa("a1"));
+    }
+
+    View tagged(String tag) {
+        for (int i = m.dialogs.size() - 1; i >= 0; i--) { View v = m.dialogs.get(i).getWindow().getDecorView().findViewWithTag(tag); if (v != null) return v; }
+        return m.getWindow().getDecorView().findViewWithTag(tag);
+    }
+
+    static android.widget.TextView textStarting(View v, String prefix) {
+        if (v instanceof android.widget.TextView && !(v instanceof android.widget.EditText) && ((android.widget.TextView) v).getText().toString().startsWith(prefix)) return (android.widget.TextView) v;
+        if (v instanceof android.view.ViewGroup) for (int i = 0; i < ((android.view.ViewGroup) v).getChildCount(); i++) { android.widget.TextView t = textStarting(((android.view.ViewGroup) v).getChildAt(i), prefix); if (t != null) return t; }
+        return null;
+    }
+
+    /** Nuovo appuntamento con due servizi e cliente con avviso: totale sommato, avviso in evidenza, operazione con extras[]. */
+    void fillMultiServiceAppointment() {
+        m.newAppointment("t1", java.time.LocalTime.of(10, 0)); idle();
+        ((android.widget.CheckBox) tagged("svc-s1")).setChecked(true);
+        ((android.widget.CheckBox) tagged("svc-s2")).setChecked(true);
+        android.app.Dialog d = m.dialogs.get(m.dialogs.size() - 1);
+        android.widget.EditText search = null;
+        for (android.widget.TextView t : PortraitPhoneTest.texts(d.getWindow().getDecorView())) if (t instanceof android.widget.EditText && "Cerca cliente (nome o telefono)".contentEquals(t.getHint())) search = (android.widget.EditText) t;
+        assertNotNull(search);
+        search.setText("Anna"); idle();
+        android.widget.TextView result = textStarting(d.getWindow().getDecorView(), "Anna Rossi");
+        assertNotNull(result);
+        assertTrue(result.performClick()); idle();
+    }
+
+    @Test public void newAppointmentWithMultipleServicesAndCustomerAlert() throws Exception {
+        fillMultiServiceAppointment();
+        assertEquals("Totale 45 min · " + Money.fmt("30.00") + "\nPiega + Maschera", ((android.widget.TextView) tagged("services-total")).getText().toString());
+        android.widget.TextView alert = (android.widget.TextView) tagged("customer-alert");
+        assertNotNull("avviso cliente in evidenza", alert);
+        assertTrue(alert.getText().toString().contains("PPD"));
+        android.app.Dialog d = m.dialogs.get(m.dialogs.size() - 1);
+        assertTrue(PortraitPhoneTest.button(d.getWindow().getDecorView(), "Salva appuntamento").performClick()); idle();
+        assertEquals(1, engine.pendingOps());
+        JSONObject created = null;
+        for (JSONObject a : engine.items("appointments")) if (a.optBoolean("local") && a.optJSONArray("extras") != null && a.optJSONArray("extras").length() == 1 && !"a1".equals(a.optString("id"))) created = a;
+        assertNotNull(created);
+        assertEquals(45, created.getInt("durationMinutes"));
+        assertEquals("30.00", created.getString("total"));
+    }
+
+    @Test public void appointmentSheetAndCashShowAlertAndWalletOptions() throws Exception {
+        m.appointmentSheet("a1"); idle();
+        assertNotNull(tagged("customer-alert"));
+        m.closeDialogs(); idle();
+        m.incassa("a2"); idle();
+        assertNotNull("seduta pacchetto disponibile", tagged("pay-package"));
+        assertTrue(((android.widget.Button) tagged("pay-package")).getText().toString().contains("3 residue"));
+        assertTrue(tagged("pay-voucher").performClick()); idle();
+        // a2 ha già un acconto: niente gift card/prepagata (regola: niente acconto né conto diviso)
+        assertEquals("Il conto ha già un acconto o un pagamento parziale: con gift card o prepagata si può pagare solo l'intero conto, senza acconti né divisione.", WalletScreens.voucherBlock(engine.find("appointments", "a2")));
+        assertNull(WalletScreens.voucherBlock(engine.find("appointments", "a1")));
+        m.closeDialogs(); idle();
+        assertEquals("3 sedute residue · credito " + Money.fmt("64.00"), WalletScreens.summary(engine, "c1"));
+    }
+
+    static JSONObject techResponse() throws Exception {
+        return j("customer", j("id", "c1", "name", "Anna Rossi"), "techTypes", new JSONArray().put("Allergie e sensibilità").put("Colore").put("Tecnica eseguita"),
+                "techEntries", new JSONArray().put(j("id", "e1", "type", "Colore", "date", "2026-11-20", "text", "7.1 + ossigeno 20 vol, posa 35 min", "author", "Postazione · Giulia"))
+                        .put(j("id", "e2", "type", "Colore", "date", "2026-10-02", "text", "7.0 ricrescita", "author", JSONObject.NULL))
+                        .put(j("id", "e3", "type", "Allergie e sensibilità", "date", "2026-09-01", "text", "Reazione al PPD: usare linea senza PPD", "author", JSONObject.NULL)));
+    }
+
+    void openTechCard() {
+        try {
+            MainActivity.Sheet sh = m.newSheet("Scheda tecnica · Anna Rossi");
+            TechCard.fill(m, sh, sh.box, "c1", techResponse());
+            sh.dialog.show();
+        } catch (Exception e) { throw new RuntimeException(e); }
+    }
+
+    @Test public void techCardListsEntriesByTypeAndPrintsHtml() throws Exception {
+        openTechCard(); idle();
+        android.view.View root = m.dialogs.get(m.dialogs.size() - 1).getWindow().getDecorView();
+        assertNotNull(textStarting(root, "7.1 + ossigeno"));
+        assertNotNull(tagged("tech-print"));
+        assertNotNull(tagged("tech-add"));
+        String html = TechCard.html("Salone", "Anna <R>", TechCard.types(techResponse(), null), techResponse());
+        assertTrue(html.contains("Anna &lt;R&gt;"));
+        assertTrue(html.indexOf("20/11/2026") < html.indexOf("02/10/2026"));
+        assertTrue(html.contains("Tecnica eseguita</h2><p class=\"m\">Nessuna voce."));
+        m.closeDialogs(); idle();
     }
 
     @Test public void homeShowsBookingLinkAndQr() {

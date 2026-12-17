@@ -74,4 +74,19 @@ public final class Ui {
     public static View gap(Context c, int dp) { View v = new View(c); v.setLayoutParams(new LinearLayout.LayoutParams(dp(c, dp), dp(c, dp))); return v; }
 
     public static int alpha(int color, int a) { return Color.argb(a, Color.red(color), Color.green(color), Color.blue(color)); }
+
+    /** Avviso importante del cliente (es. allergie): fascia rossa ben visibile. */
+    public static TextView alertBanner(Context c, String message) {
+        TextView t = text(c, "⚠  " + message, 16, 0xFF8A1C1C, true);
+        t.setTag("customer-alert");
+        t.setBackground(round(0xFFFDECEA, dp(c, 10), dp(c, 1), 0xFFE57373));
+        t.setPadding(dp(c, 12), dp(c, 10), dp(c, 12), dp(c, 10));
+        LinearLayout.LayoutParams p = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        p.topMargin = dp(c, 8); p.bottomMargin = dp(c, 4);
+        t.setLayoutParams(p);
+        return t;
+    }
+
+    /** Testo "vuoto" se null/"null" (JSON). */
+    public static String str(org.json.JSONObject o, String k) { return o == null || o.isNull(k) ? "" : o.optString(k); }
 }

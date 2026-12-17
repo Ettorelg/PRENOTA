@@ -53,6 +53,8 @@ final class ApptSheet {
         if (a.optBoolean("local")) { badges.addView(gap(m, 6)); badges.addView(badge(m, "Da sincronizzare", 0xFFE0A100)); }
         LinearLayout.LayoutParams bp = lp(-2, -2); bp.topMargin = dp(m, 6);
         box.addView(badges, bp);
+        JSONObject customer = e.find("customers", a.optString("customerId"));
+        if (customer != null && !str(customer, "alert").isEmpty()) box.addView(alertBanner(m, str(customer, "alert")));
         final int payIndex = box.getChildCount(); // "Incassa" subito sotto il nome: visibile senza scorrere anche in orizzontale
         box.addView(m.row("Servizio", a.optString("serviceName")));
         JSONObject staff = e.find("staff", a.optString("staffId"));

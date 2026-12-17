@@ -1097,7 +1097,7 @@ public class MainActivity extends Activity {
         LinearLayout box = vbox(this);
         card(this, box);
         box.addView(text(this, "Nuovo appuntamento · " + day.format(DateTimeFormatter.ofPattern("d MMM", Locale.ITALY)), 20, TEXT, true));
-        Spinner staffSp = spinner(names(staff)), svcSp = spinner(serviceLabels(services));
+        Spinner staffSp = spinner(names(staff));
         for (int i = 0; i < staff.size(); i++) if (staff.get(i).optString("id").equals(staffId)) staffSp.setSelection(i);
         List<String> slots = new ArrayList<>();
         for (int m = 6 * 60; m < 23 * 60; m += 15) slots.add(String.format(Locale.ROOT, "%02d:%02d", m / 60, m % 60));
@@ -1105,8 +1105,44 @@ public class MainActivity extends Activity {
         LocalTime t0 = time != null ? time : LocalTime.of(Math.max(6, Math.min(22, LocalTime.now(engine.zone()).getHour() + 1)), 0);
         timeSp.setSelection(Math.max(0, Math.min(slots.size() - 1, (t0.getHour() * 60 + t0.getMinute() - 360) / 15)));
         box.addView(label("Collaboratore")); box.addView(staffSp, lp(-1, dp(this, 52)));
-        box.addView(label("Servizio")); box.addView(svcSp, lp(-1, dp(this, 52)));
         box.addView(label("Ora di inizio")); box.addView(timeSp, lp(-1, dp(this, 52)));
+        // Più servizi: il primo spuntato è il principale, gli altri sono aggiuntivi in sequenza (stessa logica della prenotazione online)
+        box.addView(label("Servizi (puoi sceglierne più di uno)"));
+        List<JSONObject> picked = new ArrayList<>();
+        TextView totalLabel = text(this, "Nessun servizio scelto", 16, BRAND, true);
+        totalLabel.setTag("services-total");
+        Runnable refreshTotal = () -> {
+            int minutes = 0; BigDecimal price = BigDecimal.ZERO; StringBuilder names = new StringBuilder();
+            for (int i = 0; i < picked.size(); i++) {
+                JSONObject sv = picked.get(i);
+                if (i == 0 || sv.optBoolean("addsDuration", true)) minutes += sv.optInt("durationMinutes", 30);
+                price = price.add(Money.of(sv.optString("price")));
+                names.append(i == 0 ? "" : " + ").append(sv.optString("name"));
+            }
+            totalLabel.setText(picked.isEmpty() ? "Nessun servizio scelto" : "Totale " + minutes + " min · " + Money.fmt(Money.str(price)) + "\n" + names);
+        };
+        LinearLayout svcBox = vbox(this);
+        svcBox.setBackground(round(WHITE, dp(this, 10), dp(this, 1), LINE));
+        svcBox.setPadding(dp(this, 10), dp(this, 4), dp(this, 10), dp(this, 6));
+        String lastCategory = null;
+        for (JSONObject sv : services) {
+            String cat = sv.isNull("category") || sv.optString("category").isEmpty() ? "Altri servizi" : sv.optString("category");
+            if (!cat.equals(lastCategory)) {
+                TextView h = text(this, cat.toUpperCase(Locale.ITALY), 13, MUTED, true);
+                h.setPadding(0, dp(this, 8), 0, dp(this, 2));
+                svcBox.addView(h);
+                lastCategory = cat;
+            }
+            CheckBox cb = new CheckBox(this);
+            cb.setText(sv.optString("name") + " · " + sv.optInt("durationMinutes") + " min · " + Money.fmt(sv.optString("price")));
+            cb.setTextSize(16);
+            cb.setMinHeight(dp(this, 44));
+            cb.setTag("svc-" + sv.optString("id"));
+            cb.setOnCheckedChangeListener((b, on) -> { if (on) { if (!picked.contains(sv)) picked.add(sv); } else picked.remove(sv); refreshTotal.run(); });
+            svcBox.addView(cb);
+        }
+        box.addView(svcBox, lp(-1, -2));
+        box.addView(totalLabel);
         box.addView(label("Cliente"));
         EditText search = input(this, "Cerca cliente (nome o telefono)", InputType.TYPE_CLASS_TEXT);
         box.addView(search, lpm(-1, -2, dp(this, 2)));
@@ -1115,6 +1151,8 @@ public class MainActivity extends Activity {
         final JSONObject[] chosen = {null};
         TextView chosenLabel = text(this, "", 16, BRAND, true);
         box.addView(chosenLabel);
+        LinearLayout alertBox = vbox(this);
+        box.addView(alertBox);
         CheckBox isNew = new CheckBox(this); isNew.setText("Nuovo cliente"); isNew.setTextSize(16);
         box.addView(isNew);
         LinearLayout newBox = vbox(this);
@@ -1124,7 +1162,7 @@ public class MainActivity extends Activity {
         newBox.addView(nName, lpm(-1, -2, dp(this, 2))); newBox.addView(nPhone, lpm(-1, -2, dp(this, 2))); newBox.addView(nEmail, lpm(-1, -2, dp(this, 2)));
         newBox.setVisibility(View.GONE);
         box.addView(newBox);
-        isNew.setOnCheckedChangeListener((b, c) -> { newBox.setVisibility(c ? View.VISIBLE : View.GONE); search.setEnabled(!c); if (c) { chosen[0] = null; chosenLabel.setText(""); results.removeAllViews(); } });
+        isNew.setOnCheckedChangeListener((b, c) -> { newBox.setVisibility(c ? View.VISIBLE : View.GONE); search.setEnabled(!c); if (c) { chosen[0] = null; chosenLabel.setText(""); alertBox.removeAllViews(); results.removeAllViews(); } });
         EditText notes = input(this, "Note (facoltative)", InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_FLAG_CAP_SENTENCES);
         box.addView(notes, lpm(-1, -2, dp(this, 2)));
         search.addTextChangedListener(watcher(q -> {
@@ -1133,7 +1171,7 @@ public class MainActivity extends Activity {
             for (JSONObject c : searchCustomers(q, 6)) {
                 TextView r = text(this, c.optString("name") + "  " + c.optString("phone"), 16, TEXT, false);
                 r.setPadding(dp(this, 10), dp(this, 12), dp(this, 10), dp(this, 12));
-                r.setOnClickListener(v -> { chosen[0] = c; chosenLabel.setText("✓ " + c.optString("name")); results.removeAllViews(); });
+                r.setOnClickListener(v -> { chosen[0] = c; chosenLabel.setText("✓ " + c.optString("name")); results.removeAllViews(); showCustomerAlert(alertBox, c); });
                 results.addView(r);
             }
         }));
@@ -1146,11 +1184,22 @@ public class MainActivity extends Activity {
         cancel.setOnClickListener(v -> d.dismiss());
         save.setOnClickListener(v -> {
             try {
-                JSONObject st = staff.get(staffSp.getSelectedItemPosition()), svc = services.get(svcSp.getSelectedItemPosition());
+                JSONObject st = staff.get(staffSp.getSelectedItemPosition());
+                if (picked.isEmpty()) { err.setText("Scegli almeno un servizio"); return; }
+                JSONObject svc = picked.get(0);
                 LocalTime lt = LocalTime.parse(slots.get(timeSp.getSelectedItemPosition()));
                 Instant start = day.atTime(lt).atZone(engine.zone()).toInstant();
-                Instant end = start.plusSeconds(svc.optInt("durationMinutes", 30) * 60L);
+                int minutes = svc.optInt("durationMinutes", 30);
+                JSONArray extras = new JSONArray();
+                for (JSONObject x : picked.subList(1, picked.size())) {
+                    if (!engine.staffDoes(st.getString("id"), x.getString("id"))) { err.setText(x.optString("name") + " non è abilitato per " + st.optString("name")); return; }
+                    int xm = x.optBoolean("addsDuration", true) ? x.optInt("durationMinutes", 0) : 0;
+                    minutes += xm;
+                    extras.put(new JSONObject().put("extraId", Crypto.uuid()).put("serviceId", x.getString("id")).put("durationMinutes", xm).put("price", Money.str(Money.of(x.optString("price")))));
+                }
+                Instant end = start.plusSeconds(minutes * 60L);
                 JSONObject data = new JSONObject().put("appointmentId", Crypto.uuid()).put("staffId", st.getString("id")).put("serviceId", svc.getString("id")).put("startsAt", start.toString());
+                if (extras.length() > 0) data.put("extras", extras);
                 if (isNew.isChecked()) {
                     if (nName.getText().toString().trim().isEmpty() || nPhone.getText().toString().trim().isEmpty()) { err.setText("Nome e telefono obbligatori per il nuovo cliente"); return; }
                     JSONObject c = new JSONObject().put("name", nName.getText().toString().trim()).put("phone", nPhone.getText().toString().trim());
@@ -1171,6 +1220,14 @@ public class MainActivity extends Activity {
         sv.addView(box);
         d.setContentView(sv);
         d.show();
+    }
+
+    /** Avviso importante e note del cliente scelto, in evidenza (v6). */
+    void showCustomerAlert(LinearLayout box, JSONObject c) {
+        box.removeAllViews();
+        if (c == null) return;
+        if (!Ui.str(c, "alert").isEmpty()) box.addView(alertBanner(this, Ui.str(c, "alert")));
+        if (!Ui.str(c, "notes").isEmpty()) { TextView n = text(this, "Note: " + Ui.str(c, "notes"), 14, TEXT, false); n.setPadding(0, dp(this, 4), 0, dp(this, 4)); box.addView(n); }
     }
 
     static List<Overlap.Slot> slotsOf(List<JSONObject> appts) {
@@ -1234,6 +1291,8 @@ public class MainActivity extends Activity {
         card(this, box);
         box.addView(text(this, "Incassa · " + a.optString("customerName"), 20, TEXT, true));
         box.addView(text(this, a.optString("serviceName") + " · residuo " + Money.fmt(residual), 15, MUTED, false));
+        JSONObject payer = engine.find("customers", a.optString("customerId"));
+        if (payer != null && !Ui.str(payer, "alert").isEmpty()) box.addView(alertBanner(this, Ui.str(payer, "alert")));
         box.addView(label("Importo (€)"));
         EditText amount = input(this, "0,00", InputType.TYPE_CLASS_NUMBER | InputType.TYPE_NUMBER_FLAG_DECIMAL);
         amount.setText(Money.str(residual).replace('.', ','));
@@ -1249,7 +1308,9 @@ public class MainActivity extends Activity {
             methods.addView(r);
         }
         methods.check(1000);
-        box.addView(methods);
+        android.widget.HorizontalScrollView methodsScroll = new android.widget.HorizontalScrollView(this);
+        methodsScroll.addView(methods);
+        box.addView(methodsScroll);
         CheckBox fiscal = new CheckBox(this);
         fiscal.setTextSize(16);
         String unavailable = engine.fiscalUnavailableReason();
@@ -1259,6 +1320,7 @@ public class MainActivity extends Activity {
         fiscal.setEnabled(fiscalAllowed);
         methods.setOnCheckedChangeListener((g, id) -> { boolean ok = fiscalAllowed && (id == 1000 || id == 1001); fiscal.setEnabled(ok); fiscal.setChecked(ok); });
         box.addView(fiscal);
+        if (engine.apiVersion() >= 6 && residual.signum() > 0) WalletScreens.cashOptions(this, box, a, d);
         TextView err = text(this, "", 15, DANGER, false);
         box.addView(err);
         LinearLayout buttons = hbox(this);
