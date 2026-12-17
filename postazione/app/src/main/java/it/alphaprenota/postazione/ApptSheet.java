@@ -106,8 +106,14 @@ final class ApptSheet {
 
         List<Button> state = new ArrayList<>();
         if (edit && booked) state.add(tagged(m.action("Conferma", BRAND, () -> { m.setStatus(a, "CONFIRMED"); d.dismiss(); }), "appt-confirm"));
-        if (edit && (booked || confirmed)) state.add(tagged(m.action("Arrivato", 0xFF1E88E5, () -> { m.setStatus(a, "ARRIVED"); d.dismiss(); }), "appt-arrived"));
-        if (edit && (booked || confirmed || arrived)) state.add(tagged(m.action("Completato", 0xFF2E7D32, () -> { m.setStatus(a, "COMPLETED"); d.dismiss(); }), "appt-complete"));
+        // v7: servizi con consenso obbligatorio → firma prima di "Arrivato"/"Completato".
+        String consentKind = Consents.requiredKind(m.engine, a);
+        boolean needConsent = Consents.missing(m.engine, a) && !closed && !"COMPLETED".equals(status);
+        if (consentKind != null) box.addView(m.row("Consenso", a.optBoolean("consentSigned") ? "Firmato" : "Da firmare prima del servizio"));
+        Runnable sign = () -> { d.dismiss(); Consents.sign(m, a.optString("customerId"), a.optString("id"), consentKind, null); };
+        if (edit && needConsent && m.engine.can("clienti.edit")) state.add(tagged(m.action("Fai firmare il consenso", 0xFF6D4C41, sign), "appt-consent"));
+        if (edit && (booked || confirmed)) state.add(tagged(m.action("Arrivato", 0xFF1E88E5, () -> { if (needConsent) { m.toast("Prima serve il consenso firmato"); sign.run(); return; } m.setStatus(a, "ARRIVED"); d.dismiss(); }), "appt-arrived"));
+        if (edit && (booked || confirmed || arrived)) state.add(tagged(m.action("Completato", 0xFF2E7D32, () -> { if (needConsent) { m.toast("Prima serve il consenso firmato"); sign.run(); return; } m.setStatus(a, "COMPLETED"); d.dismiss(); }), "appt-complete"));
         group(m, box, "Stato", state);
 
         List<Button> mods = new ArrayList<>();

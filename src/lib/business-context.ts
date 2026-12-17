@@ -7,6 +7,8 @@ import { auth } from "@/lib/auth";
 import { createTenantContext } from "@/modules/businesses/domain/tenant-context";
 import { ensureBusinessSettingsSchema } from "./ensure-business-settings-schema";
 import { normalizeBusinessType, parseModules } from "./business-settings";
+import { readBusinessCategory } from "./categories/apply";
+import { parseVocabularyOverrides, vocabularyFor } from "./categories/vocabulary";
 import { planLimits, syncLicence } from "./billing/service";
 
 /**
@@ -23,8 +25,8 @@ export async function requireBusinessContext(options: { allowSuspended?: boolean
     .where(eq(businessMemberships.userId, session.user.id)).limit(1);
   if (!m) redirect("/onboarding");
   const { state } = await syncLicence(m.businessId);
-  const limits = await planLimits(m.businessId);
+  const [limits, cat] = await Promise.all([planLimits(m.businessId), readBusinessCategory(m.businessId)]);
   /* Licenza sospesa: dashboard e app Staff bloccate, il titolare vede l'avviso. */
   if (!state.active && !(options.allowSuspended && m.role === "OWNER")) redirect("/sospesa");
-  return { ...m, active: state.active, licence: state, limits, businessType: normalizeBusinessType(m.businessType), modules: parseModules(m.enabledModules).filter(module => limits.modules.includes(module)), user: session.user, tenant: createTenantContext({ businessId: m.businessId, actorId: session.user.id }) };
+  return { ...m, active: state.active, licence: state, limits, businessType: normalizeBusinessType(m.businessType), category: cat.category, vocabulary: vocabularyFor({ category: cat.category, businessType: m.businessType, overrides: parseVocabularyOverrides(cat.vocabularyOverrides) }), modules: parseModules(m.enabledModules).filter(module => limits.modules.includes(module)), user: session.user, tenant: createTenantContext({ businessId: m.businessId, actorId: session.user.id }) };
 }

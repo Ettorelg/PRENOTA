@@ -60,7 +60,8 @@ final class CustomerScreens {
             actions.addView(ApptSheet.btn(m, "Unisci duplicati", () -> merge(m, c, sh)));
         }
         if (c != null && e.apiVersion() >= 6) {
-            actions.addView(ApptSheet.btn(m, "Scheda tecnica", () -> TechCard.show(m, customerId)));
+            actions.addView(ApptSheet.btn(m, e.label("techCard", "Scheda tecnica"), () -> TechCard.show(m, customerId)));
+            if (Consents.template(e, "TATTOO") != null && e.apiVersion() >= 7 && isConsentBusiness(e)) actions.addView(ApptSheet.btn(m, "Consensi", () -> Consents.list(m, customerId)));
             if (e.can("cassa.incassa")) {
                 actions.addView(ApptSheet.btn(m, "Vendi pacchetto", () -> WalletScreens.sellPackage(m, customerId)));
                 actions.addView(ApptSheet.btn(m, "Prepagata", () -> WalletScreens.sellCard(m, customerId, "PREPAID")));
@@ -250,5 +251,14 @@ final class CustomerScreens {
         sh.box.addView(ok, lpm(-1, -2, dp(m, 4)));
         m.closeButton(sh);
         sh.dialog.show();
+    }
+
+    /** Consensi visibili per tatuatori/piercing o se almeno un servizio li richiede. */
+    static boolean isConsentBusiness(Engine e) {
+        JSONObject s = e.snapshot();
+        JSONObject cat = s == null ? null : s.optJSONObject("category");
+        if (cat != null && "TATTOO".equals(cat.optString("key"))) return true;
+        for (JSONObject x : e.items("services")) if (x.optBoolean("requiresConsent")) return true;
+        return false;
     }
 }

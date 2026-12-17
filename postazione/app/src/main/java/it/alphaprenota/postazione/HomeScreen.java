@@ -118,7 +118,7 @@ final class HomeScreen {
             quick.addView(agenda, weight(1));
             box.addView(quick, lpm(-1, -2, dp(m, 8)));
             Grid counts = new Grid(m, 150, 6, 3);
-            if (e.can("clienti.view")) tile(m, counts, "Clienti", String.valueOf(e.list("customers").length()));
+            if (e.can("clienti.view")) tile(m, counts, e.label("customers", "Clienti"), String.valueOf(e.list("customers").length()));
             tile(m, counts, "Collaboratori attivi", String.valueOf(e.activeStaff().size()));
             tile(m, counts, "Servizi attivi", String.valueOf(e.activeServices().size()));
             box.addView(counts, lpm(-1, -2, dp(m, 3)));

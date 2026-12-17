@@ -51,14 +51,12 @@ import static it.alphaprenota.postazione.Ui.*;
 
 /** Unica Activity: attivazione, blocco operatore, area di lavoro a schede. Viste costruite da codice. */
 public class MainActivity extends Activity {
-    static final long AUTO_LOCK_MS = 5 * 60_000L;
     static final DateTimeFormatter HM = DateTimeFormatter.ofPattern("HH:mm", Locale.ITALY);
     static final DateTimeFormatter DAY = DateTimeFormatter.ofPattern("EEEE d MMMM yyyy", Locale.ITALY);
 
     Engine engine;
     FrameLayout root;
     final Handler handler = new Handler(Looper.getMainLooper());
-    final Runnable autoLock = () -> { if (engine.operator() != null) { closeDialogs(); engine.lock(); } };
     final Runnable onChange = this::onEngineChanged;
     final List<Dialog> dialogs = new ArrayList<>();
 
@@ -171,10 +169,9 @@ public class MainActivity extends Activity {
         if (requestCode == REQ_EXTERNAL && pendingResult != null) { ResultHandler h = pendingResult; pendingResult = null; h.handle(resultCode, data); }
     }
 
-    @Override protected void onResume() { super.onResume(); immersive(); engine.startLoop(); resetLock(); engine.syncAsync(null); }
-    @Override public void onUserInteraction() { super.onUserInteraction(); resetLock(); }
+    @Override protected void onResume() { super.onResume(); immersive(); engine.startLoop(); engine.syncAsync(null); }
 
-    void resetLock() { handler.removeCallbacks(autoLock); handler.postDelayed(autoLock, AUTO_LOCK_MS); }
+    // Nessun blocco automatico a tempo (0.10.0): l'operatore resta collegato finché preme "Blocca" o cambia operatore.
 
     String wantedScreen() {
         if (!engine.activated()) return "activation";
@@ -519,9 +516,9 @@ public class MainActivity extends Activity {
             out.add(new String[]{"richieste", n > 0 ? "Richieste (" + n + ")" : "Richieste"});
         }
         if (engine.can("cassa.incassa")) out.add(new String[]{"sospesi", "Sospesi"});
-        if (engine.can("clienti.view")) out.add(new String[]{"clienti", "Clienti"});
-        if (engine.can("agenda.view") || admin) out.add(new String[]{"staff", "Staff"});
-        if (admin) out.add(new String[]{"servizi", "Servizi"});
+        if (engine.can("clienti.view")) out.add(new String[]{"clienti", engine.label("customers", "Clienti")});
+        if (engine.can("agenda.view") || admin) out.add(new String[]{"staff", engine.label("staff", "Staff")});
+        if (admin) out.add(new String[]{"servizi", engine.label("services", "Servizi")});
         if (engine.can("magazzino")) out.add(new String[]{"magazzino", "Magazzino"});
         if (admin) out.add(new String[]{"fidelity", "Fidelity"});
         if (admin) out.add(new String[]{"promemoria", "Promemoria"});

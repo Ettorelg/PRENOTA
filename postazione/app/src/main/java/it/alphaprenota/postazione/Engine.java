@@ -293,6 +293,12 @@ public final class Engine {
     // ------------------------------------------------------------ v5: profilo attività, moduli, immagini
     public synchronized int apiVersion() { return snapshot == null ? 0 : snapshot.optInt("apiVersion", 1); }
     public synchronized JSONObject profile() { return snapshot == null ? null : snapshot.optJSONObject("profile"); }
+    /** Vocabolario della categoria (v7): etichetta per chiave, oppure il predefinito se manca. */
+    public synchronized String label(String key, String def) {
+        JSONObject l = snapshot == null ? null : snapshot.optJSONObject("labels");
+        String v = l == null || l.isNull(key) ? "" : l.optString(key, "").trim();
+        return v.isEmpty() ? def : v;
+    }
     public synchronized JSONObject modules() { return snapshot == null ? null : snapshot.optJSONObject("modules"); }
 
     /** Carica un'immagine JPEG del profilo (solo amministratori). Ritorna la chiave nel bucket. */

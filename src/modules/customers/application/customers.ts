@@ -33,6 +33,8 @@ export async function mergeDuplicateCustomers(actor: ActorContext, input: { cust
     const duplicateIds = duplicates.map(row => row.id);
     await tx.update(appointments).set({ customerRelationId: customerId, updatedAt: new Date() }).where(and(eq(appointments.businessId, businessId), inArray(appointments.customerRelationId, duplicateIds)));
     await tx.update(fidelityRedemptions).set({ customerRelationId: customerId }).where(and(eq(fidelityRedemptions.businessId, businessId), inArray(fidelityRedemptions.customerRelationId, duplicateIds)));
+    // Consensi firmati: immutabili, si sposta solo il cliente (consentito dal trigger).
+    if ((await tx.execute(sql`select to_regclass('consent_records') is not null as ok`)).rows[0]?.ok) for (const id of duplicateIds) await tx.execute(sql`update consent_records set customer_relation_id=${customerId} where business_id=${businessId} and customer_relation_id=${id}`);
     const cards = await tx.select().from(fidelityCards).where(and(eq(fidelityCards.businessId, businessId), inArray(fidelityCards.customerRelationId, [customerId, ...duplicateIds])));
     const points = cards.reduce((sum, card) => sum + card.points, 0);
     const existingTargetCard = cards.find(card => card.customerRelationId === customerId);

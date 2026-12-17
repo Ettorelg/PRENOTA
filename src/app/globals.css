@@ -710,3 +710,13 @@ body:has(.agenda-shell) > .site-footer { display:none; }
 /* Dispositivi e postazioni */
 .checkbox-label { display: inline-flex; align-items: center; gap: 6px; font-weight: 500; font-size: 14px; margin-right: 14px; }
 .checkbox-label input[type="checkbox"] { width: 18px; height: 18px; min-height: 0; margin: 0; padding: 0; flex: none; }
+/* Categorie attività (onboarding e impostazioni) */
+.category-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(190px, 1fr)); gap: 12px; }
+.category-card { display: grid; gap: 4px; padding: 14px; border: 2px solid var(--line, #e6ddd6); border-radius: 14px; background: #fff; color: inherit; text-decoration: none; }
+.category-card.selected { box-shadow: 0 0 0 3px rgba(0,0,0,.06); }
+.category-emoji { font-size: 28px; }
+.wizard-steps { display: flex; flex-wrap: wrap; gap: 8px; list-style: none; padding: 0; margin: 0 0 16px; }
+.wizard-steps li { padding: 4px 10px; border-radius: 999px; background: #f1ebe6; font-size: 13px; }
+.wizard-steps li.current { background: #6f5145; color: #fff; }
+.consent-signature { max-width: 320px; border: 1px solid #ddd; border-radius: 8px; background: #fff; }
+.compact-form textarea { font-family: inherit; }

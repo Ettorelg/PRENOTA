@@ -57,7 +57,7 @@ describe.skipIf(!run)("operazioni postazione v6 (DB)", () => {
     expect(Number(a!.duration_minutes)).toBe(ctx.main.duration + ctx.extra.duration);
     expect((new Date(String(a!.ends_at)).getTime() - new Date(String(a!.starts_at)).getTime()) / 60000).toBe(ctx.main.duration + ctx.extra.duration);
     const snap = await ctx.snapshot(ctx.device.businessId);
-    expect(snap.apiVersion).toBe(6);
+    expect(snap.apiVersion).toBeGreaterThanOrEqual(6);
   });
 
   it("se un servizio aggiuntivo fallisce non viene creato nulla", async () => {

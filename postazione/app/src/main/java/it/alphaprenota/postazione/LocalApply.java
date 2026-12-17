@@ -466,6 +466,10 @@ public final class LocalApply {
                 if (b != null) b.put("name", d.optString("name")).put("address", p.opt("address")).put("phone", p.opt("phone"));
                 break;
             }
+            case "consent.sign": {
+                if (d.has("appointmentId")) { JSONObject a = appt(snap, d); if (a != null) a.put("consentSigned", true); }
+                break;
+            }
             default:
                 break; // customer.merge, series.create, fiscal.receipt, reschedule.propose, promotion.send: nessuna anteprima locale
         }

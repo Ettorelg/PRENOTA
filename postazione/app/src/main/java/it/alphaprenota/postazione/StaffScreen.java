@@ -30,7 +30,7 @@ final class StaffScreen {
             if (box.findFocus() instanceof EditText) return;
             box.removeAllViews();
             LinearLayout head = hbox(m);
-            TextView title = text(m, "Staff", 20, TEXT, true);
+            TextView title = text(m, m.engine.label("staff", "Staff"), 20, TEXT, true);
             head.addView(title, weight(1));
             if (e.isAdmin()) {
                 Button add = primary(m, "+ Collaboratore");

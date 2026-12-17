@@ -28,7 +28,7 @@ final class ServicesScreen {
             if (box.findFocus() instanceof EditText) return;
             box.removeAllViews();
             LinearLayout head = hbox(m);
-            head.addView(text(m, "Servizi", 20, TEXT, true), weight(1));
+            head.addView(text(m, m.engine.label("services", "Servizi"), 20, TEXT, true), weight(1));
             Button cat = secondary(m, "+ Categoria");
             cat.setOnClickListener(v -> newCategory(m));
             Button add = primary(m, "+ Servizio");
