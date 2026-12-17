@@ -47,7 +47,7 @@ export async function AppNav({ businessName, role, agendaAccess = false, staffAc
         { href: "/app/dispositivi", icon: "▣", label: "Postazioni" },
         { href: "/app/dispositivi#registratore", icon: "⎙", label: "Registratore fiscale" },
       ] },
-      { title: "Account", items: [{ href: "/app/settings", icon: "⚙", label: "Account e funzioni" }] },
+      { title: "Account", items: [{ href: "/app/settings/promemoria", icon: "⏰", label: "Promemoria clienti" }, { href: "/app/settings", icon: "⚙", label: "Account e funzioni" }] },
     ];
 
   if (staffOnly) return <AppNavLinks groups={[]} businessName={businessName} roleLabel="App Staff" tabs={STAFF_TABS}/>;

@@ -1,4 +1,4 @@
-import { and, desc, eq } from "drizzle-orm";
+import { and, desc, eq, sql } from "drizzle-orm";
 import Link from "next/link";
 import { notFound } from "next/navigation";
 import { db } from "@/db/client";
@@ -7,6 +7,7 @@ import { ACTION_LABEL, dayLabel, dayOf, requireStaffApp, scopeCondition, STATUS_
 import type { AppointmentStatus } from "@/modules/appointments/domain/status";
 import { availableStaffActions } from "@/modules/staff/domain/permissions";
 import { AppNav } from "../../../app-nav";
+import { ensureReminderSchema } from "@/lib/reminders/schema";
 import { NoteForm, StatusActions } from "./work-forms";
 
 export default async function WorkAppointmentPage({ params }: { params: Promise<{ id: string }> }) {
@@ -21,6 +22,8 @@ export default async function WorkAppointmentPage({ params }: { params: Promise<
     .where(and(eq(appointments.id, id), eq(appointments.businessId, app.context.businessId), scopeCondition(app))).limit(1);
   if (!row) notFound();
   const events = await db.select({ type: appointmentEvents.type, toStatus: appointmentEvents.toStatus, note: appointmentEvents.note, createdAt: appointmentEvents.createdAt }).from(appointmentEvents).where(eq(appointmentEvents.appointmentId, row.id)).orderBy(desc(appointmentEvents.createdAt)).limit(12);
+  await ensureReminderSchema();
+  const reminders = (await db.execute(sql`select kind, channel, status, coalesce(sent_at, created_at) as at from reminder_log where appointment_id = ${row.id} and appointment_starts_at = ${row.startsAt.toISOString()} order by created_at`)).rows as Array<{ kind: string; channel: string; status: string; at: Date | string }>;
   const actions = availableStaffActions(app.actor, { staffId: row.staffId, status: row.status as AppointmentStatus }).map(status => ({ status, label: ACTION_LABEL[status] }));
   return <main className="dashboard-shell work-shell"><AppNav businessName={app.context.businessName} role={app.context.role} agendaAccess/>
     <p style={{ margin: "0 0 8px" }}><Link href="/app/lavoro">← Torna a oggi</Link></p>
@@ -33,6 +36,7 @@ export default async function WorkAppointmentPage({ params }: { params: Promise<
       {actions.length ? <section className="dash-card"><h2>Aggiorna</h2><p>L’incasso resta alla postazione.</p><StatusActions id={row.id} actions={actions}/></section> : null}
       <section className="dash-card"><h2>Note</h2>{row.notes ? <p className="work-notes">{row.notes}</p> : <p className="muted">Nessuna nota.</p>}{row.customerNotes ? <p className="muted work-notes">Scheda cliente: {row.customerNotes}</p> : null}{actions.length || row.status === "COMPLETED" ? <NoteForm id={row.id}/> : null}</section>
       <section className="dash-card"><h2>Cliente</h2><p><Link href={`/app/lavoro/clienti/${row.customerId}`}>Storico di {row.customerName} →</Link></p></section>
+      {reminders.length ? <section className="dash-card"><h2>Promemoria</h2><ul className="dash-list">{reminders.map((item, index) => <li key={index}><span>{({ EMAIL: "Email", PUSH: "Notifica app", WHATSAPP: "WhatsApp", SMS: "SMS" } as Record<string, string>)[item.channel] ?? item.channel}{item.kind === "SHORT" ? " (breve)" : ""}<small>{({ SENT: "Inviato", FAILED: "Non riuscito", ERROR: "Esito incerto", SENDING: "In invio" } as Record<string, string>)[item.status] ?? item.status}</small></span><em>{new Date(item.at).toLocaleString("it-IT", { dateStyle: "short", timeStyle: "short", timeZone: tz })}</em></li>)}</ul></section> : null}
       {events.length ? <section className="dash-card"><h2>Storico</h2><ul className="dash-list">{events.map((event, index) => <li key={index}><span>{event.type === "NOTE_ADDED" ? "Nota" : event.toStatus ? STATUS_LABEL[event.toStatus] ?? event.toStatus : event.type}<small>{event.note}</small></span><em>{event.createdAt.toLocaleString("it-IT", { dateStyle: "short", timeStyle: "short", timeZone: tz })}</em></li>)}</ul></section> : null}
     </div>
   </main>;
