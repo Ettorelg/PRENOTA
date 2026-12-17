@@ -8,6 +8,9 @@ import { ensureInventorySchema } from "@/lib/ensure-inventory-schema";
 import { ensurePaymentSchema } from "@/lib/ensure-payment-schema";
 import { ensureRescheduleSchema } from "@/lib/ensure-reschedule-schema";
 import { ensureServicePricingSchema } from "@/lib/ensure-service-pricing-schema";
+import { ensureReminderSchema } from "@/lib/reminders/schema";
+import { saveReminderSettings } from "@/lib/reminders/settings";
+import { addAppointmentNote } from "@/modules/appointments/application/staff-app";
 import { bookAppointment } from "@/modules/appointments/application/booking";
 import { addAdditionalService, addCustomProductToAppointment, addInventoryProductToAppointment, changeAppointmentService, removeAdditionalService, removeProductFromAppointment, updateAppointmentPrice } from "@/modules/appointments/application/edit";
 import { approveCustomerReschedule, cancelServiceOccurrence, createServiceOccurrences, moveAppointment, proposeAppointmentReschedule, rejectCustomerReschedule, removeWaitlistEntry } from "@/modules/appointments/application/reschedule";
@@ -188,6 +191,20 @@ const HANDLERS: Record<string, Handler> = {
     const result = await sendPromotionToAllCustomers(actor, { promotionId: z.object({ promotionId: uuid }).parse(op.data).promotionId, businessName: info.name, timezone: info.timezone }, options);
     return { broadcastId: result.broadcastId, recipients: result.recipients };
   } },
+  // ---- v4: note, promemoria clienti ----
+  "appointment.note": { permission: "agenda.edit", run: async ({ actor, op, options }) => addAppointmentNote(actor, z.object({ appointmentId: uuid, note: z.string().max(500) }).parse(op.data), options) },
+  "customer.reminders": { permission: "clienti.edit", run: async ({ tx, actor, op }) => {
+    const data = z.object({ customerId: uuid, optOut: z.boolean() }).parse(op.data);
+    const rows = await tx.execute(sql`update customer_relations set reminders_opt_out_at = case when ${data.optOut} then coalesce(reminders_opt_out_at, now()) else null end where id=${data.customerId} and business_id=${actor.businessId} returning id`);
+    if (!rows.rows.length) throw new DomainError("Cliente non trovato.");
+    return { optOut: data.optOut };
+  } },
+  "reminders.settings": { permission: ADMIN, run: async ({ actor, op }) => {
+    const data = z.object({ enabled: z.boolean(), mode: z.enum(["HOURS_BEFORE", "DAY_BEFORE_AT"]), hoursBefore: z.coerce.number().int().min(3).max(72), dayBeforeTime: z.string().regex(/^([01]\d|2[0-3]):[0-5]\d$/), shortEnabled: z.boolean(), shortHoursBefore: z.coerce.number().int().min(1).max(6),
+      channels: z.object({ EMAIL: z.boolean(), PUSH: z.boolean(), WHATSAPP: z.boolean() }) }).parse(op.data);
+    // Le impostazioni vivono fuori dalla transazione dell'operazione (stessa funzione della dashboard).
+    return saveReminderSettings(actor.businessId, { ...data, channels: { ...data.channels, SMS: false } });
+  } },
   // ---- v2: amministrazione (solo operatori admin) ----
   "category.create": { permission: ADMIN, run: async ({ actor, op, options }) => {
     const data = z.object({ categoryId: uuid.nullish(), name: z.string().trim().min(2).max(60) }).parse(op.data);
@@ -220,7 +237,7 @@ export const OPERATION_TYPES = Object.fromEntries(Object.entries(HANDLERS).map((
 
 let schemasReady: Promise<unknown> | undefined;
 function ensureSchemas() {
-  schemasReady ??= Promise.all([ensureStationSchema(), ensurePaymentSchema(), ensureFidelitySchema(), ensureAdditionalServicesSchema(), ensureInventorySchema(), ensureServicePricingSchema(), ensureRescheduleSchema()]).catch(error => { schemasReady = undefined; throw error; });
+  schemasReady ??= Promise.all([ensureStationSchema(), ensurePaymentSchema(), ensureFidelitySchema(), ensureAdditionalServicesSchema(), ensureInventorySchema(), ensureServicePricingSchema(), ensureRescheduleSchema(), ensureReminderSchema()]).catch(error => { schemasReady = undefined; throw error; });
   return schemasReady;
 }
 
