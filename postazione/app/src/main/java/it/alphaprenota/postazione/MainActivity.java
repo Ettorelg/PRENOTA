@@ -78,16 +78,18 @@ public class MainActivity extends Activity {
         getWindow().setStatusBarColor(BRAND);
         if (android.os.Build.VERSION.SDK_INT >= 28) {
             WindowManager.LayoutParams wl = getWindow().getAttributes();
-            wl.layoutInDisplayCutoutMode = WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_SHORT_EDGES;
+            wl.layoutInDisplayCutoutMode = (android.os.Build.VERSION.SDK_INT >= 30 ? WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_ALWAYS : WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_SHORT_EDGES);
             getWindow().setAttributes(wl);
         }
         root = new FrameLayout(this);
         root.setBackgroundColor(BG);
         // contenuti fuori dal notch: padding pari alle zone sicure del ritaglio (le barre di sistema sono nascoste)
+        // la finestra disegna fino ai bordi (anche sotto il notch): barra e sfondo a tutta larghezza,
+        // solo i contenuti interattivi rientrano della zona sicura del ritaglio
         root.setOnApplyWindowInsetsListener((v, in) -> {
             android.view.DisplayCutout c = in.getDisplayCutout();
-            if (c != null) v.setPadding(c.getSafeInsetLeft(), c.getSafeInsetTop(), c.getSafeInsetRight(), c.getSafeInsetBottom());
-            else v.setPadding(0, 0, 0, 0);
+            int[] n = c == null ? new int[4] : new int[]{c.getSafeInsetLeft(), c.getSafeInsetTop(), c.getSafeInsetRight(), c.getSafeInsetBottom()};
+            if (!java.util.Arrays.equals(n, cut)) { cut = n; applyCutout(); }
             return in;
         });
         setContentView(root);
@@ -97,6 +99,17 @@ public class MainActivity extends Activity {
     }
 
     @Override protected void onDestroy() { engine.removeListener(onChange); handler.removeCallbacksAndMessages(null); super.onDestroy(); }
+    int[] cut = new int[4];
+    View cutBar, cutBody;
+
+    /** Rientro dal notch: la barra marrone si estende sotto il ritaglio ma i suoi controlli no; il corpo rientra con sfondo uguale. */
+    void applyCutout() {
+        if (cutBar != null) cutBar.setPadding(barBase[0] + cut[0], barBase[1] + cut[1], barBase[2] + cut[2], barBase[3]);
+        if (cutBody != null) cutBody.setPadding(cut[0], 0, cut[2], cut[3]);
+        if (drawer != null) drawer.setPadding(cut[0], 0, 0, cut[3]);
+    }
+    int[] barBase = new int[4];
+
     /** Schermo intero "sticky immersive": barre di stato e navigazione nascoste, ricompaiono con uno swipe dal bordo. */
     @SuppressWarnings("deprecation")
     void immersive() {
@@ -147,10 +160,11 @@ public class MainActivity extends Activity {
         screen = wantedScreen();
         renderedOperator = operatorKey();
         root.removeAllViews();
-        refreshTab = null; syncChip = null;
+        refreshTab = null; syncChip = null; cutBar = null; cutBody = null;
         if (screen.equals("activation")) root.addView(activationView());
         else if (screen.equals("lock")) root.addView(lockView());
         else root.addView(mainView());
+        applyCutout();
     }
 
     void onEngineChanged() {
@@ -185,6 +199,7 @@ public class MainActivity extends Activity {
     // ================================================================ attivazione
     View activationView() {
         ScrollView sv = new ScrollView(this);
+        cutBody = sv;
         LinearLayout box = vbox(this);
         int pad = dp(this, 24);
         box.setPadding(pad, pad, pad, pad);
@@ -238,6 +253,7 @@ public class MainActivity extends Activity {
         body.setPadding(pad, pad, pad, pad);
         sv.addView(body);
         box.addView(sv, new LinearLayout.LayoutParams(-1, 0, 1));
+        cutBody = sv;
         body.addView(text(this, "Chi sta lavorando?", 24, TEXT, true));
         if (!engine.leaseValid()) {
             body.addView(text(this, engine.leaseError == null ? "Licenza non valida" : engine.leaseError, 16, DANGER, false));
@@ -268,19 +284,43 @@ public class MainActivity extends Activity {
         return box;
     }
 
+    /** Area utile della finestra in pixel (schermo intero, meno il ritaglio). */
+    int[] usable() {
+        android.util.DisplayMetrics dm = getResources().getDisplayMetrics();
+        return new int[]{dm.widthPixels - cut[0] - cut[2], dm.heightPixels - cut[1] - cut[3]};
+    }
+
+    /** Tastierino PIN: sta sempre nello schermo. Su schermi bassi (orizzontale) nome/punti a sinistra e tasti a destra. */
     void pinPad(JSONObject op) {
         if (!engine.leaseValid()) { alert("Licenza", engine.leaseError + "\n\nCollega la postazione a Internet per rinnovarla."); return; }
         Dialog d = track(new Dialog(this));
         d.requestWindowFeature(Window.FEATURE_NO_TITLE);
-        LinearLayout box = vbox(this);
+        int[] u = usable();
+        int availH = u[1] - dp(this, 24); // margini della finestra
+        boolean side = u[0] > u[1] || availH < dp(this, 560);
+        LinearLayout box = side ? hbox(this) : vbox(this);
         card(this, box);
-        box.setGravity(Gravity.CENTER_HORIZONTAL);
-        box.addView(text(this, op.optString("name"), 22, TEXT, true));
-        TextView dots = text(this, "", 32, BRAND, true);
+        int padV = dp(this, side ? 10 : 14);
+        box.setPadding(dp(this, 16), padV, dp(this, 16), padV);
+        box.setGravity(Gravity.CENTER);
+        LinearLayout info = vbox(this);
+        info.setGravity(Gravity.CENTER_HORIZONTAL);
+        TextView name = text(this, op.optString("name"), side ? 20 : 22, TEXT, true);
+        name.setGravity(Gravity.CENTER);
+        info.addView(name, lp(-1, -2));
+        TextView dots = text(this, "", side ? 26 : 32, BRAND, true);
+        dots.setTag("pin-dots");
         dots.setGravity(Gravity.CENTER);
+        dots.setSingleLine(true);
         TextView msg = text(this, "Inserisci il PIN", 15, MUTED, false);
-        box.addView(dots, lp(-1, dp(this, 56)));
-        box.addView(msg);
+        msg.setGravity(Gravity.CENTER);
+        info.addView(dots, lp(-1, dp(this, side ? 44 : 56)));
+        info.addView(msg, lp(-1, -2));
+        // tasti dimensionati sull'altezza disponibile: 4 righe + (in verticale) l'intestazione
+        int gapK = dp(this, side ? 3 : 4);
+        int header = side ? 0 : dp(this, 130);
+        int keyH = Math.max(dp(this, 40), Math.min(dp(this, 72), (availH - 2 * padV - header) / 4 - 2 * gapK));
+        int keyW = Math.min(dp(this, 96), Math.max(dp(this, 64), keyH * 5 / 4));
         StringBuilder pin = new StringBuilder();
         GridLayout g = new GridLayout(this);
         g.setColumnCount(3);
@@ -288,10 +328,13 @@ public class MainActivity extends Activity {
         Runnable show = () -> { StringBuilder s = new StringBuilder(); for (int i = 0; i < pin.length(); i++) s.append("● "); dots.setText(s.toString().trim()); };
         for (String k : keys) {
             Button b = k.equals("OK") ? primary(this, k) : secondary(this, k);
-            b.setTextSize(24);
+            b.setTag("pin-" + k);
+            b.setTextSize(keyH < dp(this, 56) ? 20 : 24);
+            b.setMinHeight(0); b.setMinimumHeight(0); b.setMinWidth(0); b.setMinimumWidth(0);
+            b.setPadding(0, 0, 0, 0);
             GridLayout.LayoutParams p = new GridLayout.LayoutParams();
-            p.width = dp(this, 88); p.height = dp(this, 72);
-            p.setMargins(dp(this, 5), dp(this, 5), dp(this, 5), dp(this, 5));
+            p.width = keyW; p.height = keyH;
+            p.setMargins(gapK, gapK, gapK, gapK);
             b.setOnClickListener(v -> {
                 if (k.equals("C")) { pin.setLength(0); show.run(); return; }
                 if (!k.equals("OK")) { if (pin.length() < 12) pin.append(k); show.run(); return; }
@@ -306,9 +349,42 @@ public class MainActivity extends Activity {
             });
             g.addView(b, p);
         }
-        box.addView(g);
-        d.setContentView(box);
+        if (side) {
+            box.addView(info, new LinearLayout.LayoutParams(dp(this, 200), -2));
+            box.addView(gap(this, 12));
+            box.addView(g);
+        } else {
+            box.addView(info, lp(-1, -2));
+            box.addView(g);
+        }
+        // ripiego: se comunque non entra, si scorre
+        ScrollView sv = new ScrollView(this);
+        sv.setFillViewport(false);
+        sv.addView(box);
+        d.setContentView(sv);
+        fitDialog(d);
         d.show();
+    }
+
+    /** Finestre di dialogo a schermo intero (niente barre di sistema), altezza limitata allo schermo. */
+    @SuppressWarnings("deprecation")
+    void fitDialog(Dialog d) { fitDialog(d, null); }
+
+    @SuppressWarnings("deprecation")
+    void fitDialog(Dialog d, Runnable onShow) {
+        Window w = d.getWindow();
+        if (w == null) return;
+        w.setFlags(WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE, WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE);
+        w.getDecorView().setSystemUiVisibility(getWindow().getDecorView().getSystemUiVisibility());
+        if (android.os.Build.VERSION.SDK_INT >= 28) w.getAttributes().layoutInDisplayCutoutMode = WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_SHORT_EDGES;
+        d.setOnShowListener(x -> {
+            if (onShow != null) onShow.run();
+            w.clearFlags(WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE);
+            if (android.os.Build.VERSION.SDK_INT >= 30) {
+                android.view.WindowInsetsController c = w.getInsetsController();
+                if (c != null) { c.hide(android.view.WindowInsets.Type.systemBars()); c.setSystemBarsBehavior(android.view.WindowInsetsController.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE); }
+            }
+        });
     }
 
     // ================================================================ area di lavoro
@@ -320,6 +396,8 @@ public class MainActivity extends Activity {
         bar.setBackgroundColor(BRAND);
         bar.setPadding(dp(this, menu ? 2 : 12), dp(this, 2), dp(this, 6), dp(this, 2));
         bar.setMinimumHeight(dp(this, 36));
+        barBase = new int[]{bar.getPaddingLeft(), bar.getPaddingTop(), bar.getPaddingRight(), bar.getPaddingBottom()};
+        cutBar = bar;
         if (menu) {
             TextView burger = text(this, "\u2630", 20, WHITE, true);
             burger.setTag("menu-button");
@@ -437,6 +515,7 @@ public class MainActivity extends Activity {
         content = new FrameLayout(this);
         body.addView(content, new LinearLayout.LayoutParams(0, -1, 1));
         box.addView(body, new LinearLayout.LayoutParams(-1, 0, 1));
+        cutBody = body;
         frame.addView(box, new FrameLayout.LayoutParams(-1, -1));
         if (railPinned) { drawer = null; scrim = null; }
         else {
@@ -873,7 +952,7 @@ public class MainActivity extends Activity {
         Window w = d.getWindow();
         if (w != null) {
             w.setBackgroundDrawable(new android.graphics.drawable.ColorDrawable(0));
-            d.setOnShowListener(x -> w.setLayout(Math.min(dp(this, 640), getResources().getDisplayMetrics().widthPixels), WindowManager.LayoutParams.WRAP_CONTENT));
+            fitDialog(d, () -> w.setLayout(Math.min(dp(this, 640), getResources().getDisplayMetrics().widthPixels), WindowManager.LayoutParams.WRAP_CONTENT));
         }
         return d;
     }

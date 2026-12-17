@@ -23,7 +23,7 @@ import static org.junit.Assert.*;
 @GraphicsMode(GraphicsMode.Mode.NATIVE)
 public class PortraitPhoneTest extends UiSmokeTest {
 
-    String prefix() { return m.getResources().getConfiguration().orientation == android.content.res.Configuration.ORIENTATION_LANDSCAPE ? "landscape-" : "portrait-"; }
+    String prefix() { return m.getResources().getConfiguration().orientation == android.content.res.Configuration.ORIENTATION_LANDSCAPE ? "landscape-" + m.getResources().getConfiguration().screenWidthDp + "dp-" : "portrait-"; }
 
     View find(String tag) { return m.getWindow().getDecorView().findViewWithTag(tag); }
 
