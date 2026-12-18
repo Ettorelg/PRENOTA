@@ -1,6 +1,7 @@
 "use client";
 
-import { useMemo, useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
+import { useFormStatus } from "react-dom";
 import { authClient } from "@/lib/auth-client";
 import { calculateBookingPriceCents } from "@/modules/fidelity/domain/booking-price";
 import { amountDue, type PaymentChoice, type PaymentRule } from "@/lib/online-payments/fees";
@@ -10,6 +11,18 @@ type Slot = { staffId: string; localStart: string; label: string; operatorsLabel
 
 const inputStyle = { minHeight: 46, padding: "10px 12px", border: "1px solid #d8cec8", borderRadius: 11, width: "100%" };
 const euro = (value: number) => new Intl.NumberFormat("it-IT", { style: "currency", currency: "EUR" }).format(value);
+
+/**
+ * Pulsante di conferma: disabilitato finché il modulo non è pronto (idratato, chiave anti-doppione generata)
+ * e durante l'invio, con spinner. L'invio con pagamento online crea la sessione Stripe prima del redirect e
+ * può richiedere qualche secondo: senza riscontro il primo clic sembrava "non fare nulla".
+ */
+function ConfirmButton({ label, ready }: { label: string; ready: boolean }) {
+  const { pending } = useFormStatus();
+  return <button className="primary-button booking-submit-button" type="submit" disabled={!ready || pending} aria-busy={pending} data-testid="booking-submit">
+    {pending ? <><span className="booking-spinner" aria-hidden="true"/> Attendi…</> : label}
+  </button>;
+}
 
 function rewardLabel(reward: Reward) {
   if (reward.type === "FREE_SERVICE") return `${reward.points} punti · servizio omaggio`;
@@ -44,6 +57,12 @@ export function BookingDetailsForm({ action, slug, serviceId, slots, name, email
   const [rewardId, setRewardId] = useState("");
   const [petChoice, setPetChoice] = useState(pet?.selectedId ?? pet?.pets.find(p => p.size === pet.size)?.id ?? "new");
   const ref = useRef<HTMLFormElement>(null);
+  // Generata solo sul client e stabile tra i render: prima era crypto.randomUUID() nel render, quindi diversa
+  // tra server e client (mismatch di idratazione) e rigenerata a ogni cambio di stato.
+  const [idempotencyKey, setIdempotencyKey] = useState("");
+  // eslint-disable-next-line react-hooks/set-state-in-effect -- chiave generata una sola volta dopo l'idratazione
+  useEffect(() => { setIdempotencyKey(crypto.randomUUID()); }, []);
+  const submittedRef = useRef(false);
   const logged = Boolean(email);
   const canAuto = logged && phone.trim().length >= 6;
   const accountName = name.trim() || email.split("@")[0] || "Cliente";
@@ -58,11 +77,11 @@ export function BookingDetailsForm({ action, slug, serviceId, slots, name, email
     await authClient.signIn.social({ provider: "google", callbackURL: window.location.href });
   }
 
-  return <form ref={ref} action={action} className="public-booking-form">
+  return <form ref={ref} action={async (formData) => { if (submittedRef.current) return; submittedRef.current = true; try { await action(formData); } finally { submittedRef.current = false; } }} className="public-booking-form">
     <input type="hidden" name="slug" value={slug}/>
     <input type="hidden" name="serviceId" value={serviceId}/>
     <input type="hidden" name="additionalServiceIds" value={additionalServiceIds.join(",")}/>
-    <input type="hidden" name="idempotencyKey" value={crypto.randomUUID()}/>
+    <input type="hidden" name="idempotencyKey" value={idempotencyKey}/>
     {canAuto ? <><input type="hidden" name="customerName" value={accountName}/><input type="hidden" name="email" value={email}/><input type="hidden" name="phone" value={phone}/></> : null}
 
     <div className="booking-times-column">
@@ -105,7 +124,7 @@ export function BookingDetailsForm({ action, slug, serviceId, slots, name, email
       {selected && additionalServiceIds.length ? <p className="muted">{additionalServiceIds.length} servizi aggiuntivi · {additionalDuration ? `+${additionalDuration} minuti` : "nessun tempo aggiuntivo"}</p> : null}
 
       {selected && !guest ? <section className="booking-confirm-actions">
-        {canAuto ? <><p className="muted">Prenoti come <strong>{accountName}</strong>.</p><button className="primary-button">{confirmLabel}</button></> : <>
+        {canAuto ? <><p className="muted">Prenoti come <strong>{accountName}</strong>.</p><ConfirmButton label={confirmLabel} ready={Boolean(idempotencyKey)}/></> : <>
           <button type="button" className="primary-button" onClick={() => setGuest(true)}>{logged ? "Inserisci telefono e conferma" : "Prenota come ospite"}</button>
           {!logged ? <button type="button" className="ghost-button" onClick={google}>Accedi con Google</button> : null}
         </>}
@@ -116,7 +135,7 @@ export function BookingDetailsForm({ action, slug, serviceId, slots, name, email
         <input style={inputStyle} name="customerName" defaultValue={logged ? accountName : ""} placeholder="Nome e cognome" required readOnly={logged}/>
         <input style={inputStyle} name="email" type="email" defaultValue={email} placeholder="Email" required readOnly={logged}/>
         <input style={inputStyle} name="phone" type="tel" defaultValue={phone} placeholder="Telefono" required/>
-        <button className="primary-button">{confirmLabel}</button>
+        <ConfirmButton label={confirmLabel} ready={Boolean(idempotencyKey)}/>
         {!logged ? <button type="button" className="ghost-button" onClick={google}>Accedi con Google e conferma</button> : null}
       </section> : null}
     </aside>

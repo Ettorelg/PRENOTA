@@ -27,6 +27,8 @@ Costante: `PAYMENT_HOLD_MINUTES` in `src/lib/online-payments/fees.ts`.
 - Annullamento dal cliente (area clienti / link) o dal salone (dashboard, app staff, postazione): rimborso automatico secondo la politica del salone. Errori Stripe non bloccano l'annullamento: restano in `online_refund_error` e il titolare può rimborsare a mano.
 - Rimborso manuale: scheda appuntamento (`/app/lavoro/appuntamenti/<id>`), solo titolare, importo libero fino al pagato online residuo.
 - Rimborsi fatti dalla dashboard Stripe vengono registrati dal webhook `charge.refunded`.
+- Sui rimborsi Stripe non restituisce la propria commissione (circa 1,5% + 0,25 €): resta a carico del salone. La commissione Alpha viene invece restituita.
+- Prima di confermare l'annullamento il cliente vede l'importo che verrà rimborsato (o trattenuto), calcolato con la stessa funzione del rimborso reale (`policyRefundCents`, vedi `cancel-preview.ts`).
 - In ogni caso Alpha restituisce la propria commissione **in proporzione** (`application_fees` refund con l'importo mancante rispetto al già restituito e chiave di idempotenza), come `record_refund` di AlphaMenu.
 
 ## In cassa (postazione 0.12.0, API v9)

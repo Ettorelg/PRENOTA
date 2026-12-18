@@ -5,6 +5,9 @@ import { ensureRescheduleSchema } from "@/lib/ensure-reschedule-schema";
 import { assertBusinessActive } from "@/lib/licence";
 import { notifyBusinessTeam } from "@/lib/push-notifications";
 import { refundAfterCancellation } from "@/lib/online-payments/payments";
+import { cancellationPreview } from "@/lib/online-payments/cancel-preview";
+import { connectConfigured, loadOnlinePaymentSettings } from "@/lib/online-payments/settings";
+import { ensureOnlinePaymentSchema } from "@/lib/online-payments/schema";
 
 const when = (date: Date, timeZone: string) => date.toLocaleString("it-IT", { dateStyle: "short", timeStyle: "short", timeZone });
 
@@ -71,4 +74,23 @@ export async function cancelAppointmentAsCustomer(id: string, opts: { userId?: s
   await refundAfterCancellation(id);
   await notifyBusinessTeam({ businessId: cancelled.businessId, staffId: cancelled.staffId, title: "Prenotazione annullata", body: `${cancelled.customerName} · ${cancelled.serviceName} · ${when(cancelled.startsAt, cancelled.timezone)}`, url: `/app/lavoro/appuntamenti/${cancelled.id}` }).catch(error => console.error("Team push failed", error));
   return cancelled;
+}
+
+/** Anteprima (lato server) dell'esito economico dell'annullamento, con la stessa regola del rimborso reale. */
+export async function loadCancellationPreview(id: string) {
+  await ensureOnlinePaymentSchema();
+  const [row] = (await db.execute(sql`select business_id, starts_at, online_payment_status, online_payment_kind, online_paid_cents, online_refunded_cents from appointments where id=${id}`)).rows as Record<string, unknown>[];
+  if (!row) return null;
+  const enabled = connectConfigured();
+  const settings = enabled && row.online_payment_status ? await loadOnlinePaymentSettings(String(row.business_id)) : null;
+  return cancellationPreview({
+    onlineStatus: (row.online_payment_status as string | null) ?? null,
+    kind: (row.online_payment_kind as string | null) ?? null,
+    paidCents: Number(row.online_paid_cents ?? 0),
+    refundedCents: Number(row.online_refunded_cents ?? 0),
+    startsAt: new Date(row.starts_at as string),
+    now: new Date(),
+    refundHours: settings?.refundHours ?? 24,
+    paymentsEnabled: enabled,
+  });
 }

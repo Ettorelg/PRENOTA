@@ -9,6 +9,7 @@ import { appointmentRescheduleRequests, appointments, businesses, businessMember
 import { auth } from "@/lib/auth";
 import { ensureRescheduleSchema } from "@/lib/ensure-reschedule-schema";
 import { cancelCustomerAppointment } from "./actions";
+import { loadCancellationPreview } from "@/lib/customer-cancel";
 import { SalonLinkOpener } from "./salon-link-opener";
 
 const labels: Record<string, string> = {
@@ -32,7 +33,8 @@ function googleCalendarUrl(booking: { serviceName: string; businessName: string;
   return `https://calendar.google.com/calendar/render?${query}`;
 }
 
-export default async function CustomerAccountPage() {
+export default async function CustomerAccountPage({ searchParams }: { searchParams: Promise<{ annulla?: string }> }) {
+  const { annulla } = await searchParams;
   const session = await auth.api.getSession({ headers: await headers() });
   if (!session) redirect("/account/login");
   await ensureRescheduleSchema();
@@ -94,6 +96,7 @@ export default async function CustomerAccountPage() {
 
   const now = new Date();
   const pendingBookings = bookings.filter((booking) => !concludedStatuses.has(booking.status));
+  const cancelPreview = annulla && pendingBookings.some((booking) => booking.id === annulla) ? await loadCancellationPreview(annulla) : null;
   const concludedBookings = bookings.filter((booking) => concludedStatuses.has(booking.status));
   const pendingByCategory = Object.entries(pendingBookings.reduce<Record<string, typeof bookings>>((map, booking) => {
     const key = booking.categoryName ?? "Altri servizi";
@@ -146,8 +149,13 @@ export default async function CustomerAccountPage() {
               <div className="customer-booking-actions">
                 {booking.startsAt > now ? <a className="ghost-button link-button" href={googleCalendarUrl(booking)} target="_blank" rel="noreferrer">Aggiungi al calendario</a> : null}
                 {pendingChangeIds.has(booking.id) ? <span className="status-pill">Modifica in attesa di approvazione</span> : null}
-                {cancellable ? <><Link className="ghost-button link-button" href={`/account/appointments/${booking.id}`}>{pendingChangeIds.has(booking.id) ? "Cambia proposta" : "Modifica"}</Link><form action={cancelCustomerAppointment}><input type="hidden" name="id" value={booking.id} /><button className="danger-button">Annulla</button></form></> : null}
+                {cancellable ? <><Link className="ghost-button link-button" href={`/account/appointments/${booking.id}`}>{pendingChangeIds.has(booking.id) ? "Cambia proposta" : "Modifica"}</Link>{annulla === booking.id ? null : <Link className="danger-button link-button" href={`/account?annulla=${booking.id}#annulla-${booking.id}`} scroll={false}>Annulla</Link>}</> : null}
               </div>
+              {cancellable && annulla === booking.id && cancelPreview ? <div className="customer-cancel-confirm" id={`annulla-${booking.id}`} data-testid="cancel-confirm">
+                <p><strong>Confermi l’annullamento?</strong></p>
+                <p>{cancelPreview.message}</p>
+                <div className="button-row"><form action={cancelCustomerAppointment}><input type="hidden" name="id" value={booking.id} /><button className="danger-button">Sì, annulla</button></form><Link className="ghost-button link-button" href="/account" scroll={false}>No, mantieni</Link></div>
+              </div> : null}
             </article>;
           })}
         </section>)}</div> : <div className="empty-state">Non ci sono prenotazioni in sospeso.</div>}

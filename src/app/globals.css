@@ -733,3 +733,9 @@ body:has(.agenda-shell) > .site-footer { display:none; }
 .boarding-request form{display:grid;gap:10px;max-width:560px}
 .agenda-online-badge { grid-column: 1 / -1; width: max-content; max-width: 100%; padding: 4px 7px; border-radius: 8px; background: #e3f4e8; color: #1d5b32 !important; font-weight: 800; }
 .agenda-online-badge.pending { background: #eef0ff; color: #3a3f8f !important; }
+.booking-submit-button { display: inline-flex; align-items: center; justify-content: center; gap: 8px; }
+.booking-submit-button:disabled { opacity: .7; cursor: progress; }
+.booking-spinner { width: 16px; height: 16px; border: 2px solid currentColor; border-right-color: transparent; border-radius: 50%; animation: booking-spin .7s linear infinite; }
+@keyframes booking-spin { to { transform: rotate(360deg); } }
+.customer-cancel-confirm { grid-column: 1 / -1; margin-top: 10px; padding: 12px 14px; border: 1px solid #e3b9b0; border-radius: 12px; background: #fff6f4; }
+.customer-cancel-confirm p { margin: 0 0 8px; }

@@ -6,6 +6,7 @@ import { verifyReminderToken } from "@/lib/reminders/links";
 import { formatWhen } from "@/lib/reminders/message";
 import { ensureReminderSchema } from "@/lib/reminders/schema";
 import { reminderAction } from "./actions";
+import { loadCancellationPreview } from "@/lib/customer-cancel";
 
 export const dynamic = "force-dynamic";
 export const metadata = { robots: { index: false } };
@@ -30,6 +31,7 @@ export default async function ReminderPage({ params, searchParams }: { params: P
     .from(appointments).innerJoin(businesses, eq(businesses.id, appointments.businessId)).innerJoin(staffMembers, eq(staffMembers.id, appointments.staffId)).where(eq(appointments.id, id)).limit(1);
   if (!row) return <main className="customer-shell"><section className="panel"><h1>Appuntamento non trovato</h1></section></main>;
   const open = ["BOOKED", "CONFIRMED"].includes(row.status) && row.startsAt > new Date();
+  const preview = open && azione === "annulla" ? await loadCancellationPreview(id) : null;
   const result = esito ? RESULTS[esito] : undefined;
   const plainToken = decodeURIComponent(token);
   const button = (action: string, label: string, className: string) => <form action={reminderAction}><input type="hidden" name="token" value={plainToken}/><input type="hidden" name="action" value={action}/><button className={className}>{label}</button></form>;
@@ -43,9 +45,13 @@ export default async function ReminderPage({ params, searchParams }: { params: P
     {open ? <div className="button-row" style={{ flexWrap: "wrap" }}>
       {row.status === "BOOKED" ? button("conferma", "Confermo, ci sarò", azione === "annulla" ? "ghost-button" : "primary-button") : null}
       <Link className="ghost-button link-button" href={`/promemoria/${encodeURIComponent(plainToken)}/sposta`}>Chiedi di spostarlo</Link>
-      {button("annulla", "Annulla appuntamento", azione === "annulla" ? "danger-button" : "ghost-button")}
+      {azione === "annulla" ? null : <Link className="ghost-button link-button" href={`/promemoria/${encodeURIComponent(plainToken)}?azione=annulla`}>Annulla appuntamento</Link>}
     </div> : null}
-    {azione === "annulla" && open ? <p className="muted">Premi “Annulla appuntamento” per confermare l’annullamento.</p> : null}
+    {azione === "annulla" && open && preview ? <div className="customer-cancel-confirm" data-testid="cancel-confirm">
+      <p><strong>Confermi l’annullamento?</strong></p>
+      <p>{preview.message}</p>
+      <div className="button-row">{button("annulla", "Sì, annulla l’appuntamento", "danger-button")}<Link className="ghost-button link-button" href={`/promemoria/${encodeURIComponent(plainToken)}`}>No, mantieni</Link></div>
+    </div> : null}
     {row.phone ? <p className="muted">Per altre esigenze chiama {row.phone}.</p> : null}
     <hr/>
     {row.optedOut ? button("riattiva", "Riattiva i promemoria", "ghost-button") : button("disiscrivi", "Non voglio più ricevere promemoria", azione === "disiscrivi" ? "primary-button" : "ghost-button")}

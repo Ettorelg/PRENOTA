@@ -765,6 +765,14 @@ public class MainActivity extends Activity {
         view.setTag("agenda-view");
         view.setOnClickListener(v -> { agendaView = "day".equals(agendaView) ? "week" : "week".equals(agendaView) ? "month" : "day"; refreshTab.run(); });
         actions.addView(view);
+        Button cancelledToggle = compact(secondary(this, ""));
+        cancelledToggle.setTag("agenda-show-cancelled");
+        cancelledToggle.setOnClickListener(v -> {
+            getSharedPreferences(AgendaVisibility.PREF, MODE_PRIVATE).edit().putBoolean(AgendaVisibility.KEY_SHOW_CANCELLED, !showCancelled()).apply();
+            refreshTab.run();
+        });
+        actions.addView(gap(this, 6));
+        actions.addView(cancelledToggle);
         Button req = compact(secondary(this, "Richieste"));
         req.setOnClickListener(v -> RequestsScreen.show(this));
         actions.addView(gap(this, 6));
@@ -786,6 +794,7 @@ public class MainActivity extends Activity {
             int pend = engine.list("rescheduleRequests").length(), wait = engine.list("waitlist").length();
             req.setText("Richieste " + pend + " · Attesa " + wait);
             view.setText("day".equals(agendaView) ? "Giorno" : "week".equals(agendaView) ? "Settimana" : "Mese");
+            cancelledToggle.setText(showCancelled() ? "Nascondi annullati" : "Mostra annullati");
             View old = gridHolder.getChildCount() > 0 ? gridHolder.getChildAt(0) : null;
             if (old != null && old.getTag() instanceof Integer) { scroll[0] = (Integer) old.getTag(); }
             gridHolder.removeAllViews();
@@ -813,7 +822,7 @@ public class MainActivity extends Activity {
         sv.addView(box);
         for (int i = 0; i < 7; i++) {
             LocalDate d = monday.plusDays(i);
-            List<JSONObject> appts = engine.appointmentsOn(d);
+            List<JSONObject> appts = AgendaVisibility.forList(engine.appointmentsOn(d), showCancelled());
             appts.sort((x, y) -> x.optString("startsAt").compareTo(y.optString("startsAt")));
             TextView h = sectionTitle(box, capital(d.format(DateTimeFormatter.ofPattern("EEEE d MMMM", Locale.ITALY))) + " · " + appts.size());
             h.setOnClickListener(v -> { day = d; agendaView = "day"; refreshTab.run(); });
@@ -891,6 +900,8 @@ public class MainActivity extends Activity {
         return sv;
     }
 
+    boolean showCancelled() { return getSharedPreferences(AgendaVisibility.PREF, MODE_PRIVATE).getBoolean(AgendaVisibility.KEY_SHOW_CANCELLED, false); }
+
     static String capital(String s) { return s.isEmpty() ? s : Character.toUpperCase(s.charAt(0)) + s.substring(1); }
 
     /** Collaboratori in colonna: il membro dello staff collegato all'operatore per primo. */
@@ -903,7 +914,7 @@ public class MainActivity extends Activity {
 
     View agendaGrid(int[] scrollMemory) {
         List<JSONObject> staff = agendaStaff();
-        List<JSONObject> appts = engine.appointmentsOn(day);
+        List<JSONObject> appts = AgendaVisibility.forGrid(engine.appointmentsOn(day), showCancelled());
         java.time.ZoneId z = engine.zone();
         int startHour = 8, endHour = 20;
         for (JSONObject a : appts) {
@@ -1006,7 +1017,14 @@ public class MainActivity extends Activity {
             TextView t2 = text(this, a.optString("serviceName") + " · " + Labels.status(status), 13, MUTED, false);
             t2.setSingleLine(true);
             block.addView(t1); block.addView(t2);
-            if ("CANCELLED".equals(status)) t1.setPaintFlags(t1.getPaintFlags() | android.graphics.Paint.STRIKE_THRU_TEXT_FLAG);
+            if (AgendaVisibility.isCancelled(status)) {
+                // annullato: grigio, barrato, sotto gli attivi (disegnato prima) e senza riquadro colorato
+                t1.setPaintFlags(t1.getPaintFlags() | android.graphics.Paint.STRIKE_THRU_TEXT_FLAG);
+                t1.setTextColor(MUTED);
+                block.setBackground(round(0xFFF3F4F6, dp(this, 8), dp(this, 1), LINE));
+                block.setAlpha(0.6f);
+                block.setTag("agenda-cancelled");
+            }
             block.setOnClickListener(v -> appointmentSheet(a.optString("id")));
             FrameLayout.LayoutParams bp = new FrameLayout.LayoutParams(colW - dp(this, 6), h);
             bp.leftMargin = timeCol + idx * colW + dp(this, 3); bp.topMargin = top + 1;
