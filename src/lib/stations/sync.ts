@@ -160,7 +160,7 @@ export async function stationSnapshot(businessId: string) {
     petMode: petCategory ? { kind: petCategory.kind, requirePet: petCategory.kind === "GROOMING", defaultRecallWeeks: petCategory.recallWeeks } : null,
     serviceSizes: Object.entries(sizes).flatMap(([serviceId, list]) => list.map(v => ({ serviceId, size: v.size, durationMinutes: v.durationMinutes, price: v.price.toFixed(2) }))),
     boarding: petCategory?.kind === "BOARDING" ? { settings: boarding, stays } : null,
-    apiVersion: 9,
+    apiVersion: 10,
     fiscal: { model: f?.model ?? null, host: f?.host ?? null, port: f ? Number(f.port) : 80, vatCode: f?.vat_code ?? "1", verified: Boolean(f?.verified),
       // aggiunta compatibile (apiVersion 3): ultime 10 chiusure Z di tutte le postazioni
       closings: closings.map(c => ({ id: c.id, deviceId: c.device_id, outcome: c.outcome, zNumber: c.z_number == null ? null : Number(c.z_number), closingDate: c.closing_date, total: money(c.total), receiptsCount: Number(c.receipts_count), createdAt: iso(c.created_at) })) },

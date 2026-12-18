@@ -87,6 +87,7 @@ final class HomeScreen {
             Button agenda = quickButton(m, "Agenda", () -> { m.day = d; m.go("agenda"); });
             quick.addView(agenda);
             if (e.can("clienti.view")) quick.addView(quickButton(m, "Cerca cliente", () -> m.go("clienti")));
+            if (QuickSale.available(e) && e.inventory().optBoolean("enabled")) { Button sale = quickButton(m, "Vendi prodotti", () -> QuickSale.start(m)); sale.setTag("home-sale"); quick.addView(sale); }
             int req = e.list("rescheduleRequests").length(), wait = e.list("waitlist").length();
             if (req > 0 || wait > 0) {
                 Button b = quickButton(m, "Richieste " + req + (wide ? " · " : "\n") + "Attesa " + wait, () -> m.go("richieste"));

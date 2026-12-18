@@ -42,10 +42,11 @@ export default async function StatisticsPage({ searchParams }: { searchParams: P
     </section>
 
     <section className="management-grid">
-      <article className="panel"><h2>Incassato nel periodo · {money(Number(cash.collected.total))}</h2><p className="muted">Denaro ricevuto: servizi, vendite di pacchetti, gift card e prepagate, al netto degli storni.</p>
+      <article className="panel"><h2>Incassato nel periodo · {money(Number(cash.collected.total))}</h2><p className="muted">Denaro ricevuto: servizi, vendite di pacchetti, gift card, prepagate e prodotti al banco, al netto degli storni.</p>
         {cash.collected.byMethod.map((row) => <div className="statistics-line" key={row.method}><span>{methodLabel[row.method] ?? row.method}<small>{row.count} incassi</small></span><strong>{money(Number(row.amount))}</strong></div>)}
         <div className="statistics-line"><span>di cui vendite pacchetti</span><strong>{money(Number(cash.collected.packageSales.amount))}</strong></div>
         <div className="statistics-line"><span>di cui gift card / prepagate</span><strong>{money(Number(cash.collected.giftCardSales.amount) + Number(cash.collected.prepaidSales.amount))}</strong></div>
+        {Number(cash.collected.counterSales.amount) ? <div className="statistics-line"><span>di cui vendite al banco (prodotti)</span><strong>{money(Number(cash.collected.counterSales.amount))}</strong></div> : null}
         {Number(cash.collected.reversals) ? <div className="statistics-line"><span>Storni (già sottratti)</span><strong>−{money(Number(cash.collected.reversals))}</strong></div> : null}</article>
       <article className="panel"><h2>Consumo buoni · {money(Number(cash.voucherUsage.total))}</h2><p className="muted">Valore già incassato alla vendita e consumato nel periodo: non è nuovo incasso.</p>
         {cash.voucherUsage.byMethod.length ? cash.voucherUsage.byMethod.map((row) => <div className="statistics-line" key={row.method}><span>{methodLabel[row.method] ?? row.method}<small>{row.count} utilizzi</small></span><strong>{money(Number(row.amount))}</strong></div>) : <p className="muted">Nessun utilizzo di pacchetti o carte.</p>}</article>

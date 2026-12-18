@@ -515,7 +515,7 @@ public class MainActivity extends Activity {
             int n = engine.list("rescheduleRequests").length() + engine.list("waitlist").length();
             out.add(new String[]{"richieste", n > 0 ? "Richieste (" + n + ")" : "Richieste"});
         }
-        if (engine.can("cassa.incassa")) out.add(new String[]{"sospesi", "Sospesi"});
+        if (engine.can("cassa.incassa")) out.add(new String[]{"sospesi", "Cassa"});
         if (engine.can("clienti.view")) out.add(new String[]{"clienti", engine.label("customers", "Clienti")});
         if (engine.can("agenda.view") && Pets.boarding(engine)) out.add(new String[]{"pensione", "Pensione"});
         if (engine.can("agenda.view") || admin) out.add(new String[]{"staff", engine.label("staff", "Staff")});
@@ -1092,13 +1092,16 @@ public class MainActivity extends Activity {
         return r;
     }
 
-    Dialog sheet() {
+    Dialog sheet() { return sheet(640); }
+
+    /** Finestra a scheda larga al massimo {@code maxDp} (prenotazione e scelta prodotti: 900dp su tablet). */
+    Dialog sheet(int maxDp) {
         Dialog d = track(new Dialog(this));
         d.requestWindowFeature(Window.FEATURE_NO_TITLE);
         Window w = d.getWindow();
         if (w != null) {
             w.setBackgroundDrawable(new android.graphics.drawable.ColorDrawable(0));
-            fitDialog(d, () -> w.setLayout(Math.min(dp(this, 640), getResources().getDisplayMetrics().widthPixels), WindowManager.LayoutParams.WRAP_CONTENT));
+            fitDialog(d, () -> w.setLayout(Math.min(dp(this, maxDp), getResources().getDisplayMetrics().widthPixels), WindowManager.LayoutParams.WRAP_CONTENT));
         }
         return d;
     }
@@ -1109,185 +1112,8 @@ public class MainActivity extends Activity {
     }
 
     // ================================================================ nuovo appuntamento
-    void newAppointment(String staffId, LocalTime time) {
-        List<JSONObject> staff = engine.editableStaff(), services = engine.activeServices();
-        if (staff.isEmpty() || services.isEmpty()) { alert("Dati mancanti", "Servono almeno un collaboratore e un servizio attivi (configurali in dashboard)."); return; }
-        Dialog d = sheet();
-        LinearLayout box = vbox(this);
-        card(this, box);
-        box.addView(text(this, "Nuova prenotazione · " + day.format(DateTimeFormatter.ofPattern("EEEE d MMM", Locale.ITALY)), 22, TEXT, true));
-        // avanzamento: tre passi sempre visibili (Cliente → Servizi → Quando), con spunta quando completati
-        TextView progress = text(this, "", 15, MUTED, true);
-        progress.setTag("booking-progress");
-        progress.setPadding(0, dp(this, 4), 0, 0);
-        box.addView(progress);
-        Spinner staffSp = spinner(names(staff));
-        for (int i = 0; i < staff.size(); i++) if (staff.get(i).optString("id").equals(staffId)) staffSp.setSelection(i);
-        List<String> slots = new ArrayList<>();
-        for (int m = 6 * 60; m < 23 * 60; m += 15) slots.add(String.format(Locale.ROOT, "%02d:%02d", m / 60, m % 60));
-        Spinner timeSp = spinner(slots);
-        LocalTime t0 = time != null ? time : LocalTime.of(Math.max(6, Math.min(22, LocalTime.now(engine.zone()).getHour() + 1)), 0);
-        timeSp.setSelection(Math.max(0, Math.min(slots.size() - 1, (t0.getHour() * 60 + t0.getMinute() - 360) / 15)));
-        // Più servizi: il primo spuntato è il principale, gli altri sono aggiuntivi in sequenza (stessa logica della prenotazione online)
-        List<JSONObject> picked = new ArrayList<>();
-        TextView totalLabel = text(this, "Nessun servizio scelto", 17, BRAND, true);
-        totalLabel.setPadding(0, dp(this, 6), 0, 0);
-        final JSONObject[] chosen = {null};
-        CheckBox isNew = new CheckBox(this);
-        Runnable[] progressRef = {null};
-        totalLabel.setTag("services-total");
-        // v8: categorie animali, durata e prezzo seguono la taglia dell'animale scelto
-        final Pets.Picker petPicker = Pets.enabled(engine) && !Pets.boarding(engine) ? Pets.picker(this) : null;
-        Runnable refreshTotal = () -> {
-            int minutes = 0; BigDecimal price = BigDecimal.ZERO; StringBuilder names = new StringBuilder();
-            String size = petPicker == null ? null : petPicker.size();
-            for (int i = 0; i < picked.size(); i++) {
-                JSONObject orig = picked.get(i), sv = Pets.sized(engine, orig, size);
-                if (i == 0 || orig.optBoolean("addsDuration", true)) minutes += sv.optInt("durationMinutes", 30);
-                price = price.add(Money.of(sv.optString("price")));
-                names.append(i == 0 ? "" : " + ").append(orig.optString("name"));
-            }
-            if (progressRef[0] != null) progressRef[0].run();
-            totalLabel.setText(picked.isEmpty() ? "Nessun servizio scelto" : "Totale " + minutes + " min · " + Money.fmt(Money.str(price)) + (size == null ? "" : " · taglia " + Pets.sizeLabel(size).toLowerCase(Locale.ITALY)) + "\n" + names);
-        };
-        if (petPicker != null) petPicker.onChange = () -> { try { refreshTotal.run(); } catch (Exception ignored) {} };
-        LinearLayout svcBox = vbox(this);
-        svcBox.setBackground(round(WHITE, dp(this, 10), dp(this, 1), LINE));
-        svcBox.setPadding(dp(this, 10), dp(this, 4), dp(this, 10), dp(this, 6));
-        String lastCategory = null;
-        for (JSONObject sv : services) {
-            String cat = sv.isNull("category") || sv.optString("category").isEmpty() ? "Altri servizi" : sv.optString("category");
-            if (!cat.equals(lastCategory)) {
-                TextView h = text(this, cat.toUpperCase(Locale.ITALY), 13, MUTED, true);
-                h.setPadding(0, dp(this, 8), 0, dp(this, 2));
-                svcBox.addView(h);
-                lastCategory = cat;
-            }
-            CheckBox cb = new CheckBox(this);
-            cb.setText(sv.optString("name") + " · " + (petPicker != null && Pets.hasSizes(engine, sv.optString("id")) ? Pets.range(engine, sv) : sv.optInt("durationMinutes") + " min · " + Money.fmt(sv.optString("price"))));
-            cb.setTextSize(16);
-            cb.setMinHeight(dp(this, 52));
-            cb.setTag("svc-" + sv.optString("id"));
-            cb.setOnCheckedChangeListener((b, on) -> { if (on) { if (!picked.contains(sv)) picked.add(sv); } else picked.remove(sv); refreshTotal.run(); });
-            svcBox.addView(cb);
-        }
-        EditText search = input(this, "Cerca cliente (nome o telefono)", InputType.TYPE_CLASS_TEXT);
-        LinearLayout results = vbox(this);
-        box.addView(step(this, 1, "Cliente"));
-        box.addView(search, lpm(-1, -2, dp(this, 2)));
-        box.addView(results);
-        TextView chosenLabel = text(this, "", 18, OK, true);
-        box.addView(chosenLabel);
-        LinearLayout alertBox = vbox(this);
-        box.addView(alertBox);
-        isNew.setText("Nuovo cliente"); isNew.setTag("booking-new-customer"); isNew.setTextSize(16); isNew.setMinHeight(dp(this, 52));
-        box.addView(isNew);
-        LinearLayout newBox = vbox(this);
-        EditText nName = input(this, "Nome e cognome", InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_FLAG_CAP_WORDS);
-        EditText nPhone = input(this, "Telefono", InputType.TYPE_CLASS_PHONE);
-        EditText nEmail = input(this, "Email (facoltativa)", InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_VARIATION_EMAIL_ADDRESS);
-        newBox.addView(nName, lpm(-1, -2, dp(this, 2))); newBox.addView(nPhone, lpm(-1, -2, dp(this, 2))); newBox.addView(nEmail, lpm(-1, -2, dp(this, 2)));
-        newBox.setVisibility(View.GONE);
-        box.addView(newBox);
-        isNew.setOnCheckedChangeListener((b, c) -> { newBox.setVisibility(c ? View.VISIBLE : View.GONE); search.setEnabled(!c); if (progressRef[0] != null) progressRef[0].run(); if (c) { chosen[0] = null; chosenLabel.setText(""); alertBox.removeAllViews(); results.removeAllViews(); if (petPicker != null) Pets.setOwner(this, petPicker, null); } });
-        if (petPicker != null) box.addView(petPicker.view);
-        box.addView(step(this, 2, "Servizi"));
-        box.addView(svcBox, lp(-1, -2));
-        box.addView(totalLabel);
-        box.addView(step(this, 3, "Quando e con chi"));
-        LinearLayout when = tablet(this) ? hbox(this) : vbox(this);
-        LinearLayout wStaff = vbox(this), wTime = vbox(this);
-        wStaff.addView(label("Collaboratore")); wStaff.addView(staffSp, lp(-1, dp(this, 56)));
-        wTime.addView(label("Ora di inizio")); wTime.addView(timeSp, lp(-1, dp(this, 56)));
-        if (tablet(this)) { when.addView(wStaff, weight(1)); when.addView(gap(this, 10)); when.addView(wTime, weight(1)); }
-        else { when.addView(wStaff, lp(-1, -2)); when.addView(wTime, lp(-1, -2)); }
-        box.addView(when, lp(-1, -2));
-        box.addView(label("Note"));
-        EditText notes = input(this, "Note (facoltative)", InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_FLAG_CAP_SENTENCES);
-        box.addView(notes, lpm(-1, -2, dp(this, 2)));
-        search.addTextChangedListener(watcher(q -> {
-            results.removeAllViews();
-            if (q.trim().length() < 2) return;
-            for (JSONObject c : searchCustomers(q, 6)) {
-                TextView r = text(this, c.optString("name") + "  " + c.optString("phone"), 17, TEXT, false);
-                r.setPadding(dp(this, 14), 0, dp(this, 14), 0);
-                r.setGravity(android.view.Gravity.CENTER_VERTICAL);
-                r.setMinHeight(dp(this, 52));
-                r.setBackground(round(WHITE, dp(this, 8), dp(this, 1), LINE));
-                LinearLayout.LayoutParams rp = lp(-1, -2); rp.topMargin = dp(this, 4);
-                r.setLayoutParams(rp);
-                r.setOnClickListener(v -> { chosen[0] = c; chosenLabel.setText("✓ " + c.optString("name")); if (progressRef[0] != null) progressRef[0].run(); results.removeAllViews(); showCustomerAlert(alertBox, c); if (petPicker != null) Pets.setOwner(this, petPicker, c.optString("id")); });
-                results.addView(r);
-            }
-        }));
-        progressRef[0] = () -> progress.setText((chosen[0] != null || isNew.isChecked() ? "✓ " : "1 ") + "Cliente   ›   " + (picked.isEmpty() ? "2 " : "✓ ") + "Servizi   ›   3 Quando");
-        progressRef[0].run();
-        TextView err = text(this, "", 15, DANGER, false);
-        box.addView(err);
-        LinearLayout buttons = hbox(this);
-        Button cancel = secondary(this, "Annulla"), save = big(this, "Salva appuntamento", BRAND);
-        buttons.addView(cancel, weight(1)); buttons.addView(gap(this, 8)); buttons.addView(save, weight(2));
-        cancel.setMinHeight(dp(this, 64)); cancel.setMinimumHeight(dp(this, 64));
-        buttons.setPadding(dp(this, 16), dp(this, 8), dp(this, 16), dp(this, 12));
-        buttons.setBackgroundColor(WHITE);
-        cancel.setOnClickListener(v -> d.dismiss());
-        save.setOnClickListener(v -> {
-            try {
-                JSONObject st = staff.get(staffSp.getSelectedItemPosition());
-                if (picked.isEmpty()) { err.setText("Scegli almeno un servizio"); return; }
-                JSONObject svc = picked.get(0);
-                LocalTime lt = LocalTime.parse(slots.get(timeSp.getSelectedItemPosition()));
-                Instant start = day.atTime(lt).atZone(engine.zone()).toInstant();
-                String petSize = petPicker == null ? null : petPicker.size();
-                if (petPicker != null && Pets.requirePet(engine) && petPicker.selectedPetId() == null && !petPicker.isNew()) { err.setText("Scegli l'animale"); return; }
-                int minutes = Pets.sized(engine, svc, petSize).optInt("durationMinutes", svc.optInt("durationMinutes", 30));
-                JSONArray extras = new JSONArray();
-                for (JSONObject x : picked.subList(1, picked.size())) {
-                    if (!engine.staffDoes(st.getString("id"), x.getString("id"))) { err.setText(x.optString("name") + " non è abilitato per " + st.optString("name")); return; }
-                    int xm = x.optBoolean("addsDuration", true) ? x.optInt("durationMinutes", 0) : 0;
-                    minutes += xm;
-                    extras.put(new JSONObject().put("extraId", Crypto.uuid()).put("serviceId", x.getString("id")).put("durationMinutes", xm).put("price", Money.str(Money.of(x.optString("price")))));
-                }
-                Instant end = start.plusSeconds(minutes * 60L);
-                JSONObject data = new JSONObject().put("appointmentId", Crypto.uuid()).put("staffId", st.getString("id")).put("serviceId", svc.getString("id")).put("startsAt", start.toString());
-                if (extras.length() > 0) data.put("extras", extras);
-                JSONObject newPet = null;
-                if (isNew.isChecked()) {
-                    if (nName.getText().toString().trim().isEmpty() || nPhone.getText().toString().trim().isEmpty()) { err.setText("Nome e telefono obbligatori per il nuovo cliente"); return; }
-                    JSONObject c = new JSONObject().put("name", nName.getText().toString().trim()).put("phone", nPhone.getText().toString().trim());
-                    if (!nEmail.getText().toString().trim().isEmpty()) c.put("email", nEmail.getText().toString().trim());
-                    if (petPicker != null && petPicker.isNew()) {
-                        // Nuovo proprietario + nuovo animale: il proprietario nasce con l'animale (pet.save), poi l'appuntamento lo usa per id.
-                        newPet = Pets.newPetData(this, petPicker, null, c.put("id", Crypto.uuid()));
-                        data.put("customerId", c.getString("id"));
-                    } else data.put("customer", c);
-                } else if (chosen[0] != null) {
-                    data.put("customerId", chosen[0].getString("id"));
-                    if (petPicker != null) newPet = Pets.newPetData(this, petPicker, chosen[0].getString("id"), null);
-                } else { err.setText("Scegli un cliente o inserisci un nuovo cliente"); return; }
-                if (newPet != null) data.put("petId", newPet.getString("petId"));
-                else if (petPicker != null && petPicker.selectedPetId() != null) data.put("petId", petPicker.selectedPetId());
-                if (petPicker != null && Pets.requirePet(engine) && !data.has("petId")) { err.setText("Scegli l'animale"); return; }
-                final JSONObject petToSave = newPet;
-                if (!notes.getText().toString().trim().isEmpty()) data.put("notes", notes.getText().toString().trim());
-                Overlap.Slot clash = Overlap.find(slotsOf(engine.appointmentsOn(day)), st.getString("id"), start.toEpochMilli(), end.toEpochMilli(), null);
-                Runnable commit = () -> { if (petToSave != null) engine.enqueue("pet.save", petToSave); engine.enqueue("appointment.create", data); d.dismiss(); toast("Appuntamento salvato"); };
-                if (clash != null) {
-                    JSONObject other = engine.find("appointments", clash.id);
-                    confirm("Sovrapposizione", st.optString("name") + " ha già un appuntamento in quell'orario" + (other == null ? "" : " (" + other.optString("customerName") + ")") + ". Salvare comunque?", "Salva comunque", commit);
-                } else commit.run();
-            } catch (Exception e) { err.setText(e.getMessage()); }
-        });
-        ScrollView sv = new ScrollView(this);
-        box.setBackground(null);
-        sv.addView(box);
-        LinearLayout frame = vbox(this);
-        frame.setBackground(round(WHITE, dp(this, 12), dp(this, 1), LINE));
-        frame.addView(sv, new LinearLayout.LayoutParams(-1, -2, 1f));
-        frame.addView(buttons, lp(-1, -2));
-        d.setContentView(frame);
-        d.show();
-    }
+    /** Nuova prenotazione al banco: vedi {@link BookingScreen}. */
+    void newAppointment(String staffId, LocalTime time) { BookingScreen.show(this, staffId, time); }
 
     /** Avviso importante e note del cliente scelto, in evidenza (v6). */
     void showCustomerAlert(LinearLayout box, JSONObject c) {
@@ -1379,6 +1205,7 @@ public class MainActivity extends Activity {
         if (prepaid.signum() > 0) sum.addView(text(this, "Scontrino: totale " + Money.fmt(prepaid.add(residual.max(BigDecimal.ZERO))) + " · elettronico (online) " + Money.fmt(prepaid) + " + incasso ora", 14, MUTED, false));
         LinearLayout.LayoutParams slp = lp(-1, -2); slp.topMargin = dp(this, 10);
         box.addView(sum, slp);
+        cashProducts(box, a, d);
         box.addView(label("Importo da incassare ora (€)"));
         EditText amount = input(this, "0,00", InputType.TYPE_CLASS_NUMBER | InputType.TYPE_NUMBER_FLAG_DECIMAL);
         amount.setTag("cassa-amount");
@@ -1470,6 +1297,49 @@ public class MainActivity extends Activity {
         d.show();
     }
 
+    /**
+     * Cassa: prodotti del conto (rimovibili finché l'appuntamento è attivo) e "+ Prodotto" (stesso selettore della scheda).
+     * Gli articoli finiscono sull'appuntamento (appointment.product.add), quindi nel totale e nello scontrino; la cassa si riapre aggiornata.
+     */
+    void cashProducts(LinearLayout box, JSONObject a, Dialog d) {
+        String id = a.optString("id"), status = a.optString("status");
+        boolean canAdd = engine.inventory().optBoolean("enabled") && engine.can("agenda.edit") && engine.canEditFor(a.optString("staffId")) && !"CANCELLED".equals(status) && !"NO_SHOW".equals(status);
+        boolean canRemove = canAdd && ApptSheet.active(status);
+        JSONArray products = a.optJSONArray("products");
+        LinearLayout list = vbox(this);
+        list.setTag("cassa-products");
+        if (products != null && products.length() > 0) {
+            list.addView(label("Prodotti nel conto"));
+            for (int i = 0; i < products.length(); i++) {
+                JSONObject p = products.optJSONObject(i);
+                LinearLayout r = hbox(this);
+                r.setPadding(dp(this, 12), 0, 0, 0);
+                r.setBackground(round(WHITE, dp(this, 10), dp(this, 1), LINE));
+                BigDecimal line = Money.of(p.optString("unitPrice")).multiply(BigDecimal.valueOf(p.optInt("quantity", 1)));
+                r.addView(text(this, p.optInt("quantity", 1) + " × " + p.optString("description"), 16, TEXT, false), weight(1));
+                r.addView(text(this, Money.fmt(Money.str(line)), 16, TEXT, true));
+                if (canRemove) {
+                    r.addView(gap(this, 8));
+                    Button x = secondary(this, "✕");
+                    x.setTag("cassa-remove-" + p.optString("id"));
+                    x.setOnClickListener(v -> confirm("Togli prodotto", "Togliere " + p.optString("description") + " dal conto?" + (p.isNull("productId") ? "" : " La giacenza verrà ricaricata."), "Togli", () -> {
+                        try { engine.enqueue("appointment.product.remove", new JSONObject().put("lineId", p.getString("id"))); } catch (Exception ex) { toast(ex.getMessage()); return; }
+                        d.dismiss(); incassa(id);
+                    }));
+                    r.addView(x, lp(dp(this, 56), dp(this, 48)));
+                } else r.addView(gap(this, 12));
+                list.addView(r, lpm(-1, -2, dp(this, 2)));
+            }
+        }
+        if (canAdd) {
+            Button add = secondary(this, "+ Prodotto");
+            add.setTag("cassa-add-product");
+            add.setOnClickListener(v -> { d.dismiss(); ApptSheet.addProduct(this, id, () -> incassa(id)); });
+            list.addView(add, lpm(-1, -2, dp(this, 2)));
+        }
+        if (list.getChildCount() > 0) box.addView(list, lp(-1, -2));
+    }
+
     LinearLayout sumRow(String label, String value, float sp, int color) {
         LinearLayout r = hbox(this);
         r.addView(text(this, label, sp == 17 ? 16 : 18, sp == 17 ? MUTED : TEXT, sp != 17), weight(1));
@@ -1509,6 +1379,12 @@ public class MainActivity extends Activity {
         content.addView(sv);
         refreshTab = () -> {
             list.removeAllViews();
+            if (QuickSale.available(engine) && engine.inventory().optBoolean("enabled")) {
+                Button sale = big(this, "Vendita al banco (prodotti)", OK);
+                sale.setTag("cassa-quick-sale");
+                sale.setOnClickListener(v -> QuickSale.start(this));
+                list.addView(sale, lpm(-1, -2, dp(this, 4)));
+            }
             list.addView(text(this, "Sospesi (completati non saldati)", 20, TEXT, true));
             JSONArray all = engine.list("appointments");
             java.time.ZoneId z = engine.zone();

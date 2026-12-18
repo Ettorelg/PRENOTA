@@ -271,6 +271,17 @@ public final class LocalApply {
                 p.put("stock", stock);
                 break;
             }
+            case "sale.quick": {
+                // v10 vendita al banco: scarico locale degli articoli di magazzino (il server ricontrolla la giacenza)
+                JSONArray lines = d.optJSONArray("lines");
+                if (lines != null) for (int i = 0; i < lines.length(); i++) {
+                    JSONObject l = lines.optJSONObject(i);
+                    if (l == null || l.isNull("productId") || l.optString("productId").isEmpty()) continue;
+                    JSONObject p = findProduct(snap, l.optString("productId"));
+                    if (p != null) p.put("stock", p.optInt("stock") - l.optInt("quantity", 1));
+                }
+                break;
+            }
             case "product.create": {
                 JSONObject inv = inventory(snap);
                 JSONArray ps = arr(inv, "products");

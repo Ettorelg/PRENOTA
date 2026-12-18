@@ -3,14 +3,14 @@ export const MONEY_METHODS = ["CASH", "CARD", "TRANSFER", "OTHER"] as const;
 /** Metodi che consumano un valore già incassato alla vendita (pacchetto, gift card, prepagata): non sono incasso. */
 export const VOUCHER_METHODS = ["PACKAGE", "GIFT_CARD", "PREPAID"] as const;
 
-export type CashRow = { source: "APPOINTMENT" | "PACKAGE_SALE" | "GIFTCARD_SALE" | "PREPAID_SALE"; method: string; count: number; amount: number; reversals?: number };
+export type CashRow = { source: "APPOINTMENT" | "PACKAGE_SALE" | "GIFTCARD_SALE" | "PREPAID_SALE" | "COUNTER_SALE"; method: string; count: number; amount: number; reversals?: number };
 export type MethodLine = { method: string; count: number; amount: string };
 
 const fixed = (value: number) => (Math.round(value * 100) / 100).toFixed(2);
 
 /**
  * Separa l'incassato (denaro: appuntamenti + vendite di pacchetti/gift card/prepagate, al netto degli storni)
- * dal consumo di buoni (sedute di pacchetto e pagamenti con gift card/prepagata, già incassati alla vendita).
+ * (+ vendite al banco v10) dal consumo di buoni (sedute di pacchetto e pagamenti con gift card/prepagata, già incassati alla vendita).
  */
 export function splitCash(rows: CashRow[]) {
   const byMethod = (list: CashRow[]) => {
@@ -23,7 +23,7 @@ export function splitCash(rows: CashRow[]) {
   const sum = (list: CashRow[]) => list.reduce((total, r) => total + r.amount, 0);
   const sales = (source: CashRow["source"]) => { const list = rows.filter(r => r.source === source); return { count: list.reduce((n, r) => n + r.count, 0), amount: fixed(sum(list)) }; };
   return {
-    collected: { total: fixed(sum(money)), byMethod: byMethod(money), services: fixed(sum(money.filter(r => r.source === "APPOINTMENT"))), packageSales: sales("PACKAGE_SALE"), giftCardSales: sales("GIFTCARD_SALE"), prepaidSales: sales("PREPAID_SALE"), reversals: fixed(money.reduce((n, r) => n + (r.reversals ?? 0), 0)) },
+    collected: { total: fixed(sum(money)), byMethod: byMethod(money), services: fixed(sum(money.filter(r => r.source === "APPOINTMENT"))), packageSales: sales("PACKAGE_SALE"), giftCardSales: sales("GIFTCARD_SALE"), prepaidSales: sales("PREPAID_SALE"), counterSales: sales("COUNTER_SALE"), reversals: fixed(money.reduce((n, r) => n + (r.reversals ?? 0), 0)) },
     voucherUsage: { total: fixed(sum(vouchers)), byMethod: byMethod(vouchers), reversals: fixed(vouchers.reduce((n, r) => n + (r.reversals ?? 0), 0)) },
   };
 }

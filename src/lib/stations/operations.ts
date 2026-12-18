@@ -35,6 +35,8 @@ import { consumePackageSession, payWithVoucher, savePackageTemplate, saveWalletS
 import { createFidelityRule, createPromotion, deleteFidelityRule, deletePromotion, saveFidelitySettings, sendPromotionToAllCustomers } from "@/modules/fidelity/application/config";
 import { redeemFidelityReward } from "@/modules/fidelity/application/points";
 import { createInventoryCategory, createInventoryProduct, linkInventoryCategoryToService, linkInventoryCategoryToServiceCategory, linkProductToService, moveStock } from "@/modules/inventory/application/inventory";
+import { sellAtCounter } from "@/modules/sales/application/counter-sale";
+import { ensureCounterSaleSchema } from "@/lib/ensure-counter-sale-schema";
 import { assertPlanModules } from "@/lib/billing/service";
 import { ensureBillingSchema } from "@/lib/billing/schema";
 import { PlanLimitError } from "@/lib/billing/state";
@@ -342,6 +344,13 @@ const HANDLERS: Record<string, Handler> = {
     const data = z.object({ templateId: uuid.nullish(), name: z.string().trim().min(2).max(100), serviceId: uuid, sessions: z.coerce.number().int().min(1).max(100), price: money, validityDays: z.coerce.number().int().min(1).max(3650), active: z.boolean().default(true) }).parse(op.data);
     return savePackageTemplate(actor, { ...data, templateId: data.templateId ?? undefined }, options);
   } },
+  // ---- v10: vendita al banco senza appuntamento (articoli e/o righe libere) ----
+  "sale.quick": { permission: "cassa.incassa", run: async ({ actor, op, options, business }) => {
+    const data = z.object({ saleId: uuid, method: saleMethod, customerId: uuid.nullish(),
+      lines: z.array(z.object({ lineId: uuid.nullish(), productId: uuid.nullish(), description: z.string().trim().min(2).max(120).nullish(), quantity: z.coerce.number().int().positive().max(1000), unitPrice: money.nullish() })).min(1).max(50) }).parse(op.data);
+    return sellAtCounter(actor, { saleId: data.saleId, method: data.method, customerId: data.customerId ?? null, inventoryEnabled: (await business()).modules.includes("INVENTORY"),
+      lines: data.lines.map(l => ({ lineId: l.lineId ?? undefined, productId: l.productId ?? null, description: l.description ?? null, quantity: l.quantity, unitPrice: l.unitPrice ?? null })) }, options);
+  } },
   "package.sell": { permission: "cassa.incassa", run: async ({ actor, op, options }) => {
     const data = z.object({ packageId: uuid.nullish(), customerId: uuid, templateId: uuid, method: saleMethod }).parse(op.data);
     return sellPackage(actor, { ...data, packageId: data.packageId ?? undefined }, options);
@@ -399,7 +408,7 @@ export const OPERATION_TYPES = Object.fromEntries(Object.entries(HANDLERS).map((
 
 let schemasReady: Promise<unknown> | undefined;
 function ensureSchemas() {
-  schemasReady ??= Promise.all([ensureStationSchema(), ensurePaymentSchema(), ensureFidelitySchema(), ensureAdditionalServicesSchema(), ensureInventorySchema(), ensureServicePricingSchema(), ensureRescheduleSchema(), ensureReminderSchema(), ensureCustomerExtrasSchema(), ensureBusinessProfileSchema(), ensureBillingSchema(), ensureConsentSchema(), ensureBusinessSettingsSchema(), ensurePetSchema(), ensureOnlinePaymentSchema()]).catch(error => { schemasReady = undefined; throw error; });
+  schemasReady ??= Promise.all([ensureStationSchema(), ensurePaymentSchema(), ensureFidelitySchema(), ensureAdditionalServicesSchema(), ensureInventorySchema(), ensureServicePricingSchema(), ensureRescheduleSchema(), ensureReminderSchema(), ensureCustomerExtrasSchema(), ensureBusinessProfileSchema(), ensureBillingSchema(), ensureConsentSchema(), ensureBusinessSettingsSchema(), ensurePetSchema(), ensureOnlinePaymentSchema(), ensureCounterSaleSchema()]).catch(error => { schemasReady = undefined; throw error; });
   return schemasReady;
 }
 

@@ -139,6 +139,81 @@ public class PortraitPhoneTest extends UiSmokeTest {
         sheetShot(dir, "sheet-customer-edit", () -> CustomerScreens.edit(m, "c1"));
     }
 
+
+    /** Screenshot 0.13.0 (v2-*): prenotazione a passi, prodotti dalla scheda, cassa con prodotti, vendita al banco, magazzino. */
+    @Test public void v2Screenshots() throws Exception {
+        String dir = System.getProperty("postazione.screenshots", System.getenv("POSTAZIONE_SCREENSHOTS"));
+        org.junit.Assume.assumeTrue(dir != null && !dir.isEmpty());
+        engine.snapshot().put("apiVersion", 10);
+        engine.inventoryItems("products").get(0).put("stock", 8);
+        engine.snapshot().getJSONObject("inventory").getJSONArray("products")
+                .put(j("id", "p2", "categoryId", "ic1", "name", "Balsamo nutriente", "sku", "8001234567890", "salePrice", "12.50", "stock", 0, "minimumStock", 2))
+                .put(j("id", "p3", "categoryId", "ic1", "name", "Olio di argan 50 ml", "sku", "8001234567891", "salePrice", "18.00", "stock", 2, "minimumStock", 3))
+                .put(j("id", "p4", "categoryId", "ic1", "name", "Lacca fissaggio forte", "sku", "LAC1", "salePrice", "9.90", "stock", 14, "minimumStock", 4));
+        m.day = nextMonday();
+        m.newAppointment(null, null); idle();
+        dialogShot(dir, "v2-booking-1-cliente", null);
+        fillCustomerAnna();
+        ((android.widget.CheckBox) tagged("svc-s1")).setChecked(true);
+        ((android.widget.CheckBox) tagged("svc-s2")).setChecked(true); idle();
+        dialogShot(dir, "v2-booking-2-servizi", tagged("svc-s1"));
+        tagged("slot-10:00").performClick(); idle();
+        dialogShot(dir, "v2-booking-3-quando", tagged("booking-slots"));
+        m.closeDialogs(); idle();
+        ApptSheet.addProduct(m, "a1"); idle();
+        tagged("prod-plus-p1").performClick(); idle();
+        dialogShot(dir, "v2-prodotti-da-appuntamento", null);
+        tagged("pfilter-all").performClick(); idle();
+        dialogShot(dir, "v2-prodotti-tutti", null);
+        m.closeDialogs(); idle();
+        m.incassa("a1"); idle();
+        dialogShot(dir, "v2-cassa-con-prodotti", null);
+        m.closeDialogs(); idle();
+        nav("sospesi"); screenShot(dir, "v2-cassa");
+        tagged("cassa-quick-sale").performClick(); idle();
+        tagged("prod-plus-p1").performClick(); idle();
+        tagged("pfilter-all").performClick(); idle();
+        tagged("prod-plus-p4").performClick(); idle();
+        tagged("product-confirm").performClick(); idle();
+        dialogShot(dir, "v2-vendita-banco", null);
+        m.closeDialogs(); idle();
+        nav("magazzino"); screenShot(dir, "v2-magazzino");
+        tagged("inv-load-p3").performClick(); idle();
+        ((android.widget.EditText) tagged("inv-move-qty")).setText("6"); idle();
+        dialogShot(dir, "v2-magazzino-carico", null);
+        m.closeDialogs(); idle();
+    }
+
+    /** Disegna la finestra in primo piano (scorrendo fino a {@code target} se indicato) senza chiuderla. */
+    void dialogShot(String dir, String name, View target) throws Exception {
+        View v = topDialog().getWindow().getDecorView();
+        int w = m.getWindow().getDecorView().getWidth(), h = m.getWindow().getDecorView().getHeight();
+        int dw = Math.min(w, (int) (v.getResources().getDisplayMetrics().density * (Ui.tablet(m) ? 900 : 640)));
+        v.measure(View.MeasureSpec.makeMeasureSpec(dw, View.MeasureSpec.EXACTLY), View.MeasureSpec.makeMeasureSpec(h, View.MeasureSpec.AT_MOST));
+        v.layout(0, 0, v.getMeasuredWidth(), v.getMeasuredHeight());
+        if (target != null) {
+            android.widget.ScrollView sv = scrollOf(target);
+            if (sv != null) { int top = 0; View x = target; while (x != null && x != sv) { top += x.getTop(); x = x.getParent() instanceof View ? (View) x.getParent() : null; } sv.scrollTo(0, Math.max(0, top - (int) (24 * v.getResources().getDisplayMetrics().density))); }
+        }
+        Bitmap b = Bitmap.createBitmap(w, Math.max(1, v.getMeasuredHeight()), Bitmap.Config.ARGB_8888);
+        b.eraseColor(0xFF888888);
+        android.graphics.Canvas c = new android.graphics.Canvas(b);
+        c.translate((w - v.getMeasuredWidth()) / 2f, 0);
+        v.draw(c);
+        new File(dir).mkdirs();
+        try (FileOutputStream f = new FileOutputStream(new File(dir, name + "-" + prefix().replaceAll("-$", "") + ".png"))) { b.compress(Bitmap.CompressFormat.PNG, 100, f); }
+    }
+
+    void screenShot(String dir, String name) throws Exception {
+        shot(dir, name);
+        new File(dir, prefix() + name + ".png").renameTo(new File(dir, name + "-" + prefix().replaceAll("-$", "") + ".png"));
+    }
+
+    static android.widget.ScrollView scrollOf(View v) {
+        for (android.view.ViewParent p = v.getParent(); p != null; p = p.getParent()) if (p instanceof android.widget.ScrollView) return (android.widget.ScrollView) p;
+        return null;
+    }
+
     static android.widget.Button button(View v, String label) {
         if (v instanceof android.widget.Button && label.equals(((android.widget.Button) v).getText().toString())) return (android.widget.Button) v;
         if (v instanceof android.view.ViewGroup) for (int i = 0; i < ((android.view.ViewGroup) v).getChildCount(); i++) { android.widget.Button b = button(((android.view.ViewGroup) v).getChildAt(i), label); if (b != null) return b; }

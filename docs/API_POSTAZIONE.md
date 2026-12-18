@@ -353,6 +353,21 @@ Aggiunte additive: i client v8 ignorano i nuovi campi (il residuo `total - amoun
 2. l'importo incassato ora con il metodo scelto (contanti o carta).
 Se il servizio è interamente prepagato (residuo 0) l'app permette "Emetti scontrino pagamento online" senza registrare un incasso: scontrino tutto elettronico. `payment.record` resta invariato (solo l'incasso in cassa); `fiscal.receipt` riporta `amount` = totale scontrino e `prepaidOnline` = parte elettronica.
 
+## Vendita al banco e prodotti (apiVersion 10, app 0.13.0)
+
+`sync.apiVersion` = 10. Aggiunta compatibile: nessun campo esistente cambia.
+
+| type | permesso | data | result | note |
+|---|---|---|---|---|
+| `sale.quick` | `cassa.incassa` | `{ saleId, method: CASH\|CARD\|TRANSFER\|OTHER, customerId?, lines: [{ lineId?, productId?, description?, quantity: 1-1000, unitPrice? }] (1-50) }` | `{ saleId, total, method, lines: [{ lineId, productId\|null, description, quantity, unitPrice }] }` | Vendita **senza appuntamento**, incasso ricevuto subito. Riga di magazzino (`productId`): prezzo di vendita del server, scarico giacenza con movimento `VENDITA` (nota "Vendita al banco <saleId>"), rifiuto "<articolo>: giacenza insufficiente (N)." se la giacenza diventerebbe negativa (stessa regola di `appointment.product.add`); richiede il modulo magazzino. Riga libera: `description` + `unitPrice`, nessun movimento. Tutto o niente (una transazione). Totale 0 → "Totale della vendita non valido.". Idempotente per id operazione (stesso id = stessa risposta, nessun secondo scarico). Campi sconosciuti (es. `total` calcolato dall'app) ignorati. |
+
+- **Dati**: tabelle `counter_sales` (testata: totale, metodo, cliente facoltativo, operatore) e `counter_sale_lines`.
+- **Report**: `GET report` e statistiche dashboard contano le vendite al banco nell'incassato (`collected.total`, `collected.byMethod`) e in `collected.counterSales: { count, amount }` (sorgente `COUNTER_SALE`).
+- **Fiscale**: come per gli appuntamenti lo scontrino è emesso dall'app sul registratore (riga singola "Vendita prodotti", reparto/IVA = `fiscal.vatCode` configurato, solo contanti/carta) e l'esito registrato con `fiscal.receipt` **senza** `appointmentId`. Il registro locale di cassa della postazione (chiusura giornaliera) la conta come VENDITA; la chiusura Z del registratore la include perché è uno scontrino del registratore. Gli articoli non hanno un'aliquota IVA propria: tutte le righe usano il reparto configurato (come oggi servizi e articoli sugli scontrini degli appuntamenti).
+- **Storno**: non previsto in v10 (nessun `payment.reverse` per le vendite al banco): per un reso fare il documento sul registratore e ricaricare la giacenza con `stock.move` CARICO.
+
+**Quando scende la giacenza (invariato, documentato).** Articoli sull'appuntamento: allo **inserimento** (`appointment.product.add`, movimento `PRENOTAZIONE`), non all'incasso; la rimozione (`appointment.product.remove`, solo appuntamenti attivi) la ricarica (`STORNO_PRENOTAZIONE`). Vendita al banco: alla registrazione (`sale.quick`, `VENDITA`). Movimenti manuali: `stock.move`. In nessun caso la giacenza può diventare negativa. L'app applica lo scarico subito alla cache locale (offline-first); se il server rifiuta, l'operazione è scartata e la sync riallinea.
+
 ## Modello di minaccia (PIN operatore e letture)
 
 - **Dispositivo**: autenticato da credenziale (Bearer) e lease firmato; una licenza sospesa o un dispositivo revocato riceve 403 su tutte le chiamate.

@@ -595,7 +595,7 @@ public class UiSmokeTest {
         statusAction("appt-cancel", "CANCELLED", true);
 
         // ogni pulsante di modifica apre la propria finestra
-        String[][] opens = {{"appt-move", "Sposta"}, {"appt-service", "Cambia servizio"}, {"appt-extra", "aggiuntivo"}, {"appt-product", "rticolo"}, {"appt-price", "rezzo"}, {"appt-note", "ota"}, {"appt-customer", "Anna Rossi"}, {"appt-redeem", "remio"}};
+        String[][] opens = {{"appt-move", "Sposta"}, {"appt-service", "Cambia servizio"}, {"appt-extra", "aggiuntivo"}, {"appt-product", "rodott"}, {"appt-price", "rezzo"}, {"appt-note", "ota"}, {"appt-customer", "Anna Rossi"}, {"appt-redeem", "remio"}};
         for (String[] o : opens) {
             openSheet("a1");
             View b = inSheet(o[0]);
@@ -647,5 +647,186 @@ public class UiSmokeTest {
         m.updateClock();
         m.content.findViewWithTag("agenda-view").performClick(); idle();
         assertNotNull("linea adesso (settimana)", m.content.findViewWithTag("now-line"));
+    }
+
+    // ================================================================ 0.13.0: prenotazione, prodotti, vendita al banco, magazzino
+    static LocalDate nextMonday() { return LocalDate.now(ZoneId.of("Europe/Rome")).with(java.time.temporal.TemporalAdjusters.next(java.time.DayOfWeek.MONDAY)); }
+
+    void clickPositive() { ((android.app.AlertDialog) topDialog()).getButton(android.content.DialogInterface.BUTTON_POSITIVE).performClick(); idle(); }
+
+    /** Tessere servizio: scelta visibile (✓ e colore pieno), griglia orari liberi dai turni, riepilogo e salvataggio all'orario scelto. */
+    @Test public void bookingTilesAndFreeSlotGrid() throws Exception {
+        LocalDate monday = nextMonday();
+        m.day = monday;
+        m.newAppointment("t1", null); idle();
+        android.widget.CheckBox tile = (android.widget.CheckBox) tagged("svc-s1");
+        tile.setChecked(true); idle();
+        assertTrue("tessera spuntata in modo visibile", tile.getText().toString().startsWith("✓ Piega"));
+        assertEquals(Ui.WHITE, tile.getCurrentTextColor());
+        assertNotNull("orario libero dal turno (lun 9-13)", tagged("slot-09:00"));
+        assertNull("fuori turno", tagged("slot-13:00"));
+        assertTrue(tagged("slot-09:30").performClick()); idle();
+        String summary = ((android.widget.TextView) tagged("booking-summary")).getText().toString();
+        assertTrue(summary, summary.contains("09:30 con Giulia") && summary.contains("Piega"));
+        assertTrue(((android.widget.TextView) tagged("booking-progress")).getText().toString().endsWith("✓ Quando"));
+        fillCustomerAnna();
+        assertTrue(tagged("booking-save").performClick()); idle();
+        Outbox.Op op = lastOp("appointment.create");
+        assertNotNull(op);
+        assertEquals("t1", op.data.getString("staffId"));
+        assertEquals(monday.atTime(9, 30).atZone(ZoneId.of("Europe/Rome")).toInstant().toString(), op.data.getString("startsAt"));
+    }
+
+    void fillCustomerAnna() {
+        android.widget.EditText search = (android.widget.EditText) tagged("booking-search");
+        search.setText("Anna"); idle();
+        android.widget.TextView r = textStarting(topDialog().getWindow().getDecorView(), "Anna Rossi");
+        assertNotNull(r);
+        assertTrue(r.performClick()); idle();
+    }
+
+    /** "Primo libero": ogni orario mostra il primo collaboratore libero; il salvataggio usa quel collaboratore. */
+    @Test public void bookingFirstFreeStaff() throws Exception {
+        m.day = nextMonday();
+        m.newAppointment(null, null); idle();
+        assertTrue(tagged("staff-any").isSelected());
+        android.widget.TextView late = (android.widget.TextView) tagged("slot-13:00");
+        assertNotNull("Marco senza turni configurati = 9-19", late);
+        assertTrue(late.getText().toString().contains("Marco"));
+        assertTrue(late.performClick()); idle();
+        assertTrue(((android.widget.TextView) tagged("booking-summary")).getText().toString().contains("13:00 con Marco"));
+        assertTrue(tagged("day-tomorrow").performClick()); idle();
+        assertTrue("cambio giorno = orario da riscegliere", ((android.widget.TextView) tagged("booking-summary")).getText().toString().contains("Orario da scegliere"));
+    }
+
+    /** Cliente non trovato: "+ Nuovo cliente «testo»" apre il nuovo cliente con il nome già scritto. Suggerimenti senza digitare. */
+    @Test public void bookingInlineNewCustomerAndSuggestions() throws Exception {
+        m.newAppointment("t1", java.time.LocalTime.of(10, 0)); idle();
+        assertNotNull("clienti di oggi/recenti senza digitare", textStarting(topDialog().getWindow().getDecorView(), "Anna Rossi"));
+        ((android.widget.EditText) tagged("booking-search")).setText("Mario Bianchi"); idle();
+        assertTrue(tagged("booking-add-typed").performClick()); idle();
+        assertTrue(((android.widget.CheckBox) tagged("booking-new-customer")).isChecked());
+        assertEquals("Mario Bianchi", ((android.widget.EditText) tagged("booking-new-name")).getText().toString());
+        ((android.widget.EditText) tagged("booking-new-phone")).setText("3339998888");
+        ((android.widget.CheckBox) tagged("svc-s1")).setChecked(true); idle();
+        assertTrue(tagged("booking-save").performClick()); idle();
+        Outbox.Op op = lastOp("appointment.create");
+        assertNotNull(op);
+        assertEquals("Mario Bianchi", op.data.getJSONObject("customer").getString("name"));
+        assertFalse("solo nome e telefono", op.data.getJSONObject("customer").has("email"));
+    }
+
+    /** "+ Prodotto" dalla scheda: consigliati per il servizio, giacenza rispettata, scanner (codice + Invio), riga sull'appuntamento. */
+    @Test public void productPickerFromAppointment() throws Exception {
+        openSheet("a1");
+        assertTrue(inSheet("appt-product").performClick()); idle();
+        assertTrue("consigliati per il servizio", tagged("pfilter-rec").isSelected());
+        assertNotNull(tagged("prod-p1"));
+        assertTrue(((android.widget.TextView) tagged("prod-stock-p1")).getText().toString().contains("Giacenza 1"));
+        assertTrue(tagged("prod-plus-p1").performClick()); idle();
+        assertEquals("1", ((android.widget.TextView) tagged("prod-qty-p1")).getText().toString());
+        assertTrue(tagged("prod-plus-p1").performClick()); idle();
+        assertEquals("oltre la giacenza non si aggiunge", "1", ((android.widget.TextView) tagged("prod-qty-p1")).getText().toString());
+        assertTrue(((android.widget.TextView) tagged("product-total")).getText().toString().contains(Money.fmt("3.00")));
+        assertTrue(tagged("product-confirm").performClick()); idle();
+        Outbox.Op op = lastOp("appointment.product.add");
+        assertNotNull(op);
+        assertEquals("p1", op.data.getString("productId"));
+        assertEquals(1, op.data.getInt("quantity"));
+        assertEquals("giacenza scalata subito", 0, engine.inventoryItems("products").get(0).getInt("stock"));
+        assertEquals("36.00", engine.find("appointments", "a1").getString("total"));
+    }
+
+    @Test public void productPickerBarcodeScanner() throws Exception {
+        engine.inventoryItems("products").get(0).put("stock", 5);
+        ApptSheet.addProduct(m, "a1"); idle();
+        android.widget.EditText scan = (android.widget.EditText) tagged("product-search");
+        scan.setText("sh1");
+        scan.onEditorAction(android.view.inputmethod.EditorInfo.IME_ACTION_DONE); idle();
+        scan.setText("SH1");
+        scan.onEditorAction(android.view.inputmethod.EditorInfo.IME_ACTION_DONE); idle();
+        assertEquals("due scansioni = 2 pezzi", "2", ((android.widget.TextView) tagged("prod-qty-p1")).getText().toString());
+        assertEquals("campo pronto per il prossimo codice", "", scan.getText().toString());
+        scan.setText("0000000000000");
+        scan.onEditorAction(android.view.inputmethod.EditorInfo.IME_ACTION_DONE); idle();
+        assertTrue(((android.widget.TextView) tagged("product-scan-info")).getText().toString().contains("non trovato"));
+    }
+
+    /** Cassa: prodotti del conto visibili e rimovibili, "+ Prodotto" riapre la cassa col nuovo totale. */
+    @Test public void cassaShowsProductsRemovableAndAddable() throws Exception {
+        m.incassa("a1"); idle();
+        assertNotNull(tagged("cassa-products"));
+        assertNotNull(tagged("cassa-add-product"));
+        assertTrue(tagged("cassa-remove-l1").performClick()); idle();
+        clickPositive();
+        Outbox.Op op = lastOp("appointment.product.remove");
+        assertNotNull(op);
+        assertEquals("l1", op.data.getString("lineId"));
+        assertEquals("30.00", engine.find("appointments", "a1").getString("total"));
+        assertEquals("Incassa " + Money.fmt("30.00"), ((android.widget.Button) tagged("cassa-confirm")).getText().toString());
+        assertTrue(tagged("cassa-add-product").performClick()); idle();
+        assertTrue(tagged("prod-plus-p1").performClick()); idle();
+        assertTrue(tagged("product-confirm").performClick()); idle();
+        assertEquals("Incassa " + Money.fmt("33.00"), ((android.widget.Button) tagged("cassa-confirm")).getText().toString());
+    }
+
+    /** Vendita al banco (v10): prodotti → conto → incasso con metodo; operazione sale.quick e giacenza locale. */
+    @Test public void quickSaleWithoutAppointment() throws Exception {
+        engine.snapshot().put("apiVersion", 10);
+        engine.inventoryItems("products").get(0).put("stock", 4);
+        nav("sospesi");
+        assertTrue(tagged("cassa-quick-sale").performClick()); idle();
+        assertTrue(tagged("prod-plus-p1").performClick()); idle();
+        assertTrue(tagged("prod-plus-p1").performClick()); idle();
+        assertTrue(tagged("product-confirm").performClick()); idle();
+        android.widget.Button ok = (android.widget.Button) tagged("sale-confirm");
+        assertEquals("Incassa " + Money.fmt("6.00"), ok.getText().toString());
+        assertTrue(tagged("sale-method-CARD").performClick()); idle();
+        assertTrue(ok.performClick()); idle();
+        Outbox.Op op = lastOp("sale.quick");
+        assertNotNull(op);
+        assertEquals("CARD", op.data.getString("method"));
+        assertEquals("6.00", op.data.getString("total"));
+        assertEquals(1, op.data.getJSONArray("lines").length());
+        assertEquals("p1", op.data.getJSONArray("lines").getJSONObject(0).getString("productId"));
+        assertEquals(2, op.data.getJSONArray("lines").getJSONObject(0).getInt("quantity"));
+        assertEquals(2, engine.inventoryItems("products").get(0).getInt("stock"));
+    }
+
+    @Test public void quickSaleHiddenOnOldServer() throws Exception {
+        nav("sospesi");
+        assertNull("server < v10: niente vendita al banco", m.getWindow().getDecorView().findViewWithTag("cassa-quick-sale"));
+    }
+
+    /** Magazzino: sotto scorta evidenziato, "+ Carico" con anteprima, rettifica con motivo obbligatorio. */
+    @Test public void inventoryQuickLoadAndAdjustment() throws Exception {
+        nav("magazzino");
+        assertNotNull("filtro sotto scorta", tagged("inv-filter-low"));
+        assertTrue(tagged("inv-load-p1").performClick()); idle();
+        ((android.widget.EditText) tagged("inv-move-qty")).setText("6"); idle();
+        assertEquals("Dopo il movimento: 7 pezzi", ((android.widget.TextView) tagged("inv-move-preview")).getText().toString());
+        assertTrue(tagged("inv-move-save").performClick()); idle();
+        Outbox.Op op = lastOp("stock.move");
+        assertEquals("CARICO", op.data.getString("reason"));
+        assertEquals(6, op.data.getInt("quantity"));
+        assertEquals("7", ((android.widget.TextView) tagged("inv-stock-p1")).getText().toString());
+        int before = engine.pendingOps();
+        assertTrue(tagged("inv-fix-p1").performClick()); idle();
+        ((android.widget.EditText) tagged("inv-move-qty")).setText("5"); idle();
+        assertTrue(tagged("inv-move-save").performClick()); idle();
+        assertEquals("rettifica senza motivo non registrata", before, engine.pendingOps());
+        ((android.widget.EditText) tagged("inv-move-note")).setText("Inventario");
+        assertTrue(tagged("inv-move-save").performClick()); idle();
+        assertEquals("RETTIFICA", lastOp("stock.move").data.getString("reason"));
+        assertEquals(5, engine.inventoryItems("products").get(0).getInt("stock"));
+    }
+
+    @Test public void inventoryScannerOpensLoad() throws Exception {
+        nav("magazzino");
+        android.widget.EditText scan = (android.widget.EditText) tagged("inv-search");
+        scan.setText("SH1");
+        scan.onEditorAction(android.view.inputmethod.EditorInfo.IME_ACTION_DONE); idle();
+        assertNotNull("si apre il carico dell'articolo", tagged("inv-move-qty"));
+        assertTrue(tagged("inv-reason-CARICO").isSelected());
     }
 }

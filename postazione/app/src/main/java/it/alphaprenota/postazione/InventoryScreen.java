@@ -21,6 +21,12 @@ final class InventoryScreen {
 
     static boolean low(JSONObject p) { return p.optInt("stock") <= p.optInt("minimumStock") && p.optInt("minimumStock") > 0 || p.optInt("stock") <= 0; }
 
+    static final int WARN = 0xFFE65100;
+
+    /**
+     * Magazzino (0.13.0): ricerca/scanner (codice + Invio apre subito il carico dell'articolo), filtri Tutti / Sotto scorta / categorie,
+     * giacenza grande con evidenza della scorta bassa, "+ Carico" e "Rettifica" a un tocco su ogni articolo.
+     */
     static void show(MainActivity m) {
         Engine e = m.engine;
         LinearLayout box = m.scrollPage();
@@ -28,48 +34,60 @@ final class InventoryScreen {
             box.addView(text(m, "Il modulo magazzino non è attivo. Attivalo dalla dashboard online (Configurazione › Moduli).", 16, MUTED, false));
             return;
         }
-        EditText search = input(m, "Cerca articolo (nome o SKU)", android.text.InputType.TYPE_CLASS_TEXT);
+        boolean wide = tablet(m);
+        EditText search = input(m, "Cerca o scansiona il codice", android.text.InputType.TYPE_CLASS_TEXT);
+        search.setTag("inv-search");
+        search.setImeOptions(android.view.inputmethod.EditorInfo.IME_ACTION_DONE);
         LinearLayout list = vbox(m);
         m.sectionTitle(box, "Magazzino");
-        Grid head = new Grid(m, 120, 6, 3);
+        Grid head = new Grid(m, 120, 6, 4);
         Button links = secondary(m, "Collegamenti"), cat = secondary(m, "+ Categoria"), add = primary(m, "+ Articolo");
         links.setOnClickListener(v -> links(m));
         cat.setOnClickListener(v -> newCategory(m));
         add.setOnClickListener(v -> newProduct(m));
-        for (Button b : new Button[]{links, cat, add}) { b.setSingleLine(true); b.setPadding(dp(m, 8), 0, dp(m, 8), 0); head.addView(b); }
+        List<Button> headButtons = new ArrayList<>();
+        if (QuickSale.available(e)) { Button sale = button(m, "Vendi", OK, WHITE); sale.setTag("inv-sale"); sale.setOnClickListener(v -> QuickSale.start(m)); headButtons.add(sale); }
+        headButtons.add(add); headButtons.add(cat); headButtons.add(links);
+        for (Button b : headButtons) { b.setSingleLine(true); b.setPadding(dp(m, 8), 0, dp(m, 8), 0); head.addView(b); }
         box.addView(head, lpm(-1, -2, dp(m, 4)));
         box.addView(search, lp(-1, -2));
+        Grid chips = new Grid(m, 120, 6, 6);
+        box.addView(chips, lpm(-1, -2, 0));
         box.addView(list);
+        final String[] filter = {"all"};
         m.refreshTab = () -> {
-            list.removeAllViews();
-            String q = search.getText().toString().trim().toLowerCase(Locale.ITALY);
             List<JSONObject> products = e.inventoryItems("products");
-            products.sort((a, b) -> Boolean.compare(!low(a), !low(b)) != 0 ? Boolean.compare(!low(a), !low(b)) : a.optString("name").compareToIgnoreCase(b.optString("name")));
+            List<JSONObject> cats = e.inventoryItems("categories");
             int lowCount = 0;
             for (JSONObject p : products) if (low(p)) lowCount++;
-            if (lowCount > 0) list.addView(text(m, lowCount + " articoli sotto scorta minima", 15, 0xFFE65100, true));
-            for (JSONObject p : products) {
-                if (!q.isEmpty() && !p.optString("name").toLowerCase(Locale.ITALY).contains(q) && !p.optString("sku").toLowerCase(Locale.ITALY).contains(q)) continue;
-                LinearLayout r = hbox(m);
-                card(m, r);
-                if (low(p)) r.setBackground(round(0xFFFFF3E0, dp(m, 12), dp(m, 2), 0xFFE65100));
-                LinearLayout info = vbox(m);
-                JSONObject c = null;
-                for (JSONObject x : e.inventoryItems("categories")) if (x.optString("id").equals(p.optString("categoryId"))) c = x;
-                info.addView(text(m, p.optString("name"), 17, TEXT, true));
-                String used = usedBy(e, p.optString("id"));
-                if (!used.isEmpty()) info.addView(text(m, "Usato in: " + used, 13, BRAND, false));
-                info.addView(text(m, (c == null ? "" : c.optString("name") + " · ") + (p.optString("sku").isEmpty() || p.isNull("sku") ? "" : "SKU " + p.optString("sku") + " · ") + Money.fmt(p.optString("salePrice")), 14, MUTED, false));
-                r.addView(info, weight(1));
-                TextView st = text(m, p.optInt("stock") + " / min " + p.optInt("minimumStock"), 17, low(p) ? 0xFFE65100 : TEXT, true);
-                st.setPadding(dp(m, 8), 0, dp(m, 8), 0);
-                r.addView(st);
-                Button mv = secondary(m, "Movimento");
-                mv.setOnClickListener(v -> move(m, p));
-                r.addView(mv);
-                list.addView(r, lpm(-1, -2, dp(m, 3)));
+            chips.removeAllViews();
+            List<String[]> opts = new ArrayList<>();
+            opts.add(new String[]{"all", "Tutti (" + products.size() + ")"});
+            if (lowCount > 0) opts.add(new String[]{"low", "⚠ Sotto scorta (" + lowCount + ")"});
+            for (JSONObject c : cats) opts.add(new String[]{"cat:" + c.optString("id"), c.optString("name")});
+            for (String[] o : opts) {
+                Button b = BookingScreen.choiceButton(m, o[1]);
+                b.setSingleLine(true); b.setMinHeight(dp(m, 48)); b.setMinimumHeight(dp(m, 48));
+                b.setTag("inv-filter-" + o[0]);
+                choice(m, b, o[0].equals(filter[0]));
+                if ("low".equals(o[0]) && !o[0].equals(filter[0])) b.setTextColor(WARN);
+                b.setOnClickListener(v -> { filter[0] = o[0]; m.refreshTab.run(); });
+                chips.addView(b);
             }
-            if (products.isEmpty()) list.addView(text(m, "Nessun articolo.", 16, MUTED, false));
+            list.removeAllViews();
+            String q = search.getText().toString().trim().toLowerCase(Locale.ITALY);
+            products.sort((a, b) -> Boolean.compare(!low(a), !low(b)) != 0 ? Boolean.compare(!low(a), !low(b)) : a.optString("name").compareToIgnoreCase(b.optString("name")));
+            Grid g = new Grid(m, 420, 8, 2);
+            int shown = 0;
+            for (JSONObject p : products) {
+                if (!q.isEmpty() && !p.optString("name").toLowerCase(Locale.ITALY).contains(q) && !str(p, "sku").toLowerCase(Locale.ITALY).contains(q)) continue;
+                if ("low".equals(filter[0]) && !low(p)) continue;
+                if (filter[0].startsWith("cat:") && !filter[0].equals("cat:" + p.optString("categoryId"))) continue;
+                g.addView(productCard(m, p, find(cats, p.optString("categoryId"))));
+                shown++;
+            }
+            list.addView(g, lp(-1, -2));
+            if (shown == 0) list.addView(text(m, products.isEmpty() ? "Nessun articolo: aggiungine uno con «+ Articolo»." : "Nessun articolo per questo filtro.", 16, MUTED, false));
             List<JSONObject> moves = e.inventoryItems("movements");
             if (!moves.isEmpty()) {
                 m.sectionTitle(list, "Ultimi movimenti");
@@ -82,34 +100,132 @@ final class InventoryScreen {
             }
         };
         search.addTextChangedListener(MainActivity.watcher(x -> m.refreshTab.run()));
+        // scanner: codice esatto + Invio → carico di quell'articolo
+        Runnable scan = () -> {
+            String code = search.getText().toString().trim();
+            JSONObject hit = ProductPicker.bySku(e.inventoryItems("products"), code);
+            if (hit != null) { search.setText(""); move(m, hit, "CARICO"); }
+        };
+        search.setOnEditorActionListener((v, action, ev) -> { if (action == android.view.inputmethod.EditorInfo.IME_ACTION_DONE || (ev != null && ev.getKeyCode() == android.view.KeyEvent.KEYCODE_ENTER)) { scan.run(); return true; } return false; });
+        search.setOnKeyListener((v, code, ev) -> { if (code == android.view.KeyEvent.KEYCODE_ENTER || code == android.view.KeyEvent.KEYCODE_NUMPAD_ENTER) { if (ev.getAction() == android.view.KeyEvent.ACTION_UP) scan.run(); return true; } return false; });
         m.refreshTab.run();
     }
 
-    static void move(MainActivity m, JSONObject p) {
-        MainActivity.Sheet sh = m.newSheet("Movimento · " + p.optString("name"));
-        sh.box.addView(text(m, "Giacenza attuale: " + p.optInt("stock"), 16, BRAND, true));
-        String[] reasons = {"CARICO", "SCARICO", "VENDITA", "RETTIFICA"};
-        List<String> labels = new ArrayList<>();
-        for (String r : reasons) labels.add(Labels.stockReason(r));
-        Spinner sp = m.spinner(labels);
-        sh.box.addView(m.label("Causale")); sh.box.addView(sp, lp(-1, dp(m, 52)));
-        EditText qty = m.field(sh.box, "Quantità (per rettifica: giacenza contata)", "", MainActivity.T_INT);
-        EditText note = m.field(sh.box, "Nota (facoltativa)", "", MainActivity.T_TEXT);
-        Button save = primary(m, "Registra");
+    static android.view.View productCard(MainActivity m, JSONObject p, JSONObject c) {
+        Engine e = m.engine;
+        LinearLayout card = vbox(m);
+        card.setTag("inv-" + p.optString("id"));
+        card.setPadding(dp(m, 14), dp(m, 10), dp(m, 10), dp(m, 10));
+        boolean low = low(p), out = p.optInt("stock") <= 0;
+        card.setBackground(low ? round(0xFFFFF3E0, dp(m, 12), dp(m, 2), WARN) : round(WHITE, dp(m, 12), dp(m, 1), LINE));
+        LinearLayout top = hbox(m);
+        LinearLayout info = vbox(m);
+        info.addView(text(m, p.optString("name"), 17, TEXT, true));
+        info.addView(text(m, (c == null ? "" : c.optString("name") + " · ") + (str(p, "sku").isEmpty() ? "" : str(p, "sku") + " · ") + Money.fmt(p.optString("salePrice")), 14, MUTED, false));
+        String used = usedBy(e, p.optString("id"));
+        if (!used.isEmpty()) info.addView(text(m, "Usato in: " + used, 13, BRAND, false));
+        top.addView(info, weight(1));
+        LinearLayout st = vbox(m);
+        st.setGravity(android.view.Gravity.END);
+        TextView n = text(m, String.valueOf(p.optInt("stock")), 28, out ? DANGER : low ? WARN : TEXT, true);
+        n.setTag("inv-stock-" + p.optString("id"));
+        n.setGravity(android.view.Gravity.END);
+        st.addView(n);
+        st.addView(text(m, out ? "esaurito" : low ? "sotto scorta (min " + p.optInt("minimumStock") + ")" : "min " + p.optInt("minimumStock"), 13, out ? DANGER : low ? WARN : MUTED, low));
+        top.addView(st);
+        card.addView(top, lp(-1, -2));
+        LinearLayout actions = hbox(m);
+        Button load = button(m, "+ Carico", OK, WHITE), fix = secondary(m, "Rettifica"), other = secondary(m, "Altro…");
+        load.setTag("inv-load-" + p.optString("id")); fix.setTag("inv-fix-" + p.optString("id"));
+        load.setOnClickListener(v -> move(m, p, "CARICO"));
+        fix.setOnClickListener(v -> move(m, p, "RETTIFICA"));
+        other.setOnClickListener(v -> move(m, p, "SCARICO"));
+        for (Button b : new Button[]{load, fix, other}) { b.setSingleLine(true); b.setPadding(dp(m, 6), 0, dp(m, 6), 0); }
+        actions.addView(load, weight(1.2f)); actions.addView(gap(m, 6)); actions.addView(fix, weight(1)); actions.addView(gap(m, 6)); actions.addView(other, weight(1));
+        LinearLayout.LayoutParams al = lp(-1, -2); al.topMargin = dp(m, 8);
+        card.addView(actions, al);
+        return card;
+    }
+
+    static void move(MainActivity m, JSONObject p) { move(m, p, "CARICO"); }
+
+    /**
+     * Movimento: CARICO (merce arrivata: + pezzi, tasti rapidi +1/+6/+12), RETTIFICA (giacenza contata, motivo obbligatorio),
+     * SCARICO/VENDITA (uscite manuali). Stesse regole del server: mai sotto zero.
+     */
+    static void move(MainActivity m, JSONObject p, String initial) {
+        MainActivity.Sheet sh = m.newSheet(p.optString("name"));
+        TextView now = text(m, "In magazzino: " + p.optInt("stock") + " pezzi", 18, BRAND, true);
+        now.setTag("inv-move-now");
+        sh.box.addView(now);
+        String[] reasons = {"CARICO", "RETTIFICA", "SCARICO", "VENDITA"};
+        String[] labels = {"+ Carico", "Rettifica", "Scarico", "Vendita"};
+        final int[] sel = {Math.max(0, java.util.Arrays.asList(reasons).indexOf(initial))};
+        Grid g = new Grid(m, 110, 6, 4);
+        Button[] rb = new Button[reasons.length];
+        TextView qLabel = m.label("");
+        EditText qty = input(m, "0", MainActivity.T_INT);
+        qty.setTag("inv-move-qty");
+        qty.setTextSize(26);
+        Grid presets = new Grid(m, 70, 6, 4);
+        TextView preview = text(m, "", 16, TEXT, true);
+        preview.setTag("inv-move-preview");
+        EditText note = input(m, "", MainActivity.T_TEXT);
+        note.setTag("inv-move-note");
+        TextView noteLabel = m.label("");
+        Runnable[] update = {null};
+        for (int i = 0; i < reasons.length; i++) {
+            final int idx = i;
+            rb[i] = BookingScreen.choiceButton(m, labels[i]);
+            rb[i].setTag("inv-reason-" + reasons[i]);
+            rb[i].setOnClickListener(v -> { sel[0] = idx; update[0].run(); });
+            g.addView(rb[i]);
+        }
+        for (int add : new int[]{1, 6, 12, 24}) {
+            Button b = BookingScreen.choiceButton(m, "+" + add);
+            b.setOnClickListener(v -> { int cur; try { cur = Integer.parseInt(qty.getText().toString().trim()); } catch (Exception ex) { cur = 0; } qty.setText(String.valueOf(cur + add)); });
+            presets.addView(b);
+        }
+        update[0] = () -> {
+            String r = reasons[sel[0]];
+            for (int k = 0; k < rb.length; k++) choice(m, rb[k], k == sel[0]);
+            boolean fix = "RETTIFICA".equals(r);
+            qLabel.setText(fix ? "Pezzi contati sullo scaffale" : "CARICO".equals(r) ? "Pezzi arrivati" : "Pezzi usciti");
+            presets.setVisibility("CARICO".equals(r) ? android.view.View.VISIBLE : android.view.View.GONE);
+            noteLabel.setText(fix ? "Motivo (obbligatorio)" : "Nota (facoltativa, es. fornitore o DDT)");
+            note.setHint(fix ? "es. inventario, rotture, scaduti" : "Nota");
+            int q; try { q = Integer.parseInt(qty.getText().toString().trim()); } catch (Exception ex) { q = -1; }
+            int next = q < 0 ? -1 : "CARICO".equals(r) ? p.optInt("stock") + q : fix ? q : p.optInt("stock") - q;
+            preview.setText(q < 0 ? "" : next < 0 ? "Giacenza insufficiente" : "Dopo il movimento: " + next + " pezzi" + (fix ? " (" + (next - p.optInt("stock") >= 0 ? "+" : "") + (next - p.optInt("stock")) + ")" : ""));
+            preview.setTextColor(next < 0 && q >= 0 ? DANGER : TEXT);
+        };
+        qty.addTextChangedListener(MainActivity.watcher(x -> update[0].run()));
+        sh.box.addView(g, lpm(-1, -2, 0));
+        sh.box.addView(qLabel);
+        sh.box.addView(qty, lp(-1, -2));
+        sh.box.addView(presets, lpm(-1, -2, 0));
+        sh.box.addView(preview);
+        sh.box.addView(noteLabel);
+        sh.box.addView(note, lp(-1, -2));
+        update[0].run();
+        Button save = big(m, "Registra", BRAND);
+        save.setTag("inv-move-save");
         save.setOnClickListener(v -> {
             try {
-                String reason = reasons[sp.getSelectedItemPosition()];
+                String reason = reasons[sel[0]];
                 int q = Integer.parseInt(qty.getText().toString().trim());
                 if ("RETTIFICA".equals(reason) ? q < 0 : q <= 0) { m.toast("Quantità non valida"); return; }
                 if (!"RETTIFICA".equals(reason) && !"CARICO".equals(reason) && q > p.optInt("stock")) { m.toast("Giacenza insufficiente"); return; }
+                if ("RETTIFICA".equals(reason) && note.getText().toString().trim().length() < 3) { m.toast("Scrivi il motivo della rettifica"); return; }
                 JSONObject d = new JSONObject().put("productId", p.getString("id")).put("reason", reason).put("quantity", q);
                 if (!note.getText().toString().trim().isEmpty()) d.put("note", note.getText().toString().trim());
-                if (m.enqueue("stock.move", d, "Movimento registrato")) { sh.dialog.dismiss(); m.refreshTab.run(); }
+                if (m.enqueue("stock.move", d, "Movimento registrato")) { sh.dialog.dismiss(); if (m.refreshTab != null) m.refreshTab.run(); }
             } catch (Exception ex) { m.toast("Quantità non valida"); }
         });
         sh.box.addView(save, lpm(-1, -2, dp(m, 4)));
         m.closeButton(sh);
         sh.dialog.show();
+        qty.requestFocus();
     }
 
     static void newCategory(MainActivity m) {

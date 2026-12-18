@@ -215,7 +215,11 @@ public final class Engine {
             catch (Api.HttpError h) { if (h.status == 401 || h.status == 403) httpError[0] = h; throw h; }
         });
         opResults.putAll(r.responses);
-        for (java.util.Map.Entry<String, JSONObject> x : r.responses.entrySet()) db.settleCash(x.getKey(), x.getValue().optBoolean("ok"));
+        for (java.util.Map.Entry<String, JSONObject> x : r.responses.entrySet()) {
+            JSONObject res = x.getValue().optJSONObject("result");
+            if (x.getValue().optBoolean("ok") && res != null && res.has("saleId") && res.has("total")) db.settleCashAmount(x.getKey(), res.optString("total"));
+            db.settleCash(x.getKey(), x.getValue().optBoolean("ok"));
+        }
         if (httpError[0] != null) throw httpError[0];
         if (r.failed > 0) notifyChanged();
         return r;
@@ -525,6 +529,7 @@ public final class Engine {
         db.insert(id, type, op, Instant.now().toString(), data);
         // Registro cassa: in attesa finché il server non conferma (rifiuto = riga cancellata), vedi flushOutbox.
         if ("payment.record".equals(type)) db.logCash(id, data.optString("appointmentId"), data.optString("amount"), data.optString("method"), operator == null ? "" : operator.optString("name"), CashLog.INCASSO, CashLog.PENDING);
+        if ("sale.quick".equals(type)) db.logCash(id, null, data.optString("total"), data.optString("method"), operator == null ? "" : operator.optString("name"), CashLog.VENDITA, CashLog.PENDING);
         synchronized (this) { applyLocal(type, data, null); persistSnapshot(); }
         notifyChanged();
         syncOutboxSoon();

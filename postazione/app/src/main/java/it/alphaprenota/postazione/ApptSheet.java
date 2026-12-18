@@ -89,6 +89,11 @@ final class ApptSheet {
                 try { m.enqueue("appointment.product.remove", new JSONObject().put("lineId", p.getString("id")), "Articolo rimosso"); d.dismiss(); show(m, id); } catch (Exception ex) { m.toast(ex.getMessage()); }
             })));
         }
+        if (edit && productsEditable && e.inventory().optBoolean("enabled")) {
+            Button addP = btn(m, "+ Prodotto", () -> { d.dismiss(); addProduct(m, id); });
+            addP.setTag("appt-product");
+            box.addView(addP, lpm(-1, -2, dp(m, 2)));
+        }
         box.addView(m.row("Totale", Money.fmt(a.optString("total"))));
         box.addView(m.row("Pagato", Money.fmt(a.optString("amountPaid"))));
         // v9: pagamento online (Stripe), già compreso in "Pagato"
@@ -139,7 +144,6 @@ final class ApptSheet {
         if (edit && (booked || confirmed)) mods.add(tagged(btn(m, "Sposta", () -> { d.dismiss(); reschedule(m, id); }), "appt-move"));
         if (edit && act) mods.add(tagged(btn(m, "Cambia servizio", () -> { d.dismiss(); changeService(m, id); }), "appt-service"));
         if (edit && act) mods.add(tagged(btn(m, "+ Aggiuntivo", () -> { d.dismiss(); addExtra(m, id); }), "appt-extra"));
-        if (edit && productsEditable && e.inventory().optBoolean("enabled")) mods.add(tagged(btn(m, "+ Articolo", () -> { d.dismiss(); addProduct(m, id); }), "appt-product"));
         if (cash && !closed) mods.add(tagged(btn(m, "Modifica prezzo", () -> { d.dismiss(); editPrice(m, id); }), "appt-price"));
         if ((e.can("cassa.storno") || e.isAdmin()) && Money.of(a.optString("amountPaid")).signum() > 0 && !a.optString("customerId").isEmpty())
             mods.add(tagged(btn(m, "Storna incasso", () -> { d.dismiss(); ReversalScreens.forAppointment(m, id, a.optString("customerId")); }), "appt-reverse"));
@@ -409,48 +413,29 @@ final class ApptSheet {
     }
 
     // ------------------------------------------------------------------ articoli
-    static void addProduct(MainActivity m, String id) {
-        Engine e = m.engine;
-        List<JSONObject> products = e.inventoryItems("products");
-        MainActivity.Sheet sh = m.newSheet("Aggiungi articolo");
-        List<String> labels = new ArrayList<>();
-        labels.add("Riga libera (senza magazzino)");
-        for (JSONObject p : products) labels.add(p.optString("name") + " · " + Money.fmt(p.optString("salePrice")) + " · giac. " + p.optInt("stock"));
-        Spinner sp = m.spinner(labels);
-        sh.box.addView(m.label("Articolo"));
-        sh.box.addView(sp, lp(-1, dp(m, 52)));
-        EditText qty = m.field(sh.box, "Quantità", "1", MainActivity.T_INT);
-        LinearLayout free = vbox(m);
-        EditText desc = m.field(free, "Descrizione", "", MainActivity.T_TEXT);
-        EditText price = m.field(free, "Prezzo unitario (€)", "", MainActivity.T_MONEY);
-        sh.box.addView(free);
-        sp.setOnItemSelectedListener(new android.widget.AdapterView.OnItemSelectedListener() {
-            public void onItemSelected(android.widget.AdapterView<?> p, View v, int pos, long l) { free.setVisibility(pos == 0 ? View.VISIBLE : View.GONE); }
-            public void onNothingSelected(android.widget.AdapterView<?> p) {}
+    static void addProduct(MainActivity m, String id) { addProduct(m, id, () -> show(m, id)); }
+
+    /** "+ Prodotto": scelta rapida (consigliati per i servizi dell'appuntamento, scanner, quantità) → appointment.product.add per riga. */
+    static void addProduct(MainActivity m, String id, Runnable after) {
+        JSONObject a = m.engine.find("appointments", id);
+        if (a == null) return;
+        List<String> serviceIds = new ArrayList<>();
+        serviceIds.add(a.optString("serviceId"));
+        JSONArray extras = a.optJSONArray("extras");
+        if (extras != null) for (int i = 0; i < extras.length(); i++) serviceIds.add(extras.optJSONObject(i).optString("serviceId"));
+        ProductPicker.open(m, "Prodotti · " + a.optString("customerName"), serviceIds, "Aggiungi", lines -> {
+            int added = 0;
+            for (JSONObject l : lines) {
+                try {
+                    JSONObject data = new JSONObject().put("appointmentId", id).put("lineId", Crypto.uuid()).put("quantity", l.getInt("quantity"));
+                    if (l.has("productId")) data.put("productId", l.getString("productId"));
+                    else data.put("description", l.getString("description")).put("unitPrice", l.getString("unitPrice"));
+                    if (m.enqueue("appointment.product.add", data, null)) added++;
+                } catch (Exception ex) { m.toast(ex.getMessage()); }
+            }
+            if (added > 0) m.toast(added == 1 ? "Prodotto aggiunto" : added + " prodotti aggiunti");
+            if (after != null) after.run();
         });
-        android.widget.CheckBox force = overrideBox(m, sh.box, "extra-force");
-        Button save = primary(m, "Aggiungi");
-        save.setOnClickListener(v -> {
-            try {
-                int q = Integer.parseInt(qty.getText().toString().trim());
-                if (q <= 0) { m.toast("Quantità non valida"); return; }
-                JSONObject data = new JSONObject().put("appointmentId", id).put("lineId", Crypto.uuid()).put("quantity", q);
-                int pos = sp.getSelectedItemPosition();
-                if (pos == 0) {
-                    BigDecimal p = MainActivity.parseMoney(price.getText().toString());
-                    if (desc.getText().toString().trim().isEmpty() || p == null || p.signum() < 0) { m.toast("Descrizione e prezzo obbligatori"); return; }
-                    data.put("description", desc.getText().toString().trim()).put("unitPrice", Money.str(p));
-                } else {
-                    JSONObject p = products.get(pos - 1);
-                    if (p.optInt("stock") < q) { m.toast("Giacenza insufficiente (" + p.optInt("stock") + ")"); return; }
-                    data.put("productId", p.getString("id"));
-                }
-                if (m.enqueue("appointment.product.add", data, "Articolo aggiunto")) { sh.dialog.dismiss(); show(m, id); }
-            } catch (Exception ex) { m.toast("Valori non validi"); }
-        });
-        sh.box.addView(save, lpm(-1, -2, dp(m, 4)));
-        m.closeButton(sh);
-        sh.dialog.show();
     }
 
     // ------------------------------------------------------------------ prezzo
