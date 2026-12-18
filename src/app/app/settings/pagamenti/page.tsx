@@ -63,6 +63,7 @@ export default async function OnlinePaymentsPage({ searchParams }: { searchParam
             <label className="checkbox-row"><input type="radio" name="depositType" value="FIXED" defaultChecked={settings.depositType === "FIXED"}/> Importo fisso €<input name="depositAmount" inputMode="decimal" defaultValue={settings.depositType === "FIXED" ? (settings.depositValue / 100).toFixed(2).replace(".", ",") : "10,00"} aria-label="Importo acconto" style={{ maxWidth: 110 }}/></label>
           </fieldset>
           <label>Rimborso completo se il cliente annulla almeno<span style={{ display: "flex", alignItems: "center", gap: 8 }}><input name="refundHours" type="number" min={0} max={720} defaultValue={settings.refundHours} style={{ maxWidth: 90 }}/> ore prima dell’appuntamento</span></label>
+          <p className="muted" data-testid="refund-fee-note">Sui rimborsi Stripe non restituisce la propria commissione (circa 1,5% + 0,25 €): resta a carico del salone. La commissione Alpha viene invece restituita.</p>
           <p className="muted">Annullamenti successivi o mancate presentazioni: l’importo pagato viene trattenuto. Puoi sempre rimborsare manualmente dall’appuntamento.</p>
           {services.length ? <details className="service-category"><summary>Regole per singolo servizio<span>{services.filter(s => s.online_payment_mode).length} eccezioni</span></summary><div className="compact-form stacked">
             <p className="muted">Ad esempio: nessun pagamento per il salone, acconto obbligatorio solo per alcuni servizi.</p>

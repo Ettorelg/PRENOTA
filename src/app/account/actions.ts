@@ -17,6 +17,7 @@ export async function cancelCustomerAppointment(formData: FormData) {
 
   await cancelAppointmentAsCustomer(id, { userId: session.user.id, note: "Cancellato dal cliente" });
   revalidatePath("/account");
+  redirect("/account");
 }
 
 export async function rescheduleCustomerAppointment(formData: FormData) {

@@ -737,3 +737,5 @@ body:has(.agenda-shell) > .site-footer { display:none; }
 .booking-submit-button:disabled { opacity: .7; cursor: progress; }
 .booking-spinner { width: 16px; height: 16px; border: 2px solid currentColor; border-right-color: transparent; border-radius: 50%; animation: booking-spin .7s linear infinite; }
 @keyframes booking-spin { to { transform: rotate(360deg); } }
+.customer-cancel-confirm { grid-column: 1 / -1; margin-top: 10px; padding: 12px 14px; border: 1px solid #e3b9b0; border-radius: 12px; background: #fff6f4; }
+.customer-cancel-confirm p { margin: 0 0 8px; }
