@@ -230,6 +230,57 @@ public class UiSmokeTest {
         assertEquals("30.00", created.getString("total"));
     }
 
+    Outbox.Op lastOp(String type) { Outbox.Op op = null; for (Outbox.Op o : engine.db.pending(100)) if (type.equals(o.type)) op = o; return op; }
+
+    /** Home: card "Prossimo cliente" con Arrivato e Incassa a un tocco (0.13.0). */
+    @Test public void homeNextCustomerOneTapActions() throws Exception {
+        nav("home");
+        org.junit.Assume.assumeTrue("a1 (23:00) ancora in arrivo", !HomeScreen.upcoming(engine, engine.appointmentsOn(LocalDate.now(engine.zone()))).isEmpty());
+        assertNotNull(tagged("home-next"));
+        assertNotNull("nuova prenotazione in primo piano", tagged("home-new"));
+        android.widget.Button pay = (android.widget.Button) tagged("home-pay");
+        assertEquals("Incassa " + Money.fmt("33.00"), pay.getText().toString().replace('\n', ' '));
+        float density = m.getResources().getDisplayMetrics().density;
+        assertTrue("pulsante grande", pay.getHeight() / density >= 56);
+        assertTrue(pay.performClick()); idle();
+        assertNotNull("si apre la cassa", tagged("cassa-due"));
+        m.closeDialogs(); idle();
+        assertTrue(tagged("home-arrived").performClick()); idle();
+        Outbox.Op st = lastOp("appointment.status");
+        assertNotNull(st);
+        assertEquals("a1", st.data.getString("appointmentId"));
+        assertEquals("ARRIVED", st.data.getString("status"));
+    }
+
+    /** Cassa: metodo scelto con pulsanti grandi, il pulsante principale mostra l'importo. */
+    @Test public void cashMethodButtonsRecordChosenMethod() throws Exception {
+        m.incassa("a1"); idle();
+        android.widget.Button ok = (android.widget.Button) tagged("cassa-confirm");
+        assertEquals("Incassa " + Money.fmt("33.00"), ok.getText().toString());
+        ((android.widget.EditText) tagged("cassa-amount")).setText("20,00"); idle();
+        assertEquals("Incassa " + Money.fmt("20.00"), ok.getText().toString());
+        assertTrue(tagged("method-CASH").isSelected());
+        assertTrue(tagged("method-CARD").performClick()); idle();
+        assertTrue(tagged("method-CARD").isSelected());
+        assertFalse(tagged("method-CASH").isSelected());
+        assertTrue(ok.performClick()); idle();
+        Outbox.Op pay = lastOp("payment.record");
+        assertNotNull(pay);
+        assertEquals("CARD", pay.data.getString("method"));
+        assertEquals("20.00", pay.data.getString("amount"));
+    }
+
+    /** Prenotazione: avanzamento a passi aggiornato man mano. */
+    @Test public void bookingShowsStepProgress() throws Exception {
+        m.newAppointment("t1", null); idle();
+        android.widget.TextView p = (android.widget.TextView) tagged("booking-progress");
+        assertTrue(p.getText().toString().startsWith("1 Cliente"));
+        ((android.widget.CheckBox) tagged("svc-s1")).setChecked(true); idle();
+        assertTrue(p.getText().toString().contains("✓ Servizi"));
+        ((android.widget.CheckBox) tagged("booking-new-customer")).setChecked(true); idle();
+        assertTrue(p.getText().toString().startsWith("✓ Cliente"));
+    }
+
     @Test public void appointmentSheetAndCashShowAlertAndWalletOptions() throws Exception {
         m.appointmentSheet("a1"); idle();
         assertNotNull(tagged("customer-alert"));

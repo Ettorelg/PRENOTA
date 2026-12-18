@@ -1115,7 +1115,12 @@ public class MainActivity extends Activity {
         Dialog d = sheet();
         LinearLayout box = vbox(this);
         card(this, box);
-        box.addView(text(this, "Nuovo appuntamento · " + day.format(DateTimeFormatter.ofPattern("d MMM", Locale.ITALY)), 20, TEXT, true));
+        box.addView(text(this, "Nuova prenotazione · " + day.format(DateTimeFormatter.ofPattern("EEEE d MMM", Locale.ITALY)), 22, TEXT, true));
+        // avanzamento: tre passi sempre visibili (Cliente → Servizi → Quando), con spunta quando completati
+        TextView progress = text(this, "", 15, MUTED, true);
+        progress.setTag("booking-progress");
+        progress.setPadding(0, dp(this, 4), 0, 0);
+        box.addView(progress);
         Spinner staffSp = spinner(names(staff));
         for (int i = 0; i < staff.size(); i++) if (staff.get(i).optString("id").equals(staffId)) staffSp.setSelection(i);
         List<String> slots = new ArrayList<>();
@@ -1123,12 +1128,13 @@ public class MainActivity extends Activity {
         Spinner timeSp = spinner(slots);
         LocalTime t0 = time != null ? time : LocalTime.of(Math.max(6, Math.min(22, LocalTime.now(engine.zone()).getHour() + 1)), 0);
         timeSp.setSelection(Math.max(0, Math.min(slots.size() - 1, (t0.getHour() * 60 + t0.getMinute() - 360) / 15)));
-        box.addView(label("Collaboratore")); box.addView(staffSp, lp(-1, dp(this, 52)));
-        box.addView(label("Ora di inizio")); box.addView(timeSp, lp(-1, dp(this, 52)));
         // Più servizi: il primo spuntato è il principale, gli altri sono aggiuntivi in sequenza (stessa logica della prenotazione online)
-        box.addView(label("Servizi (puoi sceglierne più di uno)"));
         List<JSONObject> picked = new ArrayList<>();
-        TextView totalLabel = text(this, "Nessun servizio scelto", 16, BRAND, true);
+        TextView totalLabel = text(this, "Nessun servizio scelto", 17, BRAND, true);
+        totalLabel.setPadding(0, dp(this, 6), 0, 0);
+        final JSONObject[] chosen = {null};
+        CheckBox isNew = new CheckBox(this);
+        Runnable[] progressRef = {null};
         totalLabel.setTag("services-total");
         // v8: categorie animali, durata e prezzo seguono la taglia dell'animale scelto
         final Pets.Picker petPicker = Pets.enabled(engine) && !Pets.boarding(engine) ? Pets.picker(this) : null;
@@ -1141,6 +1147,7 @@ public class MainActivity extends Activity {
                 price = price.add(Money.of(sv.optString("price")));
                 names.append(i == 0 ? "" : " + ").append(orig.optString("name"));
             }
+            if (progressRef[0] != null) progressRef[0].run();
             totalLabel.setText(picked.isEmpty() ? "Nessun servizio scelto" : "Totale " + minutes + " min · " + Money.fmt(Money.str(price)) + (size == null ? "" : " · taglia " + Pets.sizeLabel(size).toLowerCase(Locale.ITALY)) + "\n" + names);
         };
         if (petPicker != null) petPicker.onChange = () -> { try { refreshTotal.run(); } catch (Exception ignored) {} };
@@ -1159,24 +1166,21 @@ public class MainActivity extends Activity {
             CheckBox cb = new CheckBox(this);
             cb.setText(sv.optString("name") + " · " + (petPicker != null && Pets.hasSizes(engine, sv.optString("id")) ? Pets.range(engine, sv) : sv.optInt("durationMinutes") + " min · " + Money.fmt(sv.optString("price"))));
             cb.setTextSize(16);
-            cb.setMinHeight(dp(this, 44));
+            cb.setMinHeight(dp(this, 52));
             cb.setTag("svc-" + sv.optString("id"));
             cb.setOnCheckedChangeListener((b, on) -> { if (on) { if (!picked.contains(sv)) picked.add(sv); } else picked.remove(sv); refreshTotal.run(); });
             svcBox.addView(cb);
         }
-        box.addView(svcBox, lp(-1, -2));
-        box.addView(totalLabel);
-        box.addView(label("Cliente"));
         EditText search = input(this, "Cerca cliente (nome o telefono)", InputType.TYPE_CLASS_TEXT);
-        box.addView(search, lpm(-1, -2, dp(this, 2)));
         LinearLayout results = vbox(this);
+        box.addView(step(this, 1, "Cliente"));
+        box.addView(search, lpm(-1, -2, dp(this, 2)));
         box.addView(results);
-        final JSONObject[] chosen = {null};
-        TextView chosenLabel = text(this, "", 16, BRAND, true);
+        TextView chosenLabel = text(this, "", 18, OK, true);
         box.addView(chosenLabel);
         LinearLayout alertBox = vbox(this);
         box.addView(alertBox);
-        CheckBox isNew = new CheckBox(this); isNew.setText("Nuovo cliente"); isNew.setTextSize(16);
+        isNew.setText("Nuovo cliente"); isNew.setTag("booking-new-customer"); isNew.setTextSize(16); isNew.setMinHeight(dp(this, 52));
         box.addView(isNew);
         LinearLayout newBox = vbox(this);
         EditText nName = input(this, "Nome e cognome", InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_FLAG_CAP_WORDS);
@@ -1185,26 +1189,47 @@ public class MainActivity extends Activity {
         newBox.addView(nName, lpm(-1, -2, dp(this, 2))); newBox.addView(nPhone, lpm(-1, -2, dp(this, 2))); newBox.addView(nEmail, lpm(-1, -2, dp(this, 2)));
         newBox.setVisibility(View.GONE);
         box.addView(newBox);
-        isNew.setOnCheckedChangeListener((b, c) -> { newBox.setVisibility(c ? View.VISIBLE : View.GONE); search.setEnabled(!c); if (c) { chosen[0] = null; chosenLabel.setText(""); alertBox.removeAllViews(); results.removeAllViews(); if (petPicker != null) Pets.setOwner(this, petPicker, null); } });
+        isNew.setOnCheckedChangeListener((b, c) -> { newBox.setVisibility(c ? View.VISIBLE : View.GONE); search.setEnabled(!c); if (progressRef[0] != null) progressRef[0].run(); if (c) { chosen[0] = null; chosenLabel.setText(""); alertBox.removeAllViews(); results.removeAllViews(); if (petPicker != null) Pets.setOwner(this, petPicker, null); } });
         if (petPicker != null) box.addView(petPicker.view);
+        box.addView(step(this, 2, "Servizi"));
+        box.addView(svcBox, lp(-1, -2));
+        box.addView(totalLabel);
+        box.addView(step(this, 3, "Quando e con chi"));
+        LinearLayout when = tablet(this) ? hbox(this) : vbox(this);
+        LinearLayout wStaff = vbox(this), wTime = vbox(this);
+        wStaff.addView(label("Collaboratore")); wStaff.addView(staffSp, lp(-1, dp(this, 56)));
+        wTime.addView(label("Ora di inizio")); wTime.addView(timeSp, lp(-1, dp(this, 56)));
+        if (tablet(this)) { when.addView(wStaff, weight(1)); when.addView(gap(this, 10)); when.addView(wTime, weight(1)); }
+        else { when.addView(wStaff, lp(-1, -2)); when.addView(wTime, lp(-1, -2)); }
+        box.addView(when, lp(-1, -2));
+        box.addView(label("Note"));
         EditText notes = input(this, "Note (facoltative)", InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_FLAG_CAP_SENTENCES);
         box.addView(notes, lpm(-1, -2, dp(this, 2)));
         search.addTextChangedListener(watcher(q -> {
             results.removeAllViews();
             if (q.trim().length() < 2) return;
             for (JSONObject c : searchCustomers(q, 6)) {
-                TextView r = text(this, c.optString("name") + "  " + c.optString("phone"), 16, TEXT, false);
-                r.setPadding(dp(this, 10), dp(this, 12), dp(this, 10), dp(this, 12));
-                r.setOnClickListener(v -> { chosen[0] = c; chosenLabel.setText("✓ " + c.optString("name")); results.removeAllViews(); showCustomerAlert(alertBox, c); if (petPicker != null) Pets.setOwner(this, petPicker, c.optString("id")); });
+                TextView r = text(this, c.optString("name") + "  " + c.optString("phone"), 17, TEXT, false);
+                r.setPadding(dp(this, 14), 0, dp(this, 14), 0);
+                r.setGravity(android.view.Gravity.CENTER_VERTICAL);
+                r.setMinHeight(dp(this, 52));
+                r.setBackground(round(WHITE, dp(this, 8), dp(this, 1), LINE));
+                LinearLayout.LayoutParams rp = lp(-1, -2); rp.topMargin = dp(this, 4);
+                r.setLayoutParams(rp);
+                r.setOnClickListener(v -> { chosen[0] = c; chosenLabel.setText("✓ " + c.optString("name")); if (progressRef[0] != null) progressRef[0].run(); results.removeAllViews(); showCustomerAlert(alertBox, c); if (petPicker != null) Pets.setOwner(this, petPicker, c.optString("id")); });
                 results.addView(r);
             }
         }));
+        progressRef[0] = () -> progress.setText((chosen[0] != null || isNew.isChecked() ? "✓ " : "1 ") + "Cliente   ›   " + (picked.isEmpty() ? "2 " : "✓ ") + "Servizi   ›   3 Quando");
+        progressRef[0].run();
         TextView err = text(this, "", 15, DANGER, false);
         box.addView(err);
         LinearLayout buttons = hbox(this);
-        Button cancel = secondary(this, "Annulla"), save = primary(this, "Salva appuntamento");
+        Button cancel = secondary(this, "Annulla"), save = big(this, "Salva appuntamento", BRAND);
         buttons.addView(cancel, weight(1)); buttons.addView(gap(this, 8)); buttons.addView(save, weight(2));
-        box.addView(buttons, lpm(-1, -2, dp(this, 4)));
+        cancel.setMinHeight(dp(this, 64)); cancel.setMinimumHeight(dp(this, 64));
+        buttons.setPadding(dp(this, 16), dp(this, 8), dp(this, 16), dp(this, 12));
+        buttons.setBackgroundColor(WHITE);
         cancel.setOnClickListener(v -> d.dismiss());
         save.setOnClickListener(v -> {
             try {
@@ -1254,8 +1279,13 @@ public class MainActivity extends Activity {
             } catch (Exception e) { err.setText(e.getMessage()); }
         });
         ScrollView sv = new ScrollView(this);
+        box.setBackground(null);
         sv.addView(box);
-        d.setContentView(sv);
+        LinearLayout frame = vbox(this);
+        frame.setBackground(round(WHITE, dp(this, 12), dp(this, 1), LINE));
+        frame.addView(sv, new LinearLayout.LayoutParams(-1, -2, 1f));
+        frame.addView(buttons, lp(-1, -2));
+        d.setContentView(frame);
         d.show();
     }
 
@@ -1326,55 +1356,90 @@ public class MainActivity extends Activity {
         Dialog d = sheet();
         LinearLayout box = vbox(this);
         card(this, box);
-        box.addView(text(this, "Incassa · " + a.optString("customerName"), 20, TEXT, true));
-        box.addView(text(this, a.optString("serviceName") + " · residuo " + Money.fmt(residual), 15, MUTED, false));
+        box.addView(text(this, "Incassa · " + a.optString("customerName"), 22, TEXT, true));
+        box.addView(text(this, a.optString("serviceName"), 15, MUTED, false));
         // v9: parte pagata online da registrare sullo scontrino come pagamento elettronico
         final BigDecimal prepaid = engine.prepaidToFiscalize(appointmentId);
-        String online = Labels.onlinePayment(a);
-        if (online != null) box.addView(text(this, online, 15, BRAND, true));
-        if (prepaid.signum() > 0) box.addView(text(this, "Scontrino: totale " + Money.fmt(prepaid.add(residual.max(BigDecimal.ZERO))) + " · elettronico (online) " + Money.fmt(prepaid) + " + incasso ora", 14, MUTED, false));
         JSONObject payer = engine.find("customers", a.optString("customerId"));
         if (payer != null && !Ui.str(payer, "alert").isEmpty()) box.addView(alertBanner(this, Ui.str(payer, "alert")));
-        box.addView(label("Importo (€)"));
+        // riepilogo: totale, già pagato (online o prima), da incassare in grande
+        BigDecimal paid = Money.of(a.optString("amountPaid"));
+        LinearLayout sum = vbox(this);
+        sum.setTag("cassa-summary");
+        sum.setBackground(round(BRAND_SOFT, dp(this, 12), 0, 0));
+        sum.setPadding(dp(this, 16), dp(this, 12), dp(this, 16), dp(this, 12));
+        sum.addView(sumRow("Totale", Money.fmt(a.optString("total")), 17, TEXT));
+        String online = Labels.onlinePayment(a);
+        if (paid.signum() > 0) sum.addView(sumRow(online != null ? "Già pagato online" : "Già pagato", "− " + Money.fmt(paid), 17, OK));
+        if (online != null) { TextView o = text(this, online, 14, OK, false); sum.addView(o); }
+        LinearLayout due = sumRow("Da incassare", Money.fmt(residual.max(BigDecimal.ZERO)), 26, TEXT);
+        due.setTag("cassa-due");
+        LinearLayout.LayoutParams dlp = lp(-1, -2); dlp.topMargin = dp(this, 6);
+        sum.addView(due, dlp);
+        if (prepaid.signum() > 0) sum.addView(text(this, "Scontrino: totale " + Money.fmt(prepaid.add(residual.max(BigDecimal.ZERO))) + " · elettronico (online) " + Money.fmt(prepaid) + " + incasso ora", 14, MUTED, false));
+        LinearLayout.LayoutParams slp = lp(-1, -2); slp.topMargin = dp(this, 10);
+        box.addView(sum, slp);
+        box.addView(label("Importo da incassare ora (€)"));
         EditText amount = input(this, "0,00", InputType.TYPE_CLASS_NUMBER | InputType.TYPE_NUMBER_FLAG_DECIMAL);
-        amount.setText(Money.str(residual).replace('.', ','));
-        amount.setTextSize(26);
+        amount.setTag("cassa-amount");
+        amount.setText(Money.str(residual.max(BigDecimal.ZERO)).replace('.', ','));
+        amount.setTextSize(28);
+        amount.setTypeface(android.graphics.Typeface.DEFAULT_BOLD);
         box.addView(amount, lp(-1, -2));
-        box.addView(label("Metodo"));
-        RadioGroup methods = new RadioGroup(this);
-        methods.setOrientation(LinearLayout.HORIZONTAL);
+        box.addView(label("Come paga"));
         String[] codes = {"CASH", "CARD", "TRANSFER", "OTHER"};
-        for (int i = 0; i < codes.length; i++) {
-            RadioButton r = new RadioButton(this); r.setText(Labels.method(codes[i])); r.setTextSize(17); r.setId(1000 + i);
-            r.setPadding(0, dp(this, 10), dp(this, 18), dp(this, 10));
-            methods.addView(r);
-        }
-        methods.check(1000);
-        android.widget.HorizontalScrollView methodsScroll = new android.widget.HorizontalScrollView(this);
-        methodsScroll.addView(methods);
-        box.addView(methodsScroll);
+        final int[] sel = {0};
+        Grid methods = new Grid(this, 120, 8, 4);
+        Button[] mb = new Button[codes.length];
         CheckBox fiscal = new CheckBox(this);
         fiscal.setTextSize(16);
+        fiscal.setMinHeight(dp(this, 48));
         String unavailable = engine.fiscalUnavailableReason();
         boolean fiscalAllowed = engine.can("cassa.fiscale") && unavailable == null;
         fiscal.setText(fiscalAllowed ? "Emetti scontrino (" + engine.fiscalModel().replace("AXON_", "Axon ") + ")" : "Scontrino non disponibile: " + (unavailable != null ? unavailable : "permesso cassa.fiscale mancante"));
         fiscal.setChecked(fiscalAllowed);
         fiscal.setEnabled(fiscalAllowed);
-        methods.setOnCheckedChangeListener((g, id) -> { boolean ok = fiscalAllowed && (id == 1000 || id == 1001); fiscal.setEnabled(ok); fiscal.setChecked(ok); });
+        for (int i = 0; i < codes.length; i++) {
+            final int idx = i;
+            mb[i] = button(this, Labels.method(codes[i]), WHITE, TEXT);
+            mb[i].setTextSize(18); mb[i].setSingleLine(true); mb[i].setGravity(android.view.Gravity.CENTER); mb[i].setPadding(dp(this, 6), 0, dp(this, 6), 0);
+            mb[i].setMinHeight(dp(this, 60)); mb[i].setMinimumHeight(dp(this, 60));
+            mb[i].setTag("method-" + codes[i]);
+            mb[i].setOnClickListener(v -> {
+                sel[0] = idx;
+                for (int k = 0; k < mb.length; k++) choice(this, mb[k], k == idx);
+                boolean ok2 = fiscalAllowed && (idx == 0 || idx == 1); fiscal.setEnabled(ok2); fiscal.setChecked(ok2);
+            });
+            choice(this, mb[i], i == 0);
+            methods.addView(mb[i]);
+        }
+        box.addView(methods, lp(-1, -2));
         box.addView(fiscal);
         if (engine.apiVersion() >= 6 && residual.signum() > 0) WalletScreens.cashOptions(this, box, a, d);
         TextView err = text(this, "", 15, DANGER, false);
         box.addView(err);
         LinearLayout buttons = hbox(this);
-        Button cancel = secondary(this, "Annulla"), ok = primary(this, "Registra incasso");
-        buttons.addView(cancel, weight(1)); buttons.addView(gap(this, 8)); buttons.addView(ok, weight(2));
-        box.addView(buttons, lpm(-1, -2, dp(this, 4)));
+        Button cancel = secondary(this, "Annulla"), ok = big(this, "Incassa", OK);
+        ok.setTag("cassa-confirm");
+        ok.setSingleLine(true);
+        Runnable okLabel = () -> {
+            String raw = amount.getText().toString().trim().replace(',', '.');
+            BigDecimal v; try { v = new BigDecimal(raw); } catch (Exception ex) { v = null; }
+            ok.setText(v == null ? "Incassa" : v.signum() == 0 && prepaid.signum() > 0 ? "Emetti scontrino" : "Incassa " + Money.fmt(Money.str(v.setScale(2, java.math.RoundingMode.HALF_UP))));
+        };
+        amount.addTextChangedListener(watcher(q -> okLabel.run()));
+        okLabel.run();
+        cancel.setMinHeight(dp(this, 64)); cancel.setMinimumHeight(dp(this, 64));
+        buttons.addView(cancel, weight(1)); buttons.addView(gap(this, 10)); buttons.addView(ok, weight(2));
+        // pulsanti sempre visibili in fondo (anche su telefono orizzontale, senza scorrere)
+        buttons.setPadding(dp(this, 16), dp(this, 8), dp(this, 16), dp(this, 12));
+        buttons.setBackgroundColor(WHITE);
         cancel.setOnClickListener(v -> d.dismiss());
         ok.setOnClickListener(v -> {
             BigDecimal value;
             try { value = new BigDecimal(amount.getText().toString().trim().replace(',', '.')).setScale(2, java.math.RoundingMode.UNNECESSARY); }
             catch (Exception e) { err.setText("Importo non valido"); return; }
-            String method = codes[methods.getCheckedRadioButtonId() - 1000];
+            String method = codes[sel[0]];
             boolean emit = fiscal.isChecked() && fiscal.isEnabled();
             if (value.signum() == 0 && prepaid.signum() > 0 && emit) {
                 // Interamente prepagato: solo scontrino elettronico, nessun incasso.
@@ -1395,9 +1460,23 @@ public class MainActivity extends Activity {
             else record.run();
         });
         ScrollView sv = new ScrollView(this);
+        box.setBackground(null);
         sv.addView(box);
-        d.setContentView(sv);
+        LinearLayout frame = vbox(this);
+        frame.setBackground(round(WHITE, dp(this, 12), dp(this, 1), LINE));
+        frame.addView(sv, new LinearLayout.LayoutParams(-1, -2, 1f));
+        frame.addView(buttons, lp(-1, -2));
+        d.setContentView(frame);
         d.show();
+    }
+
+    LinearLayout sumRow(String label, String value, float sp, int color) {
+        LinearLayout r = hbox(this);
+        r.addView(text(this, label, sp == 17 ? 16 : 18, sp == 17 ? MUTED : TEXT, sp != 17), weight(1));
+        TextView v = text(this, value, sp, color, true);
+        v.setSingleLine(true);
+        r.addView(v);
+        return r;
     }
 
     @SuppressWarnings("deprecation")

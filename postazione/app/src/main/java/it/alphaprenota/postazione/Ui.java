@@ -19,6 +19,8 @@ import android.widget.TextView;
 /** Piccola libreria di viste costruite da codice (stile AlphaMenu: niente XML di layout). */
 public final class Ui {
     public static final int BRAND = 0xFF6F5145, BG = 0xFFF5F6F8, TEXT = 0xFF1F2328, MUTED = 0xFF6B7280, LINE = 0xFFE3E5E8, WHITE = 0xFFFFFFFF, DANGER = 0xFFC62828;
+    /** Verde "soldi/fatto" (Incassa, Completato) e blu "Arrivato": stessi colori in tutta l'app. */
+    public static final int OK = 0xFF2E7D32, INFO = 0xFF1E88E5, BRAND_SOFT = 0xFFF3ECE9;
 
     private Ui() {}
 
@@ -41,7 +43,7 @@ public final class Ui {
     public static Button button(Context c, String label, int bg, int fg) {
         Button b = new Button(c);
         b.setText(label); b.setAllCaps(false); b.setTextSize(16); b.setTextColor(fg);
-        b.setMinHeight(dp(c, 52)); b.setMinimumHeight(dp(c, 52));
+        b.setMinHeight(dp(c, 56)); b.setMinimumHeight(dp(c, 56));
         b.setPadding(dp(c, 18), 0, dp(c, 18), 0);
         b.setBackground(new RippleDrawable(ColorStateList.valueOf(0x33000000), round(bg, dp(c, 10), bg == WHITE ? dp(c, 1) : 0, LINE), null));
         b.setStateListAnimator(null);
@@ -50,6 +52,36 @@ public final class Ui {
 
     public static Button primary(Context c, String label) { return button(c, label, BRAND, WHITE); }
     public static Button secondary(Context c, String label) { return button(c, label, WHITE, TEXT); }
+
+    /** Azione principale della schermata: alta 64dp, testo grande in grassetto. */
+    public static Button big(Context c, String label, int bg) {
+        Button b = button(c, label, bg, WHITE);
+        b.setTextSize(20); b.setTypeface(Typeface.DEFAULT_BOLD);
+        b.setMinHeight(dp(c, 64)); b.setMinimumHeight(dp(c, 64));
+        return b;
+    }
+
+    /** Pulsante "a scelta" (metodo di pagamento, filtri): pieno quando selezionato, bordato altrimenti. */
+    public static void choice(Context c, Button b, boolean selected) {
+        b.setSelected(selected);
+        b.setTextColor(selected ? WHITE : TEXT);
+        b.setTypeface(selected ? Typeface.DEFAULT_BOLD : Typeface.DEFAULT);
+        b.setBackground(new RippleDrawable(ColorStateList.valueOf(0x33000000), round(selected ? BRAND : WHITE, dp(c, 10), dp(c, selected ? 0 : 1), LINE), null));
+    }
+
+    /** Intestazione di un passo numerato (es. "1  Cliente"). */
+    public static LinearLayout step(Context c, int n, String title) {
+        LinearLayout h = hbox(c);
+        TextView num = text(c, String.valueOf(n), 15, WHITE, true);
+        num.setGravity(Gravity.CENTER);
+        num.setBackground(round(BRAND, dp(c, 14), 0, 0));
+        h.addView(num, lp(dp(c, 28), dp(c, 28)));
+        TextView t = text(c, title, 18, TEXT, true);
+        t.setPadding(dp(c, 10), 0, 0, 0);
+        h.addView(t, weight(1));
+        h.setPadding(0, dp(c, 16), 0, dp(c, 6));
+        return h;
+    }
 
     public static EditText input(Context c, String hint, int type) {
         EditText e = new EditText(c); e.setHint(hint); e.setInputType(type); e.setTextSize(18); e.setSingleLine(type != (InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_FLAG_MULTI_LINE));
