@@ -1,6 +1,7 @@
 "use client";
 
 import { useRouter, useSearchParams } from "next/navigation";
+import { SHOW_CANCELLED_STORAGE_KEY, isCancelledEntry, visibleAgendaEntries } from "./agenda-visibility";
 import { FormEvent, useCallback, useEffect, useMemo, useState } from "react";
 import {
   addCalendarDays,
@@ -784,6 +785,20 @@ export function AgendaCalendar({ today, readOnly = false }: { today: string; rea
   );
   const [error, setError] = useState("");
   const [reschedulePending, setReschedulePending] = useState("");
+  const [showCancelled, setShowCancelled] = useState(false);
+  useEffect(() => {
+    try {
+      if (window.localStorage.getItem(SHOW_CANCELLED_STORAGE_KEY) === "1") setShowCancelled(true);
+    } catch {}
+  }, []);
+  const toggleCancelled = () =>
+    setShowCancelled((current) => {
+      const next = !current;
+      try {
+        window.localStorage.setItem(SHOW_CANCELLED_STORAGE_KEY, next ? "1" : "0");
+      } catch {}
+      return next;
+    });
 
   const load = useCallback(async () => {
     try {
@@ -864,9 +879,10 @@ export function AgendaCalendar({ today, readOnly = false }: { today: string; rea
             year: "numeric",
             timeZone: "UTC",
           }).format(new Date(`${date}T12:00:00Z`));
+  const shownEntries = visibleAgendaEntries(data.entries, showCancelled);
   const dayTimes = Array.from(
     new Set(
-      data.entries
+      shownEntries
         .filter((entry) => dayForEntry(entry) === date)
         .map((entry) => time(entry.startsAt)),
     ),
@@ -951,6 +967,15 @@ export function AgendaCalendar({ today, readOnly = false }: { today: string; rea
         </div>
         <h2>{dateLabel}</h2>
         <div className="agenda-view-switch">
+          <button
+            className={showCancelled ? "active" : ""}
+            type="button"
+            aria-pressed={showCancelled}
+            data-testid="agenda-toggle-cancelled"
+            onClick={toggleCancelled}
+          >
+            {showCancelled ? "Nascondi annullati" : "Mostra annullati"}
+          </button>
           {data.canManage ? (
             <button
               type="button"
@@ -1063,7 +1088,7 @@ export function AgendaCalendar({ today, readOnly = false }: { today: string; rea
           {Array.from({ length: 12 }, (_, index) => {
             const monthStart = `${data.startDate.slice(0, 4)}-${String(index + 1).padStart(2, "0")}-01`;
             const monthKey = monthStart.slice(0, 7);
-            const monthEntries = data.entries.filter((entry) =>
+            const monthEntries = shownEntries.filter((entry) =>
               dayForEntry(entry).startsWith(monthKey),
             );
             const activeEntries = monthEntries.filter(
@@ -1114,7 +1139,7 @@ export function AgendaCalendar({ today, readOnly = false }: { today: string; rea
                   key={`empty-${index}`}
                 />
               );
-            const entries = data.entries.filter(
+            const entries = shownEntries.filter(
               (entry) => dayForEntry(entry) === day,
             );
             return (
@@ -1134,7 +1159,7 @@ export function AgendaCalendar({ today, readOnly = false }: { today: string; rea
                 <span className="month-day-entries">
                   {entries.slice(0, 3).map((entry) => (
                     <span
-                      className={`month-entry status-${entry.status.toLowerCase()}`}
+                      className={`month-entry status-${entry.status.toLowerCase()}${isCancelledEntry(entry) ? " agenda-cancelled" : ""}`}
                       key={entry.id}
                     >
                       <strong>{time(entry.startsAt)}</strong>{" "}
@@ -1175,11 +1200,11 @@ export function AgendaCalendar({ today, readOnly = false }: { today: string; rea
                 </span>
                 <strong>{day.slice(8)}</strong>
               </button>
-              {data.entries
+              {shownEntries
                 .filter((entry) => dayForEntry(entry) === day)
                 .map((entry) => (
                   <article
-                    className={`agenda-appointment status-${entry.status.toLowerCase()}`}
+                    className={`agenda-appointment status-${entry.status.toLowerCase()}${isCancelledEntry(entry) ? " agenda-cancelled" : ""}`}
                     key={entry.id}
                   >
                     <span>{time(entry.startsAt)}</span>
@@ -1238,7 +1263,7 @@ export function AgendaCalendar({ today, readOnly = false }: { today: string; rea
                   <time>{slotTime}</time>
                   {data.staff.map((member) => (
                     <div className="calendar-cell" key={member.id}>
-                      {data.entries
+                      {shownEntries
                         .filter(
                           (entry) =>
                             entry.staffId === member.id &&
@@ -1246,7 +1271,7 @@ export function AgendaCalendar({ today, readOnly = false }: { today: string; rea
                         )
                         .map((entry) => (
                           <article
-                            className={`agenda-appointment status-${entry.status.toLowerCase()}`}
+                            className={`agenda-appointment status-${entry.status.toLowerCase()}${isCancelledEntry(entry) ? " agenda-cancelled" : ""}`}
                             key={entry.id}
                             role="button"
                             tabIndex={0}
