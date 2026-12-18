@@ -34,11 +34,22 @@ function assertCompatible(account: V2Account, accountId: string) {
     throw new DomainError("Configurazione Stripe del salone non compatibile con gli incassi diretti.");
 }
 
+
+/** Passaggio test → live (o viceversa): l'account salvato appartiene all'altro ambiente, quindi va ricollegato. */
+async function dropAccountFromOtherMode(businessId: string) {
+  const settings = await loadOnlinePaymentSettings(businessId);
+  if (settings.stripeAccountId && settings.livemode !== null && settings.livemode !== platformLivemode()) {
+    await db.execute(sql`update business_online_payments set stripe_account_id=null, livemode=null, card_payments_status=null, payouts_status=null, status_checked_at=null, updated_at=now() where business_id=${businessId}`);
+    return loadOnlinePaymentSettings(businessId);
+  }
+  return settings;
+}
+
 /** Rilegge l'account da Stripe e aggiorna lo stato salvato. */
 export async function refreshAccountStatus(businessId: string) {
-  const settings = await loadOnlinePaymentSettings(businessId);
-  if (!settings.stripeAccountId) return settings;
   const stripe = stripeOrThrow();
+  const settings = await dropAccountFromOtherMode(businessId);
+  if (!settings.stripeAccountId) return settings;
   const account = await stripe.v2.core.accounts.retrieve(settings.stripeAccountId, { include: [...INCLUDE] });
   assertCompatible(account, settings.stripeAccountId);
   const status = capabilityStatus(account);
@@ -50,7 +61,7 @@ export async function refreshAccountStatus(businessId: string) {
 export async function onboardingLink(businessId: string, businessName: string) {
   const stripe = stripeOrThrow();
   await ensureSettingsRow(businessId);
-  let { stripeAccountId } = await loadOnlinePaymentSettings(businessId);
+  let { stripeAccountId } = await dropAccountFromOtherMode(businessId);
   const live = platformLivemode();
   if (!stripeAccountId) {
     const account = await stripe.v2.core.accounts.create({
