@@ -12,6 +12,8 @@ public final class FiscalJournal {
     public static final String STARTED = "STARTED", EMITTED = "EMITTED", UNCERTAIN = "UNCERTAIN", NOT_SENT = "NOT_SENT",
             VERIFIED_EMITTED = "VERIFIED_EMITTED", VERIFIED_NOT_EMITTED = "VERIFIED_NOT_EMITTED";
     public static final String VOID = "VOID";
+    /** (app 0.14.1, API v12) scontrino acconto: documenta il pagamento online alla prima occasione (amount 0, prepaid = importo, elettronico). */
+    public static final String ACCONTO = "ACCONTO";
 
     public static final class Entry {
         public String id, appointmentId, model, state, detail, documentNumber, amount, method;
@@ -21,6 +23,7 @@ public final class FiscalJournal {
         /** (app 0.14.0) vendita al banco dello scontrino; kind VOID = annullo dell'originale `originalId`; data del documento (yyyy-MM-dd, dal registratore se nota). */
         public String saleId, kind, originalId, docDate;
         public boolean isVoid() { return VOID.equals(kind); }
+        public boolean isAcconto() { return ACCONTO.equals(kind); }
         public boolean emitted() { return EMITTED.equals(state) || VERIFIED_EMITTED.equals(state); }
     }
 

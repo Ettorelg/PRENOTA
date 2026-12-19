@@ -57,8 +57,8 @@ final class ClosingScreen {
 
     /** Conteggio scontrini del giorno dal registro locale: emessi (vendite), annulli, da verificare, non emessi. */
     static final class Receipts {
-        int emitted, voids, review, failed;
-        BigDecimal emittedAmount = BigDecimal.ZERO.setScale(2), voidAmount = BigDecimal.ZERO.setScale(2);
+        int emitted, voids, review, failed, acconti;
+        BigDecimal emittedAmount = BigDecimal.ZERO.setScale(2), voidAmount = BigDecimal.ZERO.setScale(2), accontiAmount = BigDecimal.ZERO.setScale(2);
         BigDecimal net() { return emittedAmount.subtract(voidAmount); }
     }
 
@@ -66,8 +66,12 @@ final class ClosingScreen {
         Receipts r = new Receipts();
         for (FiscalJournal.Entry x : all) {
             if (x.createdAt < from || x.createdAt >= to) continue;
-            if (x.emitted() && x.isVoid()) { r.voids++; r.voidAmount = r.voidAmount.add(Money.of(x.amount)); }
-            else if (x.emitted()) { r.emitted++; r.emittedAmount = r.emittedAmount.add(Money.of(x.amount)); }
+            // totale documento = incassato + parte online (elettronico); gli acconti online (v12) sono scontrini del giorno di emissione
+            if (x.emitted() && x.isVoid()) { r.voids++; r.voidAmount = r.voidAmount.add(ReceiptsScreen.total(x)); }
+            else if (x.emitted()) {
+                r.emitted++; r.emittedAmount = r.emittedAmount.add(ReceiptsScreen.total(x));
+                if (x.isAcconto()) { r.acconti++; r.accontiAmount = r.accontiAmount.add(ReceiptsScreen.total(x)); }
+            }
             else if (FiscalJournal.needsReview(x)) r.review++;
             else r.failed++;
         }
@@ -75,8 +79,12 @@ final class ClosingScreen {
     }
 
     /** Avvisi prima della chiusura (stile AlphaMenu: cosa manca o è incerto, in chiaro). Lista vuota = tutto pronto. */
-    static List<String> warnings(int queued, int pendingCash, Receipts rc, FiscalClosing.Entry closingToVerify) {
+    static List<String> warnings(int queued, int pendingCash, Receipts rc, FiscalClosing.Entry closingToVerify) { return warnings(queued, pendingCash, rc, closingToVerify, 0, 0); }
+
+    static List<String> warnings(int queued, int pendingCash, Receipts rc, FiscalClosing.Entry closingToVerify, int accontiPending, int voidTasks) {
         List<String> w = new java.util.ArrayList<>();
+        if (accontiPending > 0) w.add(accontiPending + (accontiPending == 1 ? " acconto online da scontrinare" : " acconti online da scontrinare") + ": emettili prima della Z (vanno nel giorno del pagamento o alla prima occasione).");
+        if (voidTasks > 0) w.add(voidTasks + (voidTasks == 1 ? " annullo" : " annulli") + " di scontrino acconto da fare (pagamenti online rimborsati).");
         if (closingToVerify != null) w.add("Chiusura " + closingToVerify.kind + " precedente con esito incerto: verificala prima di procedere.");
         if (rc.review > 0) w.add(rc.review + " scontrin" + (rc.review == 1 ? "o" : "i") + " con esito da verificare sul registratore.");
         if (queued > 0) w.add(queued + " operazion" + (queued == 1 ? "e" : "i") + " ancora in coda (postazione offline?): il totale del server non le include.");
@@ -120,7 +128,7 @@ final class ClosingScreen {
 
         // ---- 2. avvisi prima della Z
         Receipts rc = receipts(e.db.all(), from, to);
-        List<String> warn = warnings(e.pendingOps(), e.db.pendingPayments(), rc, FiscalClosing.blocking(e.db));
+        List<String> warn = warnings(e.pendingOps(), e.db.pendingPayments(), rc, FiscalClosing.blocking(e.db), e.accontiToFiscalize().size(), e.onlineVoidTasks().size());
         LinearLayout alerts = vbox(m);
         alerts.setTag("closing-warnings");
         alerts.setPadding(dp(m, 16), dp(m, 12), dp(m, 16), dp(m, 12));
@@ -144,6 +152,7 @@ final class ClosingScreen {
         card(m, fiscal);
         fiscal.addView(text(m, "Scontrini di oggi (registro di questa postazione)", 17, TEXT, true));
         fiscal.addView(m.row("Emessi", rc.emitted + " · " + Money.fmt(rc.emittedAmount)));
+        if (rc.acconti > 0) fiscal.addView(m.row("di cui acconti online (pagamento elettronico)", rc.acconti + " · " + Money.fmt(rc.accontiAmount)));
         if (rc.voids > 0) fiscal.addView(m.row("Annulli", rc.voids + " · −" + Money.fmt(rc.voidAmount)));
         if (rc.voids > 0) fiscal.addView(m.row("Netto scontrini", Money.fmt(rc.net())));
         fiscal.addView(m.row("Da verificare", String.valueOf(rc.review)));

@@ -72,7 +72,7 @@ export default async function OnlinePaymentsPage({ searchParams }: { searchParam
           <button className="primary-button">Salva pagamenti</button>
         </form>
       </section>
-      <section className="panel"><h2>In cassa</h2><p className="muted">Il pagato online compare in agenda e in postazione come «Pagato online · Da saldare». Allo scontrino il totale è l’intero servizio: la parte già pagata viene registrata come pagamento elettronico e il resto si incassa normalmente.</p></section>
+      <section className="panel"><h2>In cassa</h2><p className="muted">Il pagato online compare in agenda e in postazione come «Pagato online · Da saldare». Il pagamento online è un acconto: la postazione emette lo scontrino dell’importo pagato (pagamento elettronico) alla prima occasione dopo il pagamento; in salone lo scontrino copre solo il resto. Se il cliente viene rimborsato dopo lo scontrino, la postazione segnala l’annullo da fare sul registratore.</p></section>
     </>}
     <p><Link href="/app/settings">← Impostazioni</Link></p>
   </main>;

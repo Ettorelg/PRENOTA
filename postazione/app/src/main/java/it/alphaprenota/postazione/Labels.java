@@ -60,6 +60,9 @@ public final class Labels {
             case "payment.reverse": return "Storno incasso";
             case "giftcard.pay": return "Pagamento con gift card/prepagata";
             case "fiscal.receipt": return "Esito scontrino";
+            case "online.fiscal.claim": return "Presa in carico acconto online";
+            case "online.fiscal.release": return "Rilascio acconto online";
+            case "online.void.done": return "Annullo acconto fatto";
             case "appointment.reschedule": return "Spostamento appuntamento";
             case "appointment.service": return "Cambio servizio";
             case "appointment.extra.add": return "Servizio aggiuntivo";

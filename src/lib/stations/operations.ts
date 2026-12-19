@@ -8,6 +8,7 @@ import { ensureFidelitySchema } from "@/lib/ensure-fidelity-schema";
 import { ensureInventorySchema } from "@/lib/ensure-inventory-schema";
 import { ensurePaymentSchema } from "@/lib/ensure-payment-schema";
 import { ensureOnlinePaymentSchema } from "@/lib/online-payments/schema";
+import { claimAcconto, recordAccontoReceipt, recordCassaInclusion, releaseAcconto, resolveVoidTask } from "@/lib/online-payments/fiscal";
 import { ensureRescheduleSchema } from "@/lib/ensure-reschedule-schema";
 import { ensureServicePricingSchema } from "@/lib/ensure-service-pricing-schema";
 import { ensureCustomerExtrasSchema } from "@/lib/ensure-customer-extras-schema";
@@ -146,15 +147,31 @@ const HANDLERS: Record<string, Handler> = {
   "fiscal.receipt": { permission: "cassa.fiscale", run: async ({ tx, device, op, actor }) => {
     const data = z.object({ appointmentId: uuid.nullish(), amount: z.coerce.number().min(0), documentNumber: z.string().max(60).nullish(), documentDate: z.string().max(40).nullish(), outcome: z.enum(["EMITTED", "UNCERTAIN", "FAILED"]), model: z.string().max(40).nullish(), detail: z.string().max(2000).nullish(), prepaidOnline: z.coerce.number().min(0).max(100000).nullish(),
       // v11: vendita al banco e annullo (kind VOID: documento di annullo dell'originale `originalDocument`)
-      kind: z.enum(["SALE", "VOID"]).default("SALE"), saleId: uuid.nullish(), originalDocument: z.string().max(60).nullish() }).parse(op.data);
+      kind: z.enum(["SALE", "VOID", "ACCONTO"]).default("SALE"), saleId: uuid.nullish(), originalDocument: z.string().max(60).nullish(),
+      // v12: annullo dello scontrino acconto di questo appuntamento (chiude l'annullo da fare)
+      onlineAppointmentId: uuid.nullish() }).parse(op.data);
     if (data.appointmentId) await lockAppointment(tx, actor.businessId, data.appointmentId);
     // v9: scontrino che include la parte pagata online come pagamento elettronico → non va ripetuta su scontrini successivi.
     // Anche l'esito INCERTO la considera registrata (mai rischiare un doppio scontrino); un esito FAILED no.
     // Un FAILED (es. verificato "non emesso") rende di nuovo da scontrinare la parte online.
-    if (data.kind === "SALE" && data.appointmentId && (data.prepaidOnline ?? 0) > 0) await tx.execute(data.outcome === "FAILED"
-      ? sql`update appointments set online_fiscalized_at=null where id=${data.appointmentId} and business_id=${actor.businessId}`
-      : sql`update appointments set online_fiscalized_at=coalesce(online_fiscalized_at, now()) where id=${data.appointmentId} and business_id=${actor.businessId}`);
+    if (data.kind === "SALE" && data.appointmentId && (data.prepaidOnline ?? 0) > 0) await recordCassaInclusion(tx, actor.businessId, data.appointmentId, data.outcome);
+    // v12: scontrino acconto (pagamento online documentato alla prima occasione, decisione del commercialista 2026-12-19)
+    if (data.kind === "ACCONTO") {
+      if (!data.appointmentId) throw new OperationError("Scontrino acconto senza appuntamento.");
+      await recordAccontoReceipt(tx, actor.businessId, device.id, { appointmentId: data.appointmentId, amount: data.amount, outcome: data.outcome, documentNumber: data.documentNumber, documentDate: data.documentDate });
+    }
+    if (data.kind === "VOID" && data.onlineAppointmentId && data.outcome !== "FAILED") await resolveVoidTask(tx, actor.businessId, data.onlineAppointmentId, data.documentNumber);
     await tx.execute(sql`insert into fiscal_receipts(id,business_id,device_id,operator_id,appointment_id,amount,outcome,model,document_number,document_date,detail,kind,sale_id,original_document) values(${op.id},${device.businessId},${device.id},${op.operatorId ?? null},${data.appointmentId ?? null},${data.amount.toFixed(2)},${data.outcome},${data.model ?? null},${data.documentNumber ?? null},${data.documentDate ?? null},${data.detail ?? null},${data.kind},${data.saleId ?? null},${data.originalDocument ?? null}) on conflict(id) do nothing`);
+  } },
+  // ---- v12: scontrino acconto dei pagamenti online (exactly-once tra più postazioni) ----
+  "online.fiscal.claim": { permission: "cassa.fiscale", run: async ({ tx, device, actor, op }) =>
+    claimAcconto(tx, actor.businessId, device.id, z.object({ appointmentId: uuid }).parse(op.data).appointmentId) },
+  "online.fiscal.release": { permission: ADMIN, run: async ({ tx, actor, op }) =>
+    releaseAcconto(tx, actor.businessId, z.object({ appointmentId: uuid }).parse(op.data).appointmentId) },
+  // Annullo dello scontrino acconto fatto a mano sul registratore (DCR13, Dado senza riferimento, scontrini di altre postazioni)
+  "online.void.done": { permission: "cassa.fiscale", run: async ({ tx, actor, op }) => {
+    const data = z.object({ appointmentId: uuid, documentNumber: z.string().max(60).nullish() }).parse(op.data);
+    return resolveVoidTask(tx, actor.businessId, data.appointmentId, data.documentNumber);
   } },
   // Chiusura Z: stesso closingId = aggiornamento (es. esito incerto poi verificato), mai una seconda riga.
   "fiscal.closing": { permission: "chiusure", run: async ({ tx, device, op }) => {

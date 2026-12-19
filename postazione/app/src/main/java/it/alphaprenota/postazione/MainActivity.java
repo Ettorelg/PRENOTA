@@ -1326,6 +1326,15 @@ public class MainActivity extends Activity {
         LinearLayout.LayoutParams dlp = lp(-1, -2); dlp.topMargin = dp(this, 6);
         sum.addView(due, dlp);
         if (prepaid.signum() > 0) sum.addView(text(this, "Scontrino: totale " + Money.fmt(prepaid.add(residual.max(BigDecimal.ZERO))) + " · elettronico (online) " + Money.fmt(prepaid) + " + incasso ora", 14, MUTED, false));
+        // v12: acconto online già documentato con il suo scontrino → lo scontrino di oggi copre solo il resto
+        BigDecimal acconto = engine.accontoFiscalized(a);
+        if (prepaid.signum() == 0 && acconto.signum() > 0) {
+            String doc = engine.accontoDocument(a);
+            TextView an = text(this, "✓ Acconto online " + Money.fmt(acconto) + " già scontrinato" + (doc == null ? "" : " (n. " + doc + ")")
+                    + ": lo scontrino di oggi copre solo il resto" + (residual.signum() > 0 ? " (" + Money.fmt(residual) + ")" : " — nessun nuovo scontrino per il servizio") + ".", 14, OK, true);
+            an.setTag("cassa-acconto-note");
+            sum.addView(an);
+        }
         LinearLayout.LayoutParams slp = lp(-1, -2); slp.topMargin = dp(this, 10);
         box.addView(sum, slp);
         cashProducts(box, a, d);

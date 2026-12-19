@@ -94,7 +94,7 @@ describe.skipIf(!run)("operazione postazione sale.quick (DB)", () => {
     expect(await op("sale.void", { saleId, reason: "Di nuovo" })).toMatchObject({ ok: false, error: "Vendita già stornata." });
     const { stationSnapshot } = await import("./sync");
     const snap = await stationSnapshot(ctx.device.businessId);
-    expect(snap.apiVersion).toBe(11);
+    expect(snap.apiVersion).toBeGreaterThanOrEqual(11);
     expect(snap.counterSales.find(x => x.id === saleId)).toMatchObject({ total: "12.50", voidReason: "Cliente ha cambiato idea" });
   });
 

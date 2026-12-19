@@ -71,7 +71,7 @@ final class ReceiptsScreen {
             if (!Instant.ofEpochMilli(x.createdAt).atZone(e.zone()).toLocalDate().equals(day)) continue;
             if (FiscalJournal.needsReview(x)) review++;
             else if (x.emitted() && x.isVoid()) voids++;
-            else if (x.emitted()) { receipts++; emitted = emitted.add(Money.of(x.amount)); }
+            else if (x.emitted()) { receipts++; emitted = emitted.add(total(x)); }
         }
         Grid tiles = new Grid(m, 150, 10, 4);
         HomeScreen.tile(m, tiles, "Scontrini", String.valueOf(receipts));
@@ -85,6 +85,8 @@ final class ReceiptsScreen {
             go.setOnClickListener(v -> m.go("fiscale"));
             box.addView(go, lpm(-1, -2, dp(m, 6)));
         }
+        accontiSection(m, box);
+        voidTasksSection(m, box);
         if (e.apiVersion() > 0 && e.apiVersion() < 11) box.addView(text(m, "Server non aggiornato: storno delle vendite al banco non disponibile.", 14, MUTED, false));
         if (rows.isEmpty()) box.addView(text(m, "Nessuno scontrino o vendita al banco oggi.", 16, MUTED, false));
         for (Object[] r : rows) box.addView(r[1] != null ? saleCard(m, (JSONObject) r[1]) : entryCard(m, (FiscalJournal.Entry) r[2]), lpm(-1, -2, dp(m, 4)));
@@ -165,17 +167,17 @@ final class ReceiptsScreen {
         boolean review = FiscalJournal.needsReview(x);
         if (review) c.setBackground(round(0xFFFFF3E0, dp(m, 12), dp(m, 2), 0xFFE65100));
         JSONObject a = x.appointmentId == null ? null : e.find("appointments", x.appointmentId);
-        String title = x.isVoid() ? "Annullo scontrino" : a != null ? a.optString("customerName") + " · " + a.optString("serviceName") : "Scontrino";
+        String title = x.isVoid() ? "Annullo scontrino" : x.isAcconto() ? "Acconto online" + (a != null ? " · " + a.optString("customerName") : "") : a != null ? a.optString("customerName") + " · " + a.optString("serviceName") : "Scontrino";
         LinearLayout head = hbox(m);
         head.addView(text(m, m.fmtTime(Instant.ofEpochMilli(x.createdAt).toString()) + " · " + title, 18, TEXT, true), weight(1));
-        head.addView(text(m, (x.isVoid() ? "−" : "") + Money.fmt(x.amount), 20, x.isVoid() ? DANGER : TEXT, true));
+        head.addView(text(m, (x.isVoid() ? "−" : "") + Money.fmt(total(x)), 20, x.isVoid() ? DANGER : TEXT, true));
         c.addView(head);
-        c.addView(text(m, receiptLine(x) + (x.method == null ? "" : " · " + Labels.method(x.method)), 15, review ? 0xFFE65100 : MUTED, review));
+        c.addView(text(m, receiptLine(x) + (x.isAcconto() ? " · pagamento elettronico (online)" : x.method == null ? "" : " · " + Labels.method(x.method)), 15, review ? 0xFFE65100 : MUTED, review));
         if (review) {
             Button go = button(m, "Verifica in Fiscale", 0xFFFFF3E0, 0xFFE65100);
             go.setOnClickListener(v -> m.go("fiscale"));
             c.addView(go, lpm(-1, -2, dp(m, 4)));
-        } else if (!x.isVoid() && x.emitted() && FiscalJournal.voidOf(e.db, x.id) == null && e.can("cassa.fiscale") && (e.can("cassa.storno") || e.isAdmin())) {
+        } else if (!x.isVoid() && !x.isAcconto() && x.emitted() && FiscalJournal.voidOf(e.db, x.id) == null && e.can("cassa.fiscale") && (e.can("cassa.storno") || e.isAdmin())) {
             String blocker = FiscalJournal.voidBlocker(e.db, x, e.fiscalModel());
             if (blocker == null) {
                 Button b = button(m, "Annullo sul registratore", WHITE, DANGER);
@@ -187,6 +189,148 @@ final class ReceiptsScreen {
             }
         }
         return c;
+    }
+
+    /** Totale del documento: incassato + parte online (elettronico). */
+    static BigDecimal total(FiscalJournal.Entry x) { return Money.of(x.amount).add(x.prepaid == null ? BigDecimal.ZERO : Money.of(x.prepaid)); }
+
+    static String dayOf(Engine e, String iso) {
+        try { return Instant.parse(iso).atZone(e.zone()).toLocalDate().format(java.time.format.DateTimeFormatter.ofPattern("dd/MM/yyyy")); } catch (Exception x) { return ""; }
+    }
+
+    /**
+     * (v12) Acconti da scontrinare: pagamenti online confermati non ancora documentati. Di norma vengono emessi da soli dopo la
+     * sincronizzazione; qui si vedono quelli in attesa (registratore spento, operatore senza permesso, in carico altrove) con "Emetti ora".
+     */
+    static void accontiSection(MainActivity m, LinearLayout box) {
+        Engine e = m.engine;
+        List<JSONObject> list = e.accontiToFiscalize();
+        if (list.isEmpty()) return;
+        LinearLayout c = vbox(m);
+        c.setTag("acconti-section");
+        c.setPadding(dp(m, 16), dp(m, 12), dp(m, 16), dp(m, 12));
+        c.setBackground(round(0xFFFFF3E0, dp(m, 12), dp(m, 2), 0xFFE65100));
+        LinearLayout head = hbox(m);
+        head.setGravity(android.view.Gravity.CENTER_VERTICAL);
+        head.addView(text(m, "Acconti da scontrinare · " + list.size(), 18, 0xFFE65100, true), weight(1));
+        boolean canEmit = e.can("cassa.fiscale");
+        String unavailable = e.fiscalUnavailableReason();
+        if (canEmit && unavailable == null && list.size() > 1) {
+            Button all = button(m, "Emetti tutti", ApptSheet.ACCENT, WHITE);
+            all.setTag("acconti-emit-all");
+            all.setOnClickListener(v -> { e.autoFiscalizeAcconti(); m.toast("Emissione acconti avviata"); m.go("scontrini"); });
+            head.addView(all);
+        }
+        c.addView(head);
+        c.addView(text(m, "Pagamenti online: lo scontrino (pagamento elettronico) si emette alla prima occasione dopo il pagamento, anche se l'appuntamento è futuro, annullato con acconto trattenuto o il cliente non si è presentato.", 14, TEXT, false));
+        if (!canEmit) c.addView(text(m, "Serve un operatore con permesso Scontrini (cassa.fiscale) per emetterli.", 14, MUTED, false));
+        else if (unavailable != null) c.addView(text(m, unavailable + ": verranno emessi quando il registratore è disponibile.", 14, MUTED, false));
+        for (JSONObject x : list) {
+            LinearLayout row = vbox(m);
+            card(m, row);
+            row.setTag("acconto-row:" + x.optString("appointmentId"));
+            LinearLayout top = hbox(m);
+            top.setGravity(android.view.Gravity.CENTER_VERTICAL);
+            String who = x.isNull("customerName") ? "" : x.optString("customerName");
+            top.addView(text(m, (who.isEmpty() ? "" : who + " · ") + x.optString("description"), 16, TEXT, true), weight(1));
+            top.addView(text(m, Money.fmt(x.optString("amount")), 18, TEXT, true));
+            row.addView(top);
+            String paidAt = x.isNull("paidAt") ? "" : dayOf(e, x.optString("paidAt"));
+            String status = x.optString("appointmentStatus");
+            row.addView(text(m, (paidAt.isEmpty() ? "" : "Pagato il " + paidAt + " · ") + "Appuntamento " + Labels.status(status).toLowerCase(java.util.Locale.ITALY), 14, MUTED, false));
+            if (e.claimedElsewhere(x)) {
+                row.addView(text(m, "In emissione su " + (x.isNull("claimedByName") ? "un'altra postazione" : x.optString("claimedByName")) + ".", 14, 0xFFE65100, true));
+                if (e.isAdmin()) {
+                    Button rel = secondary(m, "Rilascia (solo se NON emesso)");
+                    rel.setTag("acconto-release:" + x.optString("appointmentId"));
+                    rel.setOnClickListener(v -> m.confirm("Rilasciare l'acconto?", "Verifica PRIMA sul registratore di quella postazione che lo scontrino dell'acconto non sia stato emesso: altrimenti verrebbe emesso due volte.", "Rilascia", () -> {
+                        try { e.submit("online.fiscal.release", new JSONObject().put("appointmentId", x.optString("appointmentId")), (r, ex) -> {
+                            if (ex != null || !r.optBoolean("ok")) m.alert("Rilascio non riuscito", ex != null ? MainActivity.friendly(ex) : r.optString("error"));
+                            else e.syncAsync((v2, ex2) -> m.go("scontrini"));
+                        }); } catch (Exception ignored) {}
+                    }));
+                    row.addView(rel, lpm(-1, -2, dp(m, 4)));
+                }
+            } else if (canEmit && unavailable == null) {
+                Button now = button(m, "Emetti ora", ApptSheet.ACCENT, WHITE);
+                now.setTag("acconto-emit:" + x.optString("appointmentId"));
+                now.setOnClickListener(v -> emitAcconto(m, x));
+                row.addView(now, lpm(-1, -2, dp(m, 4)));
+            }
+            c.addView(row, lpm(-1, -2, dp(m, 4)));
+        }
+        box.addView(c, lpm(-1, -2, dp(m, 6)));
+    }
+
+    @SuppressWarnings("deprecation")
+    static void emitAcconto(MainActivity m, JSONObject x) {
+        android.app.ProgressDialog p = new android.app.ProgressDialog(m);
+        p.setMessage("Scontrino acconto in corso… non spegnere il registratore");
+        p.setCancelable(false);
+        m.track(p).show();
+        m.engine.emitAcconto(x, (r, error) -> {
+            p.dismiss();
+            if (error != null) { m.alert("Scontrino acconto non emesso", error.getMessage()); m.go("scontrini"); return; }
+            switch (r.state) {
+                case FiscalJournal.EMITTED: m.toast("Scontrino acconto n. " + r.documentNumber + " emesso"); break;
+                case FiscalJournal.NOT_SENT: m.alert("Scontrino acconto non inviato", r.detail + "\n\nNessun comando inviato: verrà riproposto."); break;
+                default: m.alert("ESITO INCERTO", "Lo scontrino dell'acconto potrebbe essere stato emesso.\n\n" + r.detail + "\n\nNON RIPETERE: controlla il registratore e indica l'esito in Registratore.");
+            }
+            m.go("scontrini");
+        });
+    }
+
+    /**
+     * (v12) Annulli da fare: scontrino acconto già emesso e pagamento poi rimborsato. Il rimborso Stripe è già avvenuto (non aspetta
+     * l'annullo). Axon Dado con riferimento noto: "Emetti annullo"; altrimenti istruzioni e "Annullo fatto sul registratore".
+     */
+    static void voidTasksSection(MainActivity m, LinearLayout box) {
+        Engine e = m.engine;
+        List<JSONObject> tasks = e.onlineVoidTasks();
+        if (tasks.isEmpty()) return;
+        LinearLayout c = vbox(m);
+        c.setTag("void-tasks-section");
+        c.setPadding(dp(m, 16), dp(m, 12), dp(m, 16), dp(m, 12));
+        c.setBackground(round(0xFFFDECEA, dp(m, 12), dp(m, 2), DANGER));
+        c.addView(text(m, "Annulli da fare · " + tasks.size(), 18, DANGER, true));
+        c.addView(text(m, "Acconti online rimborsati dopo l'emissione dello scontrino: va emesso l'annullo sul registratore. Se resta un importo trattenuto, dopo l'annullo viene riemesso lo scontrino per quell'importo.", 14, TEXT, false));
+        boolean allowed = e.can("cassa.fiscale");
+        for (JSONObject t : tasks) {
+            LinearLayout row = vbox(m);
+            card(m, row);
+            String id = t.optString("appointmentId");
+            row.setTag("void-task:" + id);
+            String doc = t.isNull("document") ? null : t.optString("document");
+            String date = t.isNull("documentDate") ? "" : t.optString("documentDate");
+            LinearLayout top = hbox(m);
+            top.addView(text(m, (t.isNull("customerName") ? "" : t.optString("customerName") + " · ") + "Scontrino acconto " + (doc == null ? "(numero non noto)" : "n. " + doc), 16, TEXT, true), weight(1));
+            top.addView(text(m, Money.fmt(t.optString("amount")), 18, DANGER, true));
+            row.addView(top);
+            BigDecimal retained = Money.of(t.optString("retained", "0"));
+            row.addView(text(m, (date.isEmpty() ? "" : "Emesso il " + date + " · ") + (retained.signum() > 0 ? "trattenuto " + Money.fmt(retained) + " (da riemettere dopo l'annullo)" : "rimborsato per intero"), 14, MUTED, false));
+            FiscalJournal.Entry original = doc == null ? null : e.accontoReceipt(id, doc);
+            String blocker = original == null ? "Scontrino emesso da un'altra postazione o numero non noto" : FiscalJournal.voidBlocker(e.db, original, e.fiscalModel());
+            if (!allowed) { row.addView(text(m, "Serve il permesso Scontrini (cassa.fiscale).", 14, MUTED, false)); }
+            else if (blocker == null && (e.can("cassa.storno") || e.isAdmin())) {
+                Button b = button(m, "Emetti annullo sul registratore", WHITE, DANGER);
+                b.setTag("void-task-auto:" + id);
+                b.setOnClickListener(v -> askFiscalVoid(m, original));
+                row.addView(b, lpm(-1, -2, dp(m, 4)));
+            } else {
+                row.addView(text(m, "Come fare: sul registratore esegui l'ANNULLO del documento " + (doc == null ? "dell'acconto" : "n. " + doc) + (date.isEmpty() ? "" : " del " + date)
+                        + " (" + Money.fmt(t.optString("amount")) + "), poi tocca \"Annullo fatto\"." + (blocker == null ? "" : " (" + blocker + ")"), 14, TEXT, false));
+                Button done = secondary(m, "Annullo fatto sul registratore");
+                done.setTag("void-task-done:" + id);
+                done.setOnClickListener(v -> m.confirm("Annullo eseguito?", "Confermi di aver emesso sul registratore l'annullo dello scontrino " + (doc == null ? "dell'acconto" : "n. " + doc) + "?", "Sì, fatto",
+                        () -> e.markOnlineVoidDone(id, null, (r, ex) -> {
+                            if (ex != null || !r.optBoolean("ok")) { m.alert("Non registrato", ex != null ? "Serve la connessione al server: " + MainActivity.friendly(ex) : r.optString("error")); return; }
+                            e.syncAsync((v2, ex2) -> m.go("scontrini"));
+                        })));
+                row.addView(done, lpm(-1, -2, dp(m, 4)));
+            }
+            c.addView(row, lpm(-1, -2, dp(m, 4)));
+        }
+        box.addView(c, lpm(-1, -2, dp(m, 6)));
     }
 
     /** Motivo + conferma → sale.void online (mai in coda: serve l'esito del server). Poi il documento fiscale. */
@@ -242,7 +386,7 @@ final class ReceiptsScreen {
     }
 
     static void askFiscalVoid(MainActivity m, FiscalJournal.Entry receipt) {
-        m.confirm("Annullo scontrino n. " + receipt.documentNumber, "Il registratore emette il documento di annullo dello scontrino originale (" + Money.fmt(receipt.amount) + "). Non si ripete in caso di dubbio.", "Emetti annullo", () -> runFiscalVoid(m, receipt));
+        m.confirm("Annullo scontrino n. " + receipt.documentNumber, "Il registratore emette il documento di annullo dello scontrino originale (" + Money.fmt(total(receipt)) + "). Non si ripete in caso di dubbio.", "Emetti annullo", () -> runFiscalVoid(m, receipt));
     }
 
     @SuppressWarnings("deprecation")

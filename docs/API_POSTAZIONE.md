@@ -390,3 +390,23 @@ Se il servizio è interamente prepagato (residuo 0) l'app permette "Emetti scont
 - **Operatore dichiarato**: il server non può verificare il PIN (offline). Le operazioni portano `operatorId` e le letture sensibili `X-Operator-Id`: il server verifica che l'operatore esista, sia attivo e abbia il permesso. Questo impedisce a un'app manomessa di usare un operatore disattivato o di superare i permessi assegnati, ma non di impersonare un altro operatore attivo della stessa attività: il confine di sicurezza resta il dispositivo attivato.
 - **Sync**: è a livello di dispositivo (serve all'uso offline di tutti gli operatori) e contiene dati clienti, operatori (hash PIN) e gift card attive con i codici. Revocare subito i dispositivi persi.
 - **Codici gift card**: 60 bit casuali; le ricerche per codice dal server sono limitate a 10 errori/10 minuti per dispositivo.
+
+## Scontrino acconto dei pagamenti online (apiVersion 12, app 0.14.1)
+
+Decisione del commercialista del 2026-12-19 (vedi `docs/PAGAMENTI_ONLINE.md`): il pagamento online è un acconto e si documenta alla prima occasione con uno scontrino a pagamento elettronico. Aggiunte additive: i client v11 ignorano i nuovi campi e continuano col comportamento v9 (scontrino unico in cassa con la parte online come `PE`).
+
+**Istantanea**
+- `onlineAcconti[]`: pagamenti online confermati non ancora documentati, di qualsiasi data/stato dell'appuntamento (max 500): `{ appointmentId, customerId, customerName, serviceName, startsAt, appointmentStatus, amount, description, receiptText, paidAt, claimedBy, claimedByName, claimedAt }`. `amount` = pagato online al netto dei rimborsi; `receiptText` = riga breve per il registratore ("Acconto 24/12/26 Piega"); `claimedBy` = id della postazione che l'ha in carico (o null).
+- `onlineVoidTasks[]`: annulli da fare dopo un rimborso di un acconto già scontrinato: `{ appointmentId, customerName, serviceName, startsAt, neededAt, document, documentDate, amount, retained }` (`amount` = importo dello scontrino da annullare, `retained` = trattenuto da riemettere dopo l'annullo).
+- per appuntamento: `onlineAccontoFiscalized` (parte online già documentata dallo scontrino acconto: in cassa lo scontrino copre solo il resto) e `onlineAccontoDocument` (numero "ZZZZ-NNNN" o null). `onlineToFiscalize` resta: > 0 solo se l'acconto non è ancora documentato (ripiego in cassa).
+
+**Operazioni** (inviate solo online, come `sale.void`)
+
+| Tipo | Permesso | Dati | Risultato | Note |
+| --- | --- | --- | --- | --- |
+| `online.fiscal.claim` | `cassa.fiscale` | `{ appointmentId }` | `{ appointmentId, claimed: true, amount, description, receiptText }` | Presa in carico **prima** del primo comando al registratore (scontrino acconto o, in ripiego, scontrino in cassa con `prepaidOnline`). Errori: "Pagamento online già scontrinato.", "Scontrino dell'acconto in emissione su un'altra postazione.", "Nessun pagamento online da scontrinare.". La stessa postazione può ripeterla (idempotente). Non scade. |
+| `online.fiscal.release` | `admin` | `{ appointmentId }` | `{ released: true }` | Rilascio manuale di una presa in carico rimasta aperta (postazione persa), solo dopo aver verificato sul registratore che nulla è stato emesso. |
+| `fiscal.receipt` (v12) | `cassa.fiscale` | come v11 + `kind: ACCONTO`, `onlineAppointmentId?` | — | `kind=ACCONTO` + `appointmentId`, `amount` = importo dell'acconto: EMITTED/UNCERTAIN documentano la parte online (numero, data, esito salvati; presa in carico chiusa), FAILED la rilascia. Se l'importo supera il netto (rimborso arrivato durante l'emissione) apre subito l'annullo da fare. `kind=VOID` + `onlineAppointmentId` (esito non FAILED): chiude l'annullo da fare; se resta un trattenuto l'acconto torna da scontrinare. `kind=SALE` con `prepaidOnline` (ripiego): parte online documentata in modalità `CASSA`. |
+| `online.void.done` | `cassa.fiscale` | `{ appointmentId, documentNumber? }` | `{ resolved, reissue }` | Annullo dello scontrino acconto fatto a mano sul registratore (DCR13, scontrino di un'altra postazione, riferimento non noto). |
+
+I rimborsi (`refundOnline`, webhook `charge.refunded`) aprono l'annullo da fare nella stessa transazione che registra il rimborso, solo se lo scontrino acconto è già emesso (modalità `ACCONTO`). L'app emette l'acconto da sola dopo ogni sincronizzazione riuscita se l'operatore sbloccato ha `cassa.fiscale` e il registratore è configurato e senza esiti da verificare.

@@ -1,6 +1,7 @@
 import { sql } from "drizzle-orm";
 import { db } from "@/db/client";
 import { ensurePaymentSchema } from "@/lib/ensure-payment-schema";
+import { ONLINE_FISCAL_DDL } from "./fiscal";
 
 /** Pagamenti online dei clienti (Stripe Connect, addebiti diretti sull'account del salone). Schema creato a runtime. */
 export const ONLINE_PAYMENT_DDL = [
@@ -42,7 +43,7 @@ let ready: Promise<void> | undefined;
 export function ensureOnlinePaymentSchema() {
   ready ??= (async () => {
     await ensurePaymentSchema();
-    for (const statement of ONLINE_PAYMENT_DDL) await db.execute(sql.raw(statement));
+    for (const statement of [...ONLINE_PAYMENT_DDL, ...ONLINE_FISCAL_DDL]) await db.execute(sql.raw(statement));
   })().catch(error => { ready = undefined; throw error; });
   return ready;
 }

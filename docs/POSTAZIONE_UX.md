@@ -107,3 +107,17 @@ Richiesta: "Procedi con le implementazioni, prendi le informazioni necessarie da
 - Test di integrazione con server reale (`ServerIntegrationTest`) non eseguito (richiede attivazione della postazione).
 
 Screenshot: `screenshots-postazione/v4-*-tablet.png` e `v4-*-portrait.png` (scontrini, storno-vendita, chiusura, chiusura-avvisi, richieste, registratore, menu, login, annulla-arrivo, vendita-scegli-cliente, vendita-con-cliente).
+
+## 0.14.1 (versionCode 22, apiVersion 12)
+
+Decisione del commercialista (2026-12-19) sul trattamento fiscale dei pagamenti online: acconto documentato alla prima occasione (dettagli in `docs/PAGAMENTI_ONLINE.md`).
+
+- **Emissione automatica** dello scontrino acconto dopo ogni sincronizzazione (operatore con `cassa.fiscale`, registratore pronto): presa in carico sul server prima dell'invio, registro locale durevole, esito incerto mai ripetuto, offline/registratore spento → alla prossima occasione.
+- **Scontrini**: riquadro arancione "Acconti da scontrinare · N" (cliente, descrizione, importo, data del pagamento, stato dell'appuntamento) con "Emetti ora" e "Emetti tutti"; se in carico a un'altra postazione lo dice, e l'admin può "Rilascia (solo se NON emesso)". Riquadro rosso "Annulli da fare · N": "Emetti annullo sul registratore" (Dado con riferimento) oppure istruzioni + "Annullo fatto sul registratore". Le righe degli scontrini acconto mostrano "Acconto online" e "pagamento elettronico (online)"; il loro annullo si fa solo dal riquadro (non dalla riga, per non perdere il collegamento col rimborso).
+- **Oggi**: avviso "⚠ N acconti online da scontrinare · M annulli da fare" che apre Scontrini.
+- **Cassa**: con l'acconto già scontrinato "✓ Acconto online 15,00 € già scontrinato (n. …): lo scontrino di oggi copre solo il resto"; senza acconto scontrinato resta il ripiego (scontrino unico con la parte online elettronica), con presa in carico sul server.
+- **Chiusura Z**: totale scontrini = incassato + parte online; riga "di cui acconti online (pagamento elettronico)"; avvisi per acconti da scontrinare e annulli da fare.
+
+**Non verificato**: mai provato con un registratore Axon reale (Dado simulato); in particolare uno scontrino con solo pagamento elettronico (nessun incasso in contanti) e la riga breve "Acconto gg/mm/aa servizio" sulla larghezza reale del Dado/DCR13.
+
+Screenshot: `screenshots-postazione/v5-*-tablet.png` e `v5-*-portrait.png` (acconti-da-scontrinare, cassa-acconto-scontrinato, annullo-da-fare, home-badge).

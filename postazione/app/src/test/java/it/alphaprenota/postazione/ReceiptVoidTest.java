@@ -22,6 +22,7 @@ public class ReceiptVoidTest {
             if (p.equals("X/")) return "00/00/00/" + (leaveOpen && sent.stream().anyMatch(s -> s.startsWith("+/")) ? "5" : "0") + "/" + doc + "/0/";
             if (p.startsWith("0/4/")) { if (originalMissing) return "0A/00/00//"; return "00/00/00/2500/0/"; }
             if (p.startsWith("+/1/")) { if (!noIncrement && !leaveOpen) doc++; return "00/00/00//"; }
+            if (p.startsWith("{/2/")) return "00/00/00/CARTA/x/x/0/1/x/1000/x/x/0/x/";
             if (p.startsWith("{/")) return "00/00/00/CONTANTI/x/x/0/0/x/1000/x/x/0/x/";
             if (p.startsWith(":/")) return "00/00/00/SERVIZI/1/x/x/x/x/1100/x/";
             if (p.startsWith("3/S/")) return "00/00/00//";
