@@ -43,7 +43,6 @@ public final class Slots {
     public static List<Integer> free(List<JSONObject> workingHours, List<JSONObject> absences, List<JSONObject> appointments,
                                      String staffId, LocalDate day, ZoneId zone, int minutes, long nowMillis) {
         List<Integer> out = new ArrayList<>();
-        long dayStart = day.atStartOfDay(zone).toInstant().toEpochMilli();
         List<long[]> busy = new ArrayList<>();
         for (JSONObject a : appointments) {
             if (!staffId.equals(a.optString("staffId")) || !Overlap.blocks(a.optString("status"))) continue;
@@ -57,7 +56,8 @@ public final class Slots {
         for (int[] s : shifts(workingHours, staffId, day)) {
             int first = ((s[0] + STEP - 1) / STEP) * STEP;
             for (int m = first; m + duration <= s[1]; m += STEP) {
-                long start = dayStart + m * 60_000L, end = start + duration * 60_000L;
+                // ora locale → istante (non "mezzanotte + minuti": nei giorni del cambio ora sarebbe sbagliato di un'ora)
+                long start = day.atTime(m / 60, m % 60).atZone(zone).toInstant().toEpochMilli(), end = start + duration * 60_000L;
                 if (nowMillis > 0 && start < nowMillis - 5 * 60_000L) continue;
                 boolean clash = false;
                 for (long[] b : busy) if (start < b[1] && b[0] < end) { clash = true; break; }

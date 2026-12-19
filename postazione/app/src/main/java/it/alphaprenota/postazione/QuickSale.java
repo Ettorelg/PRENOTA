@@ -137,6 +137,7 @@ final class QuickSale {
         more.setOnClickListener(v -> ProductPicker.open(m, "Altri prodotti", null, "Aggiungi", added -> { merge(lines, added); render[0].run(); }));
         cancel.setOnClickListener(v -> d.dismiss());
         ok.setOnClickListener(v -> {
+            if (!ok.isEnabled()) return; // doppio tocco: una sola vendita
             if (lines.isEmpty() || total[0].signum() <= 0) { err.setText("Aggiungi almeno un prodotto"); return; }
             String method = codes[sel[0]];
             boolean emit = fiscal.isChecked() && fiscal.isEnabled();
@@ -148,9 +149,15 @@ final class QuickSale {
                     if (p == null || p.optInt("stock") < l.optInt("quantity")) { err.setText(lineName(e, l) + ": giacenza insufficiente"); return; }
                 }
                 JSONArray arr = new JSONArray();
-                for (JSONObject l : lines) { JSONObject c = new JSONObject(l.toString()).put("lineId", Crypto.uuid()); arr.put(c); }
+                // prezzo unitario bloccato su quello mostrato (e battuto sullo scontrino): il server registra lo stesso totale
+                for (JSONObject l : lines) {
+                    JSONObject c = new JSONObject(l.toString()).put("lineId", Crypto.uuid());
+                    if (l.has("productId")) c.put("unitPrice", Money.str(lineTotal(e, new JSONObject().put("productId", l.getString("productId")).put("quantity", 1))));
+                    arr.put(c);
+                }
                 e.enqueue("sale.quick", new JSONObject().put("saleId", Crypto.uuid()).put("method", method).put("lines", arr).put("total", Money.str(amount)));
             } catch (Exception ex) { err.setText(ex.getMessage()); return; }
+            ok.setEnabled(false);
             d.dismiss();
             if (emit) m.emitReceipt(null, "Vendita prodotti", amount, method);
             else m.toast("Vendita registrata: " + Money.fmt(Money.str(amount)));

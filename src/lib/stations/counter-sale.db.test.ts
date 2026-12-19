@@ -58,6 +58,13 @@ describe.skipIf(!run)("operazione postazione sale.quick (DB)", () => {
     expect(Number(after.collected.total) - Number(before.collected.total)).toBeCloseTo(29);
   });
 
+  it("riga articolo con unitPrice: vale il prezzo mostrato in cassa (scontrino = totale registrato)", async () => {
+    const r = await op("sale.quick", { saleId: crypto.randomUUID(), method: "CASH", lines: [{ productId: ctx.productId, quantity: 1, unitPrice: "9.90" }] });
+    expect(r).toMatchObject({ ok: true, result: { total: "9.90", lines: [{ unitPrice: "9.90" }] } });
+    expect(await stock()).toBe(2);
+    await ctx.db.execute(ctx.sql`update inventory_products set stock=stock+1 where id=${ctx.productId}`);
+  });
+
   it("rifiuta giacenza insufficiente senza effetti", async () => {
     const r = await op("sale.quick", { saleId: crypto.randomUUID(), method: "CASH", lines: [{ description: "Riga", quantity: 1, unitPrice: 1 }, { productId: ctx.productId, quantity: 99 }] });
     expect(r).toMatchObject({ ok: false, retry: false });

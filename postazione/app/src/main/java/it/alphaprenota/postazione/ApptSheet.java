@@ -204,14 +204,21 @@ final class ApptSheet {
 
     static View lineRow(MainActivity m, String label, boolean removable, Runnable remove) {
         LinearLayout r = hbox(m);
-        r.setPadding(dp(m, 8), dp(m, 2), 0, dp(m, 2));
-        r.addView(text(m, label, 15, TEXT, false), weight(1));
+        r.setPadding(dp(m, 12), dp(m, 4), dp(m, 4), dp(m, 4));
+        r.setGravity(android.view.Gravity.CENTER_VERTICAL);
+        r.setMinimumHeight(dp(m, 52));
+        r.setBackground(round(WHITE, dp(m, 10), dp(m, 1), LINE));
+        r.addView(text(m, label, 16, TEXT, false), weight(1));
         if (removable) {
-            TextView x = text(m, "Rimuovi", 14, DANGER, true);
-            x.setPadding(dp(m, 12), dp(m, 10), dp(m, 4), dp(m, 10));
+            // pulsante vero (48dp), non un link di testo: si tocca facilmente anche con le mani occupate
+            Button x = button(m, "Rimuovi", WHITE, DANGER);
+            x.setTextSize(15); x.setSingleLine(true);
+            x.setMinHeight(dp(m, 48)); x.setMinimumHeight(dp(m, 48));
             x.setOnClickListener(v -> remove.run());
-            r.addView(x);
+            r.addView(x, lp(-2, dp(m, 48)));
         }
+        LinearLayout.LayoutParams p = lp(-1, -2); p.topMargin = dp(m, 4);
+        r.setLayoutParams(p);
         return r;
     }
 

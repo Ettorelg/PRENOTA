@@ -39,7 +39,10 @@ final class BookingScreen {
     static final String ANY = "*";
     static final DateTimeFormatter CHIP = DateTimeFormatter.ofPattern("EEE d MMM", Locale.ITALY);
 
-    static void show(MainActivity m, String staffId, LocalTime time) {
+    static void show(MainActivity m, String staffId, LocalTime time) { show(m, staffId, time, null); }
+
+    /** {@code customerId} (facoltativo): cliente già scelto, es. da "Prenota" nella scheda cliente. */
+    static void show(MainActivity m, String staffId, LocalTime time, String customerId) {
         Engine engine = m.engine;
         List<JSONObject> staff = engine.editableStaff(), services = engine.activeServices();
         if (staff.isEmpty() || services.isEmpty()) { m.alert("Dati mancanti", "Servono almeno un collaboratore e un servizio attivi (configurali in dashboard)."); return; }
@@ -96,6 +99,17 @@ final class BookingScreen {
         box.addView(newBox, lp(-1, -2));
         if (petPicker != null) box.addView(petPicker.view);
 
+        @SuppressWarnings("unchecked") final java.util.function.Consumer<JSONObject>[] choose = new java.util.function.Consumer[1];
+        choose[0] = c -> {
+            chosen[0] = c;
+            chosenLabel.setText("✓ " + c.optString("name") + (Ui.str(c, "phone").isEmpty() ? "" : "  · " + c.optString("phone")));
+            chosenRow.setVisibility(View.VISIBLE);
+            search.setVisibility(View.GONE); isNew.setVisibility(View.GONE);
+            results.removeAllViews();
+            m.showCustomerAlert(alertBox, c);
+            if (petPicker != null) Pets.setOwner(m, petPicker, c.optString("id"));
+            if (refresh[0] != null) refresh[0].run();
+        };
         Runnable showSuggestions = () -> {
             results.removeAllViews();
             if (chosen[0] != null || isNew.isChecked()) return;
@@ -124,16 +138,7 @@ final class BookingScreen {
                 r.setSingleLine(true); r.setEllipsize(android.text.TextUtils.TruncateAt.END);
                 r.setPadding(dp(m, 14), 0, dp(m, 8), 0);
                 r.setMinHeight(dp(m, 52)); r.setMinimumHeight(dp(m, 52));
-                r.setOnClickListener(v -> {
-                    chosen[0] = c;
-                    chosenLabel.setText("✓ " + c.optString("name") + (Ui.str(c, "phone").isEmpty() ? "" : "  · " + c.optString("phone")));
-                    chosenRow.setVisibility(View.VISIBLE);
-                    search.setVisibility(View.GONE); isNew.setVisibility(View.GONE);
-                    results.removeAllViews();
-                    m.showCustomerAlert(alertBox, c);
-                    if (petPicker != null) Pets.setOwner(m, petPicker, c.optString("id"));
-                    if (refresh[0] != null) refresh[0].run();
-                });
+                r.setOnClickListener(v -> choose[0].accept(c));
                 g.addView(r);
             }
             results.addView(g, lpm(-1, -2, 0));
@@ -335,6 +340,8 @@ final class BookingScreen {
         });
         showSuggestions.run();
         refresh[0].run();
+        JSONObject preset = customerId == null ? null : engine.find("customers", customerId);
+        if (preset != null) choose[0].accept(preset);
 
         cancel.setOnClickListener(v -> d.dismiss());
         save.setOnClickListener(v -> {
