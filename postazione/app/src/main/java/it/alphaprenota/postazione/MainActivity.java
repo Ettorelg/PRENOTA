@@ -169,7 +169,26 @@ public class MainActivity extends Activity {
         if (requestCode == REQ_EXTERNAL && pendingResult != null) { ResultHandler h = pendingResult; pendingResult = null; h.handle(resultCode, data); }
     }
 
-    @Override protected void onResume() { super.onResume(); immersive(); engine.startLoop(); engine.syncAsync(null); }
+    @Override protected void onResume() { super.onResume(); immersive(); wifiLock(true); engine.startLoop(); engine.syncAsync(null); }
+    @Override protected void onPause() { wifiLock(false); super.onPause(); }
+
+    private android.net.wifi.WifiManager.WifiLock wifiLock;
+    /** Tiene il Wi-Fi sveglio mentre la postazione è in primo piano: senza, dopo un periodo fermo
+     *  il tablet può perdere per qualche secondo il registratore in rete locale (prova reale su Axon Dado). */
+    private void wifiLock(boolean on) {
+        try {
+            if (on) {
+                if (wifiLock == null) {
+                    android.net.wifi.WifiManager wm = (android.net.wifi.WifiManager) getApplicationContext().getSystemService(WIFI_SERVICE);
+                    if (wm == null) return;
+                    int mode = android.os.Build.VERSION.SDK_INT >= 29 ? android.net.wifi.WifiManager.WIFI_MODE_FULL_LOW_LATENCY : android.net.wifi.WifiManager.WIFI_MODE_FULL_HIGH_PERF;
+                    wifiLock = wm.createWifiLock(mode, "AlphaPostazione:fiscal");
+                    wifiLock.setReferenceCounted(false);
+                }
+                if (!wifiLock.isHeld()) wifiLock.acquire();
+            } else if (wifiLock != null && wifiLock.isHeld()) wifiLock.release();
+        } catch (RuntimeException ignored) { }
+    }
 
     // Nessun blocco automatico a tempo (0.10.0): l'operatore resta collegato finché preme "Blocca" o cambia operatore.
 
@@ -1699,7 +1718,8 @@ public class MainActivity extends Activity {
                 if (review) r.setBackground(round(0xFFFFF3E0, dp(this, 12), dp(this, 2), 0xFFE65100));
                 r.addView(text(this, Instant.ofEpochMilli(e.createdAt).atZone(engine.zone()).format(fmt) + " · " + Money.fmt(e.amount) + " · " + Labels.method(e.method == null ? "" : e.method), 16, TEXT, true));
                 r.addView(text(this, Labels.fiscalState(e.state) + (e.documentNumber == null ? "" : " · n. " + e.documentNumber), 15, review ? 0xFFE65100 : MUTED, review));
-                if (e.detail != null && !e.detail.isEmpty()) r.addView(text(this, e.detail, 13, MUTED, false));
+                boolean failed = FiscalJournal.NOT_SENT.equals(e.state) || FiscalJournal.UNCERTAIN.equals(e.state);
+                if (e.detail != null && !e.detail.isEmpty()) r.addView(text(this, failed ? "Motivo: " + Engine.shortReason(e.detail) : e.detail, 13, failed && review ? 0xFFE65100 : MUTED, false));
                 if (review && engine.can("cassa.fiscale")) {
                     LinearLayout bs = hbox(this);
                     Button yes = secondary(this, "È stato emesso"), no = secondary(this, "Non è stato emesso");

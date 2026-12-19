@@ -236,4 +236,22 @@ public class OnlineAccontoTest {
         assertTrue(w.get(0).contains("2 acconti online da scontrinare"));
         assertTrue(w.get(1).contains("annullo"));
     }
+
+    /** 0.14.2: un tentativo automatico non riuscito conserva il motivo (registro e schermata Scontrini). */
+    @Test public void autoAttemptFailureKeepsReason() throws Exception {
+        claimError = "Presa in carico rifiutata dal server";
+        engine.autoFiscalizeAcconti(); settle();
+        assertNull(accontoEntry());
+        assertTrue(engine.lastAccontoError("a1").contains("Presa in carico rifiutata"));
+        claimError = null;
+        Engine.testWire = p -> { throw new java.net.ConnectException("failed to connect to /192.168.1.50 (port 80) after 5000ms"); };
+        engine.autoFiscalizeAcconti(); settle();
+        FiscalJournal.Entry e = accontoEntry();
+        assertEquals("connessione fallita = non inviato, mai incerto", FiscalJournal.NOT_SENT, e.state);
+        assertTrue(e.detail, e.detail.contains("failed to connect"));
+        assertTrue(engine.lastAccontoError("a1").contains("failed to connect"));
+        Engine.testWire = dado;
+        engine.autoFiscalizeAcconti(); settle();
+        assertNull("emesso: motivo rimosso", engine.lastAccontoError("a1"));
+    }
 }

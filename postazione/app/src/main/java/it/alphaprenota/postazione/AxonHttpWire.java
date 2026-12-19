@@ -49,9 +49,8 @@ public final class AxonHttpWire implements AxonProtocol.Wire, AxonProtocol.Snaps
         String h = host.contains(":") ? "[" + host + "]" : host;
         String req = "GET /_io?" + query + " HTTP/1.1\r\nHost: " + h + ":" + port
                 + "\r\nAccept: application/json\r\nCache-Control: no-store\r\nConnection: close\r\n\r\n";
-        try (Socket socket = new Socket()) {
-            socket.connect(new InetSocketAddress(host, port), 7000);
-            socket.setSoTimeout(35000);
+        try (Socket socket = connectWithRetry()) {
+            socket.setSoTimeout(READ_TIMEOUT_MS);
             socket.getOutputStream().write(req.getBytes(StandardCharsets.US_ASCII));
             socket.getOutputStream().flush();
             byte[] bytes = body(socket.getInputStream());
@@ -61,6 +60,39 @@ public final class AxonHttpWire implements AxonProtocol.Wire, AxonProtocol.Snaps
             return new JSONObject(raw.replace("\uFEFF", ""));
         }
     }
+
+    /**
+     * Ritenta SOLO l'apertura della connessione: se connect() fallisce nessun byte è stato inviato,
+     * quindi ripetere è sicuro. Dopo la scrittura del comando non si ritenta mai.
+     * (Prova reale: il Dado a volte non accetta la prima connessione dopo un periodo fermo.)
+     */
+    private Socket connectWithRetry() throws IOException {
+        IOException last = null;
+        for (int attempt = 0; attempt < CONNECT_ATTEMPTS; attempt++) {
+            Socket socket = new Socket();
+            try {
+                CONNECTOR.connect(socket, new InetSocketAddress(host, port), CONNECT_TIMEOUT_MS);
+                return socket;
+            } catch (IOException e) {
+                last = e;
+                try { socket.close(); } catch (IOException ignored) { }
+                if (attempt + 1 < CONNECT_ATTEMPTS) {
+                    try { Thread.sleep(CONNECT_RETRY_PAUSE_MS); }
+                    catch (InterruptedException ie) { Thread.currentThread().interrupt(); throw e; }
+                }
+            }
+        }
+        throw last;
+    }
+
+    /** Apertura connessione sostituibile nei test (default: Socket.connect). */
+    interface Connector { void connect(Socket s, InetSocketAddress a, int timeoutMs) throws IOException; }
+    static final Connector DEFAULT_CONNECTOR = Socket::connect;
+    static Connector CONNECTOR = DEFAULT_CONNECTOR;
+    static int READ_TIMEOUT_MS = 35000;
+    static int CONNECT_ATTEMPTS = 3;
+    static int CONNECT_TIMEOUT_MS = 5000;
+    static long CONNECT_RETRY_PAUSE_MS = 800;
 
     static String line(InputStream in, int limit) throws IOException {
         ByteArrayOutputStream bytes = new ByteArrayOutputStream();

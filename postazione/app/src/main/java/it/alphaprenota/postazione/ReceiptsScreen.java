@@ -66,17 +66,17 @@ final class ReceiptsScreen {
         m.sectionTitle(box, "Scontrini e vendite di oggi");
         List<Object[]> rows = rows(e, day);
         // riepilogo in alto: quanti, quanto, cosa va verificato
-        int receipts = 0, voids = 0, review = 0; BigDecimal emitted = BigDecimal.ZERO.setScale(2);
-        for (FiscalJournal.Entry x : e.db.all()) {
-            if (!Instant.ofEpochMilli(x.createdAt).atZone(e.zone()).toLocalDate().equals(day)) continue;
-            if (FiscalJournal.needsReview(x)) review++;
-            else if (x.emitted() && x.isVoid()) voids++;
-            else if (x.emitted()) { receipts++; emitted = emitted.add(total(x)); }
-        }
+        long from = day.atStartOfDay(e.zone()).toInstant().toEpochMilli(), to = day.plusDays(1).atStartOfDay(e.zone()).toInstant().toEpochMilli();
+        ClosingScreen.Receipts rc = ClosingScreen.receipts(e.db.all(), from, to); // stessi conti della chiusura
+        int review = rc.review;
         Grid tiles = new Grid(m, 150, 10, 4);
-        HomeScreen.tile(m, tiles, "Scontrini", String.valueOf(receipts));
-        HomeScreen.tile(m, tiles, "Totale emesso", Money.fmt(emitted));
-        HomeScreen.tile(m, tiles, "Annulli", String.valueOf(voids));
+        HomeScreen.tile(m, tiles, "Scontrini", String.valueOf(rc.emitted));
+        HomeScreen.tile(m, tiles, "Totale emesso", Money.fmt(rc.emittedAmount));
+        HomeScreen.tile(m, tiles, "Annulli", String.valueOf(rc.voids));
+        if (rc.voids > 0) {
+            HomeScreen.tile(m, tiles, "Annullato", "−" + Money.fmt(rc.voidAmount));
+            HomeScreen.tile(m, tiles, "Netto", Money.fmt(rc.net()));
+        }
         HomeScreen.tile(m, tiles, "Da verificare", String.valueOf(review));
         box.addView(tiles, lp(-1, -2));
         if (review > 0) {
@@ -98,6 +98,12 @@ final class ReceiptsScreen {
         t.setBackground(round(bg, dp(m, 8), 0, 0));
         t.setPadding(dp(m, 10), dp(m, 4), dp(m, 10), dp(m, 4));
         return t;
+    }
+
+    /** Metodo mostrato sulla riga; l'annullo eredita quello dell'originale (es. acconto online = pagamento elettronico). */
+    static String methodLabel(Engine e, FiscalJournal.Entry x) {
+        FiscalJournal.Entry src = x.isVoid() && x.originalId != null && e.db.entry(x.originalId) != null ? e.db.entry(x.originalId) : x;
+        return src.isAcconto() ? " · pagamento elettronico (online)" : src.method == null ? "" : " · " + Labels.method(src.method);
     }
 
     static String receiptLine(FiscalJournal.Entry x) {
@@ -172,7 +178,12 @@ final class ReceiptsScreen {
         head.addView(text(m, m.fmtTime(Instant.ofEpochMilli(x.createdAt).toString()) + " · " + title, 18, TEXT, true), weight(1));
         head.addView(text(m, (x.isVoid() ? "−" : "") + Money.fmt(total(x)), 20, x.isVoid() ? DANGER : TEXT, true));
         c.addView(head);
-        c.addView(text(m, receiptLine(x) + (x.isAcconto() ? " · pagamento elettronico (online)" : x.method == null ? "" : " · " + Labels.method(x.method)), 15, review ? 0xFFE65100 : MUTED, review));
+        c.addView(text(m, receiptLine(x) + methodLabel(e, x), 15, review ? 0xFFE65100 : MUTED, review));
+        if ((FiscalJournal.NOT_SENT.equals(x.state) || FiscalJournal.UNCERTAIN.equals(x.state)) && x.detail != null && !x.detail.trim().isEmpty()) {
+            TextView why = text(m, "Motivo: " + Engine.shortReason(x.detail), 14, review ? 0xFFE65100 : MUTED, false);
+            why.setTag("receipt-reason:" + x.id);
+            c.addView(why);
+        }
         if (review) {
             Button go = button(m, "Verifica in Fiscale", 0xFFFFF3E0, 0xFFE65100);
             go.setOnClickListener(v -> m.go("fiscale"));
@@ -238,6 +249,12 @@ final class ReceiptsScreen {
             String paidAt = x.isNull("paidAt") ? "" : dayOf(e, x.optString("paidAt"));
             String status = x.optString("appointmentStatus");
             row.addView(text(m, (paidAt.isEmpty() ? "" : "Pagato il " + paidAt + " · ") + "Appuntamento " + Labels.status(status).toLowerCase(java.util.Locale.ITALY), 14, MUTED, false));
+            String lastErr = e.lastAccontoError(x.optString("appointmentId"));
+            if (lastErr != null && !lastErr.isEmpty()) {
+                TextView why = text(m, "Ultimo tentativo non riuscito: " + lastErr, 14, 0xFFE65100, false);
+                why.setTag("acconto-reason:" + x.optString("appointmentId"));
+                row.addView(why);
+            }
             if (e.claimedElsewhere(x)) {
                 row.addView(text(m, "In emissione su " + (x.isNull("claimedByName") ? "un'altra postazione" : x.optString("claimedByName")) + ".", 14, 0xFFE65100, true));
                 if (e.isAdmin()) {

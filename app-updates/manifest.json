@@ -1,14 +1,14 @@
 {
   "postazione": {
     "packageName": "it.alphasystemsrl.prenota.postazione",
-    "versionCode": 22,
-    "versionName": "0.14.1",
-    "file": "alpha-prenota-postazione-0.14.1.apk",
-    "sha256": "be02aa9799df689e63faac28963604161535cb4225c456d55948069ad2c1c591",
-    "size": 6632199,
-    "notes": "Acconti online scontrinati in automatico, cassa solo per il resto, annulli guidati sui rimborsi. Annulla arrivo, storno vendita al banco con annullo sul registratore, storico scontrini, chiusura Z con riepilogo per metodo, nuovo accesso operatori.",
+    "versionCode": 23,
+    "versionName": "0.14.2",
+    "file": "alpha-prenota-postazione-0.14.2.apk",
+    "sha256": "2ace80aca915b90d1ac49c8e3b116cd63b9bc4d9e50d0500349fa492861f4832",
+    "size": 6635707,
+    "notes": "Registratore più affidabile: ritenta il collegamento, Wi-Fi sempre attivo con l'app aperta. Motivo degli errori in Scontrini, netto dopo gli annulli, metodo corretto sugli annulli degli acconti.",
     "minSupportedVersionCode": 0,
-    "publishedAt": "2026-12-19T12:15:28.448Z"
+    "publishedAt": "2026-12-19T20:09:40.347Z"
   },
   "staff": {
     "packageName": "it.alphasystemsrl.prenota",

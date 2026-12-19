@@ -141,6 +141,49 @@ public class PortraitPhoneTest extends UiSmokeTest {
     }
 
 
+    /** 0.14.2: in Scontrini il motivo di "non inviato"/"incerto" è visibile (breve, una riga). */
+    @Test public void receiptsShowFailureReason() throws Exception {
+        engine.snapshot().put("fiscal", j("model", "AXON_DADO", "host", "192.168.1.50", "port", 80, "vatCode", "1", "verified", true, "closings", new JSONArray()));
+        String[][] cases = {{"fjn", FiscalJournal.NOT_SENT, "failed to connect to /192.168.5.30 (port 80) after 5000ms"}, {"fju", FiscalJournal.UNCERTAIN, "Read timed out"}};
+        for (String[] c : cases) {
+            FiscalJournal.Entry r = new FiscalJournal.Entry();
+            r.id = c[0]; r.state = c[1]; r.detail = c[2]; r.model = "AXON_DADO"; r.amount = "10.00"; r.method = "CASH"; r.createdAt = System.currentTimeMillis();
+            engine.db.save(r);
+        }
+        nav("scontrini");
+        TextView n = (TextView) find("receipt-reason:fjn"), u = (TextView) find("receipt-reason:fju");
+        assertNotNull(n); assertNotNull(u);
+        assertEquals("Motivo: failed to connect to /192.168.5.30 (port 80) after 5000ms", n.getText().toString());
+        assertEquals("Motivo: Read timed out", u.getText().toString());
+        assertEquals(160, Engine.shortReason(new String(new char[400]).replace('\0', 'x')).length());
+    }
+
+    /** 0.14.2: riepilogo con annullato e netto; l'annullo di un acconto online eredita "pagamento elettronico (online)". */
+    @Test public void receiptsNetAfterVoidAndVoidInheritsMethod() throws Exception {
+        engine.snapshot().put("fiscal", j("model", "AXON_DADO", "host", "192.168.1.50", "port", 80, "vatCode", "1", "verified", true, "closings", new JSONArray()));
+        FiscalJournal.Entry o = new FiscalJournal.Entry();
+        o.id = "acc"; o.kind = FiscalJournal.ACCONTO; o.state = FiscalJournal.EMITTED; o.documentNumber = "0001-0046"; o.model = "AXON_DADO";
+        o.amount = "0.00"; o.prepaid = "15.00"; o.method = "CARD"; o.createdAt = System.currentTimeMillis() - 60_000;
+        engine.db.save(o);
+        FiscalJournal.Entry v = new FiscalJournal.Entry();
+        v.id = "voi"; v.kind = FiscalJournal.VOID; v.originalId = "acc"; v.state = FiscalJournal.EMITTED; v.documentNumber = "0001-0047"; v.model = "AXON_DADO";
+        v.amount = "15.00"; v.method = "CARD"; v.createdAt = System.currentTimeMillis();
+        engine.db.save(v);
+        nav("scontrini");
+        StringBuilder all = new StringBuilder();
+        for (TextView t : texts(m.content)) all.append(t.getText()).append("\n");
+        String s = all.toString();
+        assertTrue(s, s.contains("Annullato") && s.contains("−" + Money.fmt("15.00")));
+        assertTrue(s, s.contains("Netto\n" + Money.fmt("0.00")) || s.contains(Money.fmt("0.00")));
+        String voidLine = null;
+        for (TextView t : texts(m.content)) if (t.getText().toString().startsWith("Annullo emesso")) voidLine = t.getText().toString();
+        assertNotNull(s, voidLine);
+        assertTrue(voidLine, voidLine.contains("pagamento elettronico (online)"));
+        assertFalse(voidLine, voidLine.contains("Carta"));
+        long now = System.currentTimeMillis();
+        assertEquals(0, ClosingScreen.receipts(engine.db.all(), now - 3_600_000, now + 60_000).net().signum());
+    }
+
     /** Screenshot 0.14.1 (v5-*): acconti online da scontrinare, cassa con acconto già scontrinato, annullo da fare. */
     @Test public void v5Screenshots() throws Exception {
         String dir = System.getProperty("postazione.screenshots", System.getenv("POSTAZIONE_SCREENSHOTS"));
