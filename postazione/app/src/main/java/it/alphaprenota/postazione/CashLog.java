@@ -42,6 +42,8 @@ final class CashLog {
                 return new Entry(VENDITA, data.optString("method"), r.optString("price", "0"), null);
             case "giftcard.sell":
                 return new Entry(VENDITA, data.optString("method"), data.optString("amount"), null);
+            case "sale.quick": // v10 vendita al banco: totale calcolato dal server (prezzi di vendita attuali)
+                return new Entry(VENDITA, data.optString("method"), r.optString("total", data.optString("total", "0")), null);
             case "package.consume": {
                 String covered = r.optString("covered", "0");
                 return Money.of(covered).signum() > 0 ? new Entry(BUONO, "PACKAGE", covered, data.optString("appointmentId")) : null;

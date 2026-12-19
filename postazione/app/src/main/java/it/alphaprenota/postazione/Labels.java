@@ -21,7 +21,7 @@ public final class Labels {
     public static int statusColor(String s) {
         if (s == null) return 0xFF9AA0A6;
         switch (s) {
-            case "PENDING": case "BOOKED": return 0xFFE0A100;
+            case "PENDING": case "BOOKED": return 0xFFB26A00; // ambra scuro: testo bianco leggibile
             case "CONFIRMED": return 0xFF6F5145;
             case "ARRIVED": return 0xFF1E88E5;
             case "COMPLETED": return 0xFF2E7D32;

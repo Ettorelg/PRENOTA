@@ -85,6 +85,12 @@ public final class Db extends SQLiteOpenHelper implements Outbox.Store, FiscalJo
     }
 
     /** Esito del server per un movimento in attesa: confermato (conta in cassa) o rifiutato (cancellato). */
+    /** Vendita al banco confermata: importo definitivo calcolato dal server. */
+    public void settleCashAmount(String id, String amount) {
+        ContentValues cv = new ContentValues(); cv.put("amount", amount);
+        getWritableDatabase().update("payments_log", cv, "id=? AND kind=?", new String[]{id, CashLog.VENDITA});
+    }
+
     public void settleCash(String id, boolean ok) {
         if (ok) { ContentValues cv = new ContentValues(); cv.put("state", CashLog.OK); getWritableDatabase().update("payments_log", cv, "id=? AND state=?", new String[]{id, CashLog.PENDING}); }
         else getWritableDatabase().delete("payments_log", "id=? AND state=?", new String[]{id, CashLog.PENDING});
