@@ -49,6 +49,8 @@ public final class Labels {
             case "appointment.status": return "Stato appuntamento";
             case "appointment.create": return "Nuovo appuntamento";
             case "payment.record": return "Incasso";
+            case "sale.quick": return "Vendita al banco";
+            case "sale.void": return "Storno vendita al banco";
             case "customer.tech.save": return "Scheda tecnica";
             case "consent.sign": return "Consenso firmato";
             case "customer.tech.delete": return "Eliminazione voce scheda tecnica";

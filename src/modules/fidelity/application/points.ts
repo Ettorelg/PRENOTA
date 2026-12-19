@@ -11,7 +11,7 @@ async function appointmentTotal(tx: Tx, appointmentId: string) {
   return Number((result.rows[0] as { total?: string } | undefined)?.total ?? 0);
 }
 
-async function creditPoints(tx: Tx, businessId: string, customerId: string, points: number, validityMonths: number) {
+export async function creditPoints(tx: Tx, businessId: string, customerId: string, points: number, validityMonths: number) {
   const expiresAt = new Date();
   expiresAt.setMonth(expiresAt.getMonth() + validityMonths);
   await tx.insert(fidelityCards).values({ businessId, customerRelationId: customerId, cardNumber: `AB-${crypto.randomUUID().slice(0, 8).toUpperCase()}`, points: Math.max(0, points), pointsExpiresAt: expiresAt })

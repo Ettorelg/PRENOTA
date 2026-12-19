@@ -19,6 +19,10 @@ export function ensureCounterSaleSchema() {
       product_id uuid REFERENCES inventory_products(id) ON DELETE SET NULL, description text NOT NULL,
       quantity integer NOT NULL, unit_price numeric(10,2) NOT NULL
     )`));
+    // v11: storno della vendita al banco (giacenza ricaricata, escluso dagli incassi), cliente con punti Fidelity
+    await db.execute(sql.raw(`ALTER TABLE counter_sales ADD COLUMN IF NOT EXISTS voided_at timestamptz,
+      ADD COLUMN IF NOT EXISTS void_reason text, ADD COLUMN IF NOT EXISTS voided_by text,
+      ADD COLUMN IF NOT EXISTS fidelity_points integer NOT NULL DEFAULT 0`));
   })().catch(error => { ready = undefined; throw error; });
   return ready;
 }

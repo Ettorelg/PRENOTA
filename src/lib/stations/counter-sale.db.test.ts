@@ -77,4 +77,41 @@ describe.skipIf(!run)("operazione postazione sale.quick (DB)", () => {
     expect(await op("sale.quick", { saleId: crypto.randomUUID(), method: "CASH", lines: [] })).toMatchObject({ ok: false, error: "Dati operazione non validi." });
     expect(await op("sale.quick", { saleId: crypto.randomUUID(), method: "CASH", lines: [{ description: "Omaggio", quantity: 1, unitPrice: 0 }] })).toMatchObject({ ok: false, error: "Totale della vendita non valido." });
   });
+
+  it("v11 storno vendita: giacenza ricaricata, storno nel report, una sola volta, permesso cassa.storno", async () => {
+    const saleId = crypto.randomUUID(), start = await stock();
+    expect(await op("sale.quick", { saleId, method: "CASH", lines: [{ productId: ctx.productId, quantity: 1, unitPrice: "12.50" }] })).toMatchObject({ ok: true });
+    expect(await stock()).toBe(start - 1);
+    const before = await ctx.cash({ businessId: ctx.device.businessId, timezone: "UTC", from: today(), to: today() });
+    expect(await op("sale.void", { saleId, reason: "Prova" }, ctx.cashier)).toMatchObject({ ok: false, error: "Permesso negato per questo operatore." });
+    expect(await op("sale.void", { saleId, reason: "x" })).toMatchObject({ ok: false });
+    const r = await op("sale.void", { saleId, reason: "Cliente ha cambiato idea" });
+    expect(r).toMatchObject({ ok: true, result: { saleId, refundToCustomer: "12.50", restocked: 1 } });
+    expect(await stock()).toBe(start);
+    const after = await ctx.cash({ businessId: ctx.device.businessId, timezone: "UTC", from: today(), to: today() });
+    expect(Number(after.collected.total)).toBeCloseTo(Number(before.collected.total) - 12.5, 2);
+    expect(Number(after.collected.reversals)).toBeCloseTo(Number(before.collected.reversals) + 12.5, 2);
+    expect(await op("sale.void", { saleId, reason: "Di nuovo" })).toMatchObject({ ok: false, error: "Vendita già stornata." });
+    const { stationSnapshot } = await import("./sync");
+    const snap = await stationSnapshot(ctx.device.businessId);
+    expect(snap.apiVersion).toBe(11);
+    expect(snap.counterSales.find(x => x.id === saleId)).toMatchObject({ total: "12.50", voidReason: "Cliente ha cambiato idea" });
+  });
+
+  it("v11 annulla arrivo: ARRIVED → CONFIRMED solo senza incassi", async () => {
+    const [a] = (await ctx.db.execute(ctx.sql`select id from appointments where business_id=${ctx.device.businessId} and status in ('BOOKED','CONFIRMED') and coalesce(amount_paid,0)=0 limit 1`)).rows as { id: string }[];
+    if (!a) return;
+    const [orig] = (await ctx.db.execute(ctx.sql`select status from appointments where id=${a.id}`)).rows as { status: string }[];
+    try {
+      expect(await op("appointment.status", { appointmentId: a.id, status: "ARRIVED" })).toMatchObject({ ok: true });
+      expect(await op("appointment.status", { appointmentId: a.id, status: "CONFIRMED" })).toMatchObject({ ok: true });
+      const [ev] = (await ctx.db.execute(ctx.sql`select from_status, to_status, note from appointment_events where appointment_id=${a.id} order by created_at desc limit 1`)).rows as { from_status: string; to_status: string; note: string }[];
+      expect(ev).toMatchObject({ from_status: "ARRIVED", to_status: "CONFIRMED" });
+      expect(ev.note).toContain("Arrivo annullato");
+      await ctx.db.execute(ctx.sql`update appointments set status='ARRIVED', amount_paid=5 where id=${a.id}`);
+      expect(await op("appointment.status", { appointmentId: a.id, status: "CONFIRMED" })).toMatchObject({ ok: false, error: "Arrivo non annullabile: sull'appuntamento c'è già un incasso." });
+    } finally {
+      await ctx.db.execute(ctx.sql`update appointments set status=${orig.status}, amount_paid=0 where id=${a.id}`);
+    }
+  });
 });

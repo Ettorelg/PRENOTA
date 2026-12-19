@@ -40,32 +40,47 @@ final class RequestsScreen {
         Engine e = m.engine;
         boolean edit = e.can("agenda.edit");
 
-        m.sectionTitle(box, "Richieste di spostamento");
         List<JSONObject> reqs = e.items("rescheduleRequests");
+        // prima le richieste dei clienti (da decidere qui), poi le proposte dello staff (attesa del cliente); per scadenza
+        reqs.sort((x, y) -> {
+            boolean cx = "CUSTOMER".equals(x.optString("proposerType")), cy = "CUSTOMER".equals(y.optString("proposerType"));
+            return cx != cy ? (cx ? -1 : 1) : x.optString("expiresAt").compareTo(y.optString("expiresAt"));
+        });
+        int toDecide = 0; for (JSONObject r : reqs) if ("CUSTOMER".equals(r.optString("proposerType"))) toDecide++;
+        List<JSONObject> wl = e.items("waitlist");
+        Grid tiles = new Grid(m, 150, 10, 3);
+        HomeScreen.tile(m, tiles, "Da approvare", String.valueOf(toDecide));
+        HomeScreen.tile(m, tiles, "Attesa cliente", String.valueOf(reqs.size() - toDecide));
+        HomeScreen.tile(m, tiles, "Lista d'attesa", String.valueOf(wl.size()));
+        box.addView(tiles, lp(-1, -2));
+
+        m.sectionTitle(box, "Richieste di spostamento");
         if (reqs.isEmpty()) box.addView(text(m, "Nessuna richiesta in attesa.", 15, MUTED, false));
         for (JSONObject r : reqs) {
             LinearLayout c = vbox(m);
             card(m, c);
+            c.setTag("request:" + r.optString("id"));
+            if ("CUSTOMER".equals(r.optString("proposerType"))) c.setBackground(round(WHITE, dp(m, 12), dp(m, 2), 0xFFE65100));
             JSONObject a = e.find("appointments", r.optString("appointmentId"));
             JSONObject staff = e.find("staff", r.optString("proposedStaffId"));
             c.addView(text(m, a == null ? "Appuntamento" : a.optString("customerName") + " · " + a.optString("serviceName"), 16, TEXT, true));
             if (a != null) c.addView(text(m, "Attuale: " + m.fmtDayTime(a.optString("startsAt")), 14, MUTED, false));
-            c.addView(text(m, "Proposto: " + m.fmtDayTime(r.optString("proposedStartsAt")) + (staff == null ? "" : " · " + staff.optString("name")), 15, BRAND, true));
+            c.addView(text(m, "→ " + m.fmtDayTime(r.optString("proposedStartsAt")) + (staff == null ? "" : " · " + staff.optString("name")), 18, BRAND, true));
             boolean customer = "CUSTOMER".equals(r.optString("proposerType"));
             c.addView(text(m, (customer ? "Richiesta del cliente" : "Proposta dello staff (in attesa del cliente)") + " · scade " + m.fmtDayTime(r.optString("expiresAt")), 13, MUTED, false));
             if (edit && customer && a != null && e.canEditFor(a.optString("staffId"))) {
                 LinearLayout bs = hbox(m);
-                Button ok = primary(m, "Approva"), no = secondary(m, "Rifiuta");
+                Button ok = button(m, "Approva spostamento", OK, WHITE), no = secondary(m, "Rifiuta");
+                ok.setTag("request-approve"); no.setTag("request-reject");
                 ok.setOnClickListener(v -> { if (send(m, "reschedule.approve", r.optString("id"), "Spostamento approvato")) { reopen.run(); } });
                 no.setOnClickListener(v -> m.confirm("Rifiuta richiesta", "Rifiutare lo spostamento proposto dal cliente?", "Rifiuta", () -> { if (send(m, "reschedule.reject", r.optString("id"), "Richiesta rifiutata")) { reopen.run(); } }));
-                bs.addView(ok, weight(1)); bs.addView(gap(m, 8)); bs.addView(no, weight(1));
+                bs.addView(ok, weight(2)); bs.addView(gap(m, 8)); bs.addView(no, weight(1));
                 c.addView(bs, lpm(-1, -2, dp(m, 2)));
             }
             box.addView(c, lpm(-1, -2, dp(m, 3)));
         }
 
         m.sectionTitle(box, "Lista d'attesa");
-        List<JSONObject> wl = e.items("waitlist");
         if (wl.isEmpty()) box.addView(text(m, "Nessun cliente in lista d'attesa.", 15, MUTED, false));
         for (JSONObject w : wl) {
             LinearLayout c = hbox(m);
@@ -79,6 +94,13 @@ final class RequestsScreen {
                     + " · " + ("OFFERED".equals(w.optString("status")) ? "offerta inviata" : "in attesa") + (w.optString("phone").isEmpty() ? "" : " · " + w.optString("phone")), 14, MUTED, false));
             c.addView(info, weight(1));
             if (edit) {
+                // prenota direttamente dalla lista d'attesa (cliente già scelto se registrato)
+                Button book = button(m, "Prenota", OK, WHITE);
+                book.setTag("waitlist-book");
+                String cid = w.isNull("customerId") ? null : w.optString("customerId");
+                book.setOnClickListener(v -> { close.run(); BookingScreen.show(m, w.optBoolean("anyStaff") || w.isNull("staffId") ? null : w.optString("staffId"), null, cid); });
+                c.addView(book);
+                c.addView(gap(m, 6));
                 Button rm = secondary(m, "Rimuovi");
                 rm.setOnClickListener(v -> m.confirm("Lista d'attesa", "Rimuovere " + w.optString("customerName") + " dalla lista d'attesa?", "Rimuovi", () -> {
                     try { m.enqueue("waitlist.remove", new JSONObject().put("entryId", w.getString("id")), "Rimosso dalla lista d'attesa"); reopen.run(); } catch (Exception ex) { m.toast(ex.getMessage()); }
@@ -91,6 +113,10 @@ final class RequestsScreen {
         m.sectionTitle(box, "Sessioni (servizi a capienza)");
         List<JSONObject> occ = e.items("serviceOccurrences");
         occ.sort((x, y) -> x.optString("startsAt").compareTo(y.optString("startsAt")));
+        // solo le prossime 30 (le passate non servono alla reception)
+        String nowIso = java.time.Instant.now().toString();
+        occ.removeIf(o -> o.optString("endsAt").compareTo(nowIso) < 0);
+        if (occ.size() > 30) occ = new ArrayList<>(occ.subList(0, 30));
         if (occ.isEmpty()) box.addView(text(m, "Nessuna sessione programmata.", 15, MUTED, false));
         for (JSONObject o : occ) {
             LinearLayout c = hbox(m);

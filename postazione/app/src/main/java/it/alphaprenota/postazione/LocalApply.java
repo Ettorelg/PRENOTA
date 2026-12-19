@@ -280,6 +280,31 @@ public final class LocalApply {
                     JSONObject p = findProduct(snap, l.optString("productId"));
                     if (p != null) p.put("stock", p.optInt("stock") - l.optInt("quantity", 1));
                 }
+                // v11: la vendita compare subito nello storico (in attesa di conferma); la sync la sostituisce con quella del server
+                if (d.has("saleId") && find(arr(snap, "counterSales"), d.optString("saleId")) == null) {
+                    JSONObject c = d.optString("customerId").isEmpty() ? null : find(arr(snap, "customers"), d.optString("customerId"));
+                    JSONArray cs = arr(snap, "counterSales"), copy = new JSONArray().put(new JSONObject().put("id", d.getString("saleId")).put("total", d.optString("total", "0.00"))
+                            .put("method", d.optString("method")).put("customerId", c == null ? JSONObject.NULL : c.optString("id")).put("customerName", c == null ? JSONObject.NULL : c.optString("name"))
+                            .put("createdAt", Instant.now().toString()).put("voidedAt", JSONObject.NULL).put("lines", lines == null ? new JSONArray() : new JSONArray(lines.toString())).put("local", true));
+                    for (int i = 0; i < cs.length(); i++) copy.put(cs.get(i));
+                    snap.put("counterSales", copy);
+                }
+                break;
+            }
+            case "sale.void": {
+                // v11 storno vendita: solo dopo la conferma del server (operazione online): giacenza ricaricata, vendita marcata stornata
+                JSONObject sale = find(arr(snap, "counterSales"), d.optString("saleId"));
+                if (sale == null || (!sale.isNull("voidedAt") && !sale.optString("voidedAt").isEmpty())) return;
+                sale.put("voidedAt", Instant.now().toString()).put("voidReason", d.optString("reason"));
+                JSONArray lines = sale.optJSONArray("lines");
+                if (lines != null) for (int i = 0; i < lines.length(); i++) {
+                    JSONObject l = lines.optJSONObject(i);
+                    if (l == null || l.isNull("productId") || l.optString("productId").isEmpty()) continue;
+                    JSONObject p = findProduct(snap, l.optString("productId"));
+                    if (p != null) p.put("stock", p.optInt("stock") + l.optInt("quantity", 1));
+                }
+                JSONObject c = sale.isNull("customerId") ? null : find(arr(snap, "customers"), sale.optString("customerId"));
+                if (c != null && sale.optInt("fidelityPoints") > 0) c.put("points", Math.max(0, c.optInt("points") - sale.optInt("fidelityPoints")));
                 break;
             }
             case "product.create": {

@@ -191,6 +191,8 @@ public class MainActivity extends Activity {
         if (screen.equals("activation")) root.addView(activationView());
         else if (screen.equals("lock")) root.addView(lockView());
         else root.addView(mainView());
+        // la barra "Annulla" sopravvive ai ridisegni completi (rotazione) ma non al cambio operatore
+        if (undoView != null) { if (screen.equals("main")) root.addView(undoView); else undoView = null; }
         applyCutout();
     }
 
@@ -295,21 +297,58 @@ public class MainActivity extends Activity {
             return box;
         }
         if (ops.length() == 0) body.addView(text(this, "Nessun operatore: crealo in dashboard › Operatori.", 16, MUTED, false));
+        body.addView(text(this, "Tocca il tuo nome e inserisci il PIN.", 16, MUTED, false));
         GridLayout grid = new GridLayout(this);
-        int cols = Math.max(2, getResources().getDisplayMetrics().widthPixels / dp(this, 200));
+        int cols = Math.max(2, getResources().getDisplayMetrics().widthPixels / dp(this, 220));
         grid.setColumnCount(cols);
-        for (int i = 0; i < ops.length(); i++) {
-            JSONObject op = ops.optJSONObject(i);
-            Button b = button(this, op.optString("name") + (op.optBoolean("admin") ? "\nTitolare" : ""), WHITE, TEXT);
-            b.setTextSize(18);
-            b.setMinHeight(dp(this, 96));
+        // ultimo operatore per primo (cambio turno più rapido), poi in ordine alfabetico come arrivano dal server
+        String last = engine.db.get("last_operator");
+        List<JSONObject> list = new ArrayList<>();
+        for (int i = 0; i < ops.length(); i++) { JSONObject op = ops.optJSONObject(i); if (op != null) { if (op.optString("id").equals(last)) list.add(0, op); else list.add(op); } }
+        for (JSONObject op : list) {
+            LinearLayout tile = vbox(this);
+            tile.setTag("operator:" + op.optString("name"));
+            tile.setGravity(Gravity.CENTER);
+            tile.setPadding(dp(this, 10), dp(this, 14), dp(this, 10), dp(this, 14));
+            boolean lastOne = op.optString("id").equals(last);
+            tile.setBackground(new android.graphics.drawable.RippleDrawable(android.content.res.ColorStateList.valueOf(0x22000000), round(WHITE, dp(this, 14), dp(this, lastOne ? 2 : 1), lastOne ? BRAND : LINE), null));
+            TextView avatar = text(this, initials(op.optString("name")), 22, WHITE, true);
+            avatar.setGravity(Gravity.CENTER);
+            avatar.setBackground(round(op.optBoolean("admin") ? BRAND : INFO, dp(this, 28), 0, 0));
+            tile.addView(avatar, new LinearLayout.LayoutParams(dp(this, 56), dp(this, 56)));
+            TextView n = text(this, op.optString("name"), 18, TEXT, true);
+            n.setGravity(Gravity.CENTER); n.setSingleLine(true); n.setEllipsize(android.text.TextUtils.TruncateAt.END);
+            n.setPadding(0, dp(this, 8), 0, 0);
+            tile.addView(n, lp(-1, -2));
+            TextView role = text(this, roleLabel(op) + (lastOne ? " · ultimo accesso" : ""), 13, MUTED, false);
+            role.setGravity(Gravity.CENTER); role.setSingleLine(true);
+            tile.addView(role, lp(-1, -2));
             GridLayout.LayoutParams p = new GridLayout.LayoutParams(GridLayout.spec(GridLayout.UNDEFINED), GridLayout.spec(GridLayout.UNDEFINED, 1f));
             p.width = 0; p.setMargins(dp(this, 6), dp(this, 6), dp(this, 6), dp(this, 6));
-            b.setOnClickListener(v -> pinPad(op));
-            grid.addView(b, p);
+            tile.setOnClickListener(v -> pinPad(op));
+            grid.addView(tile, p);
         }
         body.addView(grid, lp(-1, -2));
         return box;
+    }
+
+    static String initials(String name) {
+        String[] p = name.trim().split("\\s+");
+        String s = p.length == 0 || p[0].isEmpty() ? "?" : p[0].substring(0, 1) + (p.length > 1 && !p[1].isEmpty() ? p[1].substring(0, 1) : "");
+        return s.toUpperCase(Locale.ITALY);
+    }
+
+    /** Ruolo leggibile (come i profili operatore di AlphaMenu): Titolare, Cassa, Agenda, Sola lettura. */
+    static String roleLabel(JSONObject op) {
+        if (op.optBoolean("admin")) return "Titolare";
+        JSONArray p = op.optJSONArray("permissions");
+        String all = p == null ? "" : p.toString();
+        List<String> r = new ArrayList<>();
+        if (all.contains("\"agenda.edit\"")) r.add("Agenda");
+        if (all.contains("\"cassa.incassa\"")) r.add("Cassa");
+        if (all.contains("\"magazzino\"")) r.add("Magazzino");
+        if (all.contains("\"chiusure\"")) r.add("Chiusura");
+        return r.isEmpty() ? "Sola consultazione" : android.text.TextUtils.join(" · ", r);
     }
 
     /** Area utile della finestra in pixel (schermo intero, meno il ritaglio). */
@@ -371,7 +410,7 @@ public class MainActivity extends Activity {
                 b.setEnabled(false);
                 engine.checkPin(op, pin.toString(), (ok, e) -> {
                     b.setEnabled(true);
-                    if (Boolean.TRUE.equals(ok)) { d.dismiss(); engine.login(op); }
+                    if (Boolean.TRUE.equals(ok)) { d.dismiss(); engine.db.put("last_operator", op.optString("id")); engine.login(op); }
                     else { pin.setLength(0); show.run(); msg.setText(e != null ? e.getMessage() : "PIN errato"); msg.setTextColor(DANGER); }
                 });
             });
@@ -515,20 +554,32 @@ public class MainActivity extends Activity {
             int n = engine.list("rescheduleRequests").length() + engine.list("waitlist").length();
             out.add(new String[]{"richieste", n > 0 ? "Richieste (" + n + ")" : "Richieste"});
         }
-        if (engine.can("cassa.incassa")) out.add(new String[]{"sospesi", "Cassa"});
         if (engine.can("clienti.view")) out.add(new String[]{"clienti", engine.label("customers", "Clienti")});
         if (engine.can("agenda.view") && Pets.boarding(engine)) out.add(new String[]{"pensione", "Pensione"});
         if (engine.can("agenda.view") || admin) out.add(new String[]{"staff", engine.label("staff", "Staff")});
-        if (admin) out.add(new String[]{"servizi", engine.label("services", "Servizi")});
+        // cassa (come AlphaMenu: incasso, storico scontrini, chiusura vicini)
+        if (engine.can("cassa.incassa")) out.add(new String[]{"sospesi", "Cassa"});
+        if (ReceiptsScreen.visible(engine)) out.add(new String[]{"scontrini", "Scontrini"});
+        if (engine.can("chiusure")) out.add(new String[]{"chiusura", "Chiusura Z"});
+        if (engine.can("report.view")) out.add(new String[]{"report", "Report"});
+        // gestione
         if (engine.can("magazzino")) out.add(new String[]{"magazzino", "Magazzino"});
+        if (admin) out.add(new String[]{"servizi", engine.label("services", "Servizi")});
         if (admin) out.add(new String[]{"fidelity", "Fidelity"});
         if (admin) out.add(new String[]{"promemoria", "Promemoria"});
         if (admin) out.add(new String[]{"profilo", "Profilo attività"});
         if (admin) out.add(new String[]{"moduli", "Moduli"});
-        if (engine.can("report.view")) out.add(new String[]{"report", "Report"});
-        if (engine.can("chiusure")) out.add(new String[]{"chiusura", "Chiusura"});
-        if (engine.can("cassa.fiscale") || admin) out.add(new String[]{"fiscale", "Fiscale"});
+        if (engine.can("cassa.fiscale") || admin) out.add(new String[]{"fiscale", "Registratore"});
         return out;
+    }
+
+    /** Gruppo della voce di menu (intestazioni del menu laterale). */
+    static String sectionGroup(String id) {
+        switch (id) {
+            case "sospesi": case "scontrini": case "chiusura": case "report": return "Cassa";
+            case "magazzino": case "servizi": case "fidelity": case "promemoria": case "profilo": case "moduli": case "fiscale": return "Gestione";
+            default: return "Lavoro";
+        }
     }
 
     boolean drawerOpen, railPinned;
@@ -564,7 +615,16 @@ public class MainActivity extends Activity {
         }
         railScroll.addView(rail);
         railScroll.setBackgroundColor(WHITE);
+        String group = null;
         for (String[] x : secs) {
+            String g = sectionGroup(x[0]);
+            if (!g.equals(group)) {
+                group = g;
+                TextView gh = text(this, g.toUpperCase(Locale.ITALY), 12, MUTED, true);
+                gh.setLetterSpacing(0.08f);
+                gh.setPadding(dp(this, 14), dp(this, rail.getChildCount() > 1 ? 14 : 4), dp(this, 10), dp(this, 4));
+                rail.addView(gh);
+            }
             boolean on = x[0].equals(tab);
             TextView t = text(this, x[1], 16, on ? WHITE : TEXT, on);
             t.setTag("nav:" + x[0]);
@@ -573,6 +633,22 @@ public class MainActivity extends Activity {
             t.setBackground(on ? round(BRAND, dp(this, 10), 0, 0) : null);
             t.setOnClickListener(v -> { drawerOpen = false; tab = x[0]; render(); });
             rail.addView(t, lpm(-1, -2, dp(this, 2)));
+        }
+        // operatore attuale e cambio rapido (come il cambio cameriere di AlphaMenu): un tocco, poi PIN
+        JSONObject who = engine.operator();
+        if (who != null) {
+            View sepOp = new View(this); sepOp.setBackgroundColor(LINE);
+            LinearLayout.LayoutParams sl = lp(-1, 1); sl.setMargins(dp(this, 8), dp(this, 12), dp(this, 8), dp(this, 8));
+            rail.addView(sepOp, sl);
+            TextView me = text(this, who.optString("name") + (who.optBoolean("admin") ? " · Titolare" : ""), 14, TEXT, true);
+            me.setPadding(dp(this, 14), 0, dp(this, 10), dp(this, 4));
+            me.setSingleLine(true);
+            rail.addView(me);
+            Button sw = secondary(this, "Cambia operatore");
+            sw.setTag("nav-switch-operator");
+            sw.setTextSize(14);
+            sw.setOnClickListener(v -> engine.lock());
+            rail.addView(sw, lpm(-1, -2, dp(this, 4)));
         }
         if (railPinned) {
             body.addView(railScroll, new LinearLayout.LayoutParams(railWidth(), -1));
@@ -642,6 +718,7 @@ public class MainActivity extends Activity {
             case "report": if (engine.can("report.view")) { ReportScreen.show(this); return; } break;
             case "chiusura": if (engine.can("chiusure")) { ClosingScreen.show(this); return; } break;
             case "fiscale": if (engine.can("cassa.fiscale") || engine.isAdmin()) { fiscaleTab(); return; } break;
+            case "scontrini": if (ReceiptsScreen.visible(engine)) { ReceiptsScreen.show(this); return; } break;
         }
         TextView t = text(this, "Non hai i permessi per questa sezione.", 18, MUTED, false);
         t.setPadding(dp(this, 24), dp(this, 24), dp(this, 24), dp(this, 24));
@@ -1111,8 +1188,50 @@ public class MainActivity extends Activity {
     }
 
     void setStatus(JSONObject a, String status) {
-        try { engine.enqueue("appointment.status", new JSONObject().put("appointmentId", a.getString("id")).put("status", status)); toast(Labels.status(status)); }
+        String from = a.optString("status");
+        try { engine.enqueue("appointment.status", new JSONObject().put("appointmentId", a.getString("id")).put("status", status)); }
+        catch (Exception e) { toast(e.getMessage()); return; }
+        // v11: "Arrivato" toccato per sbaglio si annulla subito dalla barra in basso (server: ARRIVED → CONFIRMED senza incassi)
+        if ("ARRIVED".equals(status) && canUndoArrival(a)) undoBar(a.optString("customerName") + " · Arrivato", "Annulla", () -> undoArrival(a.optString("id"), from));
+        else toast(Labels.status(status));
+    }
+
+    /** Annulla arrivo consentito: server v11, permesso agenda, nulla incassato. */
+    boolean canUndoArrival(JSONObject a) {
+        return engine.apiVersion() >= 11 && engine.canEditFor(a.optString("staffId")) && Money.of(a.optString("amountPaid")).signum() <= 0;
+    }
+
+    /** ARRIVED → CONFIRMED (il server non riporta a BOOKED: lo stato "confermato" è il più vicino e resta prenotato). */
+    void undoArrival(String appointmentId, String previous) {
+        JSONObject a = engine.find("appointments", appointmentId);
+        if (a == null || !"ARRIVED".equals(a.optString("status"))) { toast("Arrivo già cambiato"); return; }
+        try { engine.enqueue("appointment.status", new JSONObject().put("appointmentId", appointmentId).put("status", "CONFIRMED")); toast("Arrivo annullato"); }
         catch (Exception e) { toast(e.getMessage()); }
+    }
+
+    View undoView;
+
+    /** Barra "annulla" in basso (tipo Snackbar, senza librerie): 8 secondi, un'azione. */
+    void undoBar(String message, String action, Runnable onAction) {
+        if (undoView != null) root.removeView(undoView);
+        LinearLayout bar = hbox(this);
+        bar.setTag("undo-bar");
+        bar.setBackground(round(0xFF323232, dp(this, 10), 0, 0));
+        bar.setPadding(dp(this, 18), dp(this, 6), dp(this, 6), dp(this, 6));
+        bar.setGravity(android.view.Gravity.CENTER_VERTICAL);
+        bar.setElevation(dp(this, 8));
+        bar.addView(text(this, message, 17, WHITE, false), weight(1));
+        Button b = button(this, action, 0xFF323232, 0xFFFFD54F);
+        b.setTag("undo-action");
+        b.setTypeface(android.graphics.Typeface.DEFAULT_BOLD);
+        bar.addView(b);
+        FrameLayout.LayoutParams p = new FrameLayout.LayoutParams(Math.min(dp(this, 560), getResources().getDisplayMetrics().widthPixels - dp(this, 24)), -2, android.view.Gravity.BOTTOM | android.view.Gravity.CENTER_HORIZONTAL);
+        p.bottomMargin = dp(this, 20);
+        root.addView(bar, p);
+        undoView = bar;
+        Runnable hide = () -> { if (undoView == bar) { root.removeView(bar); undoView = null; } };
+        b.setOnClickListener(v -> { hide.run(); onAction.run(); });
+        handler.postDelayed(hide, 8000);
     }
 
     // ================================================================ nuovo appuntamento
@@ -1360,11 +1479,16 @@ public class MainActivity extends Activity {
 
     @SuppressWarnings("deprecation")
     void emitReceipt(String appointmentId, String description, BigDecimal amount, BigDecimal prepaid, String method) {
+        emitReceipt(appointmentId, null, description, amount, prepaid, method);
+    }
+
+    @SuppressWarnings("deprecation")
+    void emitReceipt(String appointmentId, String saleId, String description, BigDecimal amount, BigDecimal prepaid, String method) {
         ProgressDialog p = new ProgressDialog(this);
         p.setMessage("Emissione scontrino in corso… non spegnere il registratore");
         p.setCancelable(false);
         track(p).show();
-        engine.emitReceipt(appointmentId, description, amount, prepaid, method, (e, error) -> {
+        engine.emitReceipt(appointmentId, saleId, description, amount, prepaid, method, (e, error) -> {
             p.dismiss();
             if (error != null) { alert("Scontrino non emesso", error.getMessage() + "\n\nL'incasso è stato registrato."); return; }
             switch (e.state) {
@@ -1388,6 +1512,12 @@ public class MainActivity extends Activity {
                 sale.setTag("cassa-quick-sale");
                 sale.setOnClickListener(v -> QuickSale.start(this));
                 list.addView(sale, lpm(-1, -2, dp(this, 4)));
+            }
+            if (ReceiptsScreen.visible(engine)) {
+                Button hist = secondary(this, "Scontrini e vendite di oggi (storno, annullo)");
+                hist.setTag("cassa-receipts");
+                hist.setOnClickListener(v -> go("scontrini"));
+                list.addView(hist, lpm(-1, -2, dp(this, 4)));
             }
             list.addView(text(this, "Sospesi (completati non saldati)", 20, TEXT, true));
             JSONArray all = engine.list("appointments");
@@ -1487,6 +1617,31 @@ public class MainActivity extends Activity {
             if (box.findFocus() instanceof EditText) return;
             box.removeAllViews();
             box.addView(text(this, "Registratore telematico", 20, TEXT, true));
+            // stato in un colpo d'occhio (pronto / da verificare / non configurato) e azioni rapide
+            FiscalJournal.Entry blocking = FiscalJournal.blocking(engine.db);
+            FiscalClosing.Entry zBlock = FiscalClosing.blocking(engine.db);
+            String why = engine.fiscalUnavailableReason();
+            String stateText; int fg, bg;
+            if (blocking != null || zBlock != null) { stateText = "⚠ Esito da verificare: nessuna emissione finché non indichi l'esito qui sotto"; fg = 0xFFE65100; bg = 0xFFFFF3E0; }
+            else if (engine.fiscalModel() == null) { stateText = "Nessun registratore configurato: gli incassi si registrano senza scontrino"; fg = MUTED; bg = BG; }
+            else if (why != null) { stateText = "✕ " + why; fg = DANGER; bg = 0xFFFDECEA; }
+            else { stateText = "✓ Pronto per emettere scontrini"; fg = OK; bg = 0xFFE8F5E9; }
+            TextView st = text(this, stateText, 17, fg, true);
+            st.setTag("fiscal-state");
+            st.setBackground(round(bg, dp(this, 12), 0, 0));
+            st.setPadding(dp(this, 16), dp(this, 14), dp(this, 16), dp(this, 14));
+            box.addView(st, lpm(-1, -2, dp(this, 6)));
+            LinearLayout quick = hbox(this);
+            if (engine.fiscalModel() != null && engine.can("cassa.fiscale")) {
+                Button tq = secondary(this, "Test connessione");
+                tq.setTag("fiscal-test-quick");
+                tq.setOnClickListener(v -> { tq.setEnabled(false); engine.testFiscal((r, e) -> { tq.setEnabled(true); alert("Test registratore", e != null ? "Non raggiungibile: " + e.getMessage() : r); }); });
+                quick.addView(tq, weight(1)); quick.addView(gap(this, 8));
+            }
+            Button hist = secondary(this, "Scontrini di oggi");
+            hist.setOnClickListener(v -> go("scontrini"));
+            quick.addView(hist, weight(1));
+            box.addView(quick, lpm(-1, -2, dp(this, 4)));
             LinearLayout info = vbox(this);
             card(this, info);
             JSONObject f = engine.fiscalConfig();

@@ -67,3 +67,43 @@ Riletta l'app come la usa la reception tutto il giorno su tablet orizzontale.
 - Cliente sulla vendita al banco: il server lo accetta già (`customerId`), manca l'interfaccia.
 
 Screenshot: `screenshots-postazione/v3-*-tablet.png` e `v3-*-portrait.png` (agenda, sheet-appointment, clienti, sheet-customer, home).
+
+## 0.14.0 (versionCode 21, apiVersion 11)
+
+Richiesta: "Procedi con le implementazioni, prendi le informazioni necessarie da AlphaMenu e riportale qua".
+
+**Cosa è stato preso da AlphaMenu (adattato, niente di specifico della ristorazione)**
+- *Annullo fiscale con riferimento* (`native-app/core/.../AxonReferencedVoid.java`, `ReceiptCancellation.java`, `AxonDigitalReceipt.documentDate`): stesso pacchetto G100 `+/1/ddMMyyyy/Z/N////`, stessi controlli prima dell'invio (stato libero, matricola, data del registratore, contatori, originale non successivo, originale leggibile `0/4/Z/N/`, contatori stabili), intento durevole prima dell'unico comando, nessun reinvio, "annullo lasciato aperto" (stato 5) e numero non incrementato = esito incerto. Portato in `AxonProtocol.voidReceipt` per il **Dado** (rete). **Non portato**: la verifica degli importi dell'originale (`AxonSettlement`, scontrini multi-riga/multi-pagamento di AlphaMenu) e l'annullo DCR13 (`Dcr13Void` richiede la lettura verificata del giornale fiscale DCR13): su DCR13 l'annullo resta manuale con istruzioni.
+- *Annullo ordine solo dopo l'annullo fiscale / fatti separati* (`native_order_cancellation.py`, `receipt_history.py`): vendita, incasso, scontrino e annullo restano **fatti distinti** nello storico; la vendita stornata non sparisce, mai un secondo annullo dello stesso documento (`FiscalJournal.voidOf`), riferimento dell'originale (Z, numero, data, matricola) salvato all'emissione.
+- *Storico ricevute* (`receipt_history.py`, `ReceiptHistory.java`): nuova sezione **Scontrini** (oggi): riepilogo in alto (scontrini, totale emesso, annulli, da verificare), una riga per vendita al banco con stato vendita + stato scontrino + stato annullo, righe degli scontrini degli appuntamenti.
+- *Riepilogo cassa per metodo* (`cash_details.py`, `cash_statistics.py`): Chiusura Z con totale grande e tessere per metodo, storni sottratti, scontrini **al netto degli annulli**.
+- *Accesso operatore* (`native_staff_access.py`, `OperatorAccess.java`, `operator_permissions.py`): login a tessere con iniziali e ruolo leggibile, ultimo operatore per primo; "Cambia operatore" nel menu (un tocco, poi PIN). Il limite tentativi e l'intersezione permessi licenza/operatore esistevano già (`PinGuard`, `Engine.can`).
+- Non c'è una "stampa di prova" Axon in AlphaMenu (solo test di connessione): resta "Test connessione", ora anche per chi ha `cassa.fiscale` e in cima alla pagina.
+
+**Nuove funzioni**
+- **Annulla "Arrivato"**: subito dopo il tocco compare in basso la barra "<cliente> · Arrivato — **Annulla**" (8 s, sopravvive ai ridisegni); nella scheda appuntamento "Annulla arrivo". Regola server condivisa con la dashboard: `ARRIVED → CONFIRMED` solo se non c'è nessun incasso; evento con nota "Arrivo annullato". Nascosto con server < v11.
+- **Storno vendita al banco** (`sale.void`, `cassa.storno`, solo online): motivo obbligatorio, giacenza ricaricata, punti tolti, storno nel report e nel registro cassa locale (STORNO negativo). Se lo scontrino è stato emesso: con Dado e riferimento noto l'app propone subito "Emetti annullo"; altrimenti indica numero e data dello scontrino da annullare sul registratore. "Annullo sul registratore" anche sugli scontrini degli appuntamenti (con avviso: l'incasso si storna a parte).
+- **Cliente sulla vendita al banco**: "Scegli cliente" (cerca nome/telefono/email, suggeriti quelli di oggi), punti Fidelity stimati se il programma è "a spesa".
+- Scontrino della vendita non emesso: "Emetti scontrino" dallo storico (prima non c'era modo di riprovarlo, il pulsante in Fiscale funzionava solo per gli appuntamenti).
+
+**Schermate riviste (stile 0.13)**
+- *Chiusura Z*: 1) incassato con tessere per metodo; 2) riquadro **"Prima della chiusura"** (operazioni in coda, incassi non confermati, scontrini incerti/non emessi, chiusura precedente incerta) o "✓ Tutto pronto"; 3) scontrini (emessi, annulli, netto); 4) pulsante Z rosso da 72dp con conferma e riepilogo; 5) totale del server.
+- *Richieste*: tessere (da approvare / attesa cliente / lista d'attesa), richieste dei clienti in alto con bordo arancione e "Approva spostamento" verde; lista d'attesa con **Prenota** (apre la prenotazione col cliente); sessioni solo future (max 30).
+- *Registratore* (ex "Fiscale"): stato in un colpo d'occhio (✓ pronto / ⚠ esito da verificare / ✕ motivo / nessun registratore) con "Test connessione" e "Scontrini di oggi".
+- *Menu laterale*: gruppi **Lavoro / Cassa / Gestione**, Cassa-Scontrini-Chiusura Z-Report vicini, operatore attuale e "Cambia operatore" in fondo.
+- *Login*: tessere con iniziali (colore titolare/operatore), ruolo (Titolare, Agenda · Cassa, …), ultimo operatore evidenziato e per primo, larghezza fissa.
+
+**Revisione di correttezza (ProductPicker, InventoryScreen, Engine, LocalApply, Db, CashLog)**
+- **Media – doppio tocco su "Registra" del magazzino**: poteva accodare due movimenti (carico doppio = giacenza falsata). Corretto, test `UiSmokeTest.doubleTapRegistersOnce`.
+- **Media – doppio tocco su "Aggiungi" nel selettore prodotti**: poteva aggiungere due volte gli articoli all'appuntamento (doppio scarico). Corretto, stesso test.
+- **Bassa – barra "Annulla" persa al ridisegno completo** (rotazione): ora viene riagganciata (tolta al cambio operatore).
+- Verificati senza difetti: replay dell'outbox su istantanea nuova (vendita, articoli, storno idempotenti per id), registro cassa PENDING→OK/eliminato, Db v6 (migrazione additiva del registro fiscale), rotazione (l'Activity non viene ricreata: `configChanges`).
+- Scontrini Dado: ora il numero documento include la Z ("ZZZZ-NNNN", letta in sola lettura dopo la conferma); se la lettura fallisce resta il solo numero e l'annullo diventa manuale.
+
+**Non fatto / non verificato**
+- **Mai provato con un registratore Axon reale**: annullo e lettura del riferimento sono testati solo con un Dado simulato (Robolectric/JUnit). In particolare da verificare sul campo: formato di `rtc.date`, che `ej.lastdoc.zno` sia la Z del documento appena emesso, risposta di `0/4/Z/N/` per un documento esistente.
+- Ristampa della copia dello scontrino: non disponibile (il protocollo portato non ha la ristampa; si fa dal registratore).
+- Annullo DCR13 automatico, annullo di scontrini emessi prima della 0.14 (senza Z/data/matricola salvati): manuale.
+- Test di integrazione con server reale (`ServerIntegrationTest`) non eseguito (richiede attivazione della postazione).
+
+Screenshot: `screenshots-postazione/v4-*-tablet.png` e `v4-*-portrait.png` (scontrini, storno-vendita, chiusura, chiusura-avvisi, richieste, registratore, menu, login, annulla-arrivo, vendita-scegli-cliente, vendita-con-cliente).

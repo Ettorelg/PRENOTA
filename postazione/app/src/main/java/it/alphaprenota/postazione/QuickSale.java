@@ -65,6 +65,20 @@ final class QuickSale {
         sum.setPadding(dp(m, 16), dp(m, 12), dp(m, 16), dp(m, 12));
         LinearLayout.LayoutParams slp = lp(-1, -2); slp.topMargin = dp(m, 10);
         box.addView(sum, slp);
+        // v11: cliente facoltativo (storico, punti Fidelity se il programma è "a spesa")
+        final JSONObject[] customer = {null};
+        LinearLayout who = hbox(m);
+        who.setGravity(android.view.Gravity.CENTER_VERTICAL);
+        who.setPadding(dp(m, 12), dp(m, 4), dp(m, 4), dp(m, 4));
+        who.setBackground(round(WHITE, dp(m, 10), dp(m, 1), LINE));
+        TextView whoText = text(m, "", 16, TEXT, false);
+        whoText.setTag("sale-customer-name");
+        Button whoBtn = secondary(m, "Cliente…");
+        whoBtn.setTag("sale-customer");
+        who.addView(whoText, weight(1));
+        who.addView(whoBtn);
+        LinearLayout.LayoutParams wlp = lp(-1, -2); wlp.topMargin = dp(m, 10);
+        box.addView(who, wlp);
         box.addView(m.label("Come paga"));
         String[] codes = {"CASH", "CARD", "TRANSFER", "OTHER"};
         final int[] sel = {0};
@@ -133,13 +147,20 @@ final class QuickSale {
             sum.addView(due);
             ok.setText(total[0].signum() > 0 ? "Incassa " + Money.fmt(Money.str(total[0])) : "Incassa");
             ok.setEnabled(total[0].signum() > 0);
+            if (customer[0] == null) { whoText.setText("Cliente: nessuno (facoltativo)"); whoText.setTextColor(MUTED); whoBtn.setText("Scegli cliente"); }
+            else {
+                int pts = salePoints(e, total[0]);
+                whoText.setText(customer[0].optString("name") + (pts > 0 ? "  ·  +" + pts + " punti" : "")); whoText.setTextColor(TEXT); whoBtn.setText("Cambia");
+            }
         };
+        whoBtn.setOnClickListener(v -> pickCustomer(m, c -> { customer[0] = c; render[0].run(); }));
         more.setOnClickListener(v -> ProductPicker.open(m, "Altri prodotti", null, "Aggiungi", added -> { merge(lines, added); render[0].run(); }));
         cancel.setOnClickListener(v -> d.dismiss());
         ok.setOnClickListener(v -> {
             if (!ok.isEnabled()) return; // doppio tocco: una sola vendita
             if (lines.isEmpty() || total[0].signum() <= 0) { err.setText("Aggiungi almeno un prodotto"); return; }
             String method = codes[sel[0]];
+            String saleId = Crypto.uuid();
             boolean emit = fiscal.isChecked() && fiscal.isEnabled();
             BigDecimal amount = total[0];
             try {
@@ -155,11 +176,13 @@ final class QuickSale {
                     if (l.has("productId")) c.put("unitPrice", Money.str(lineTotal(e, new JSONObject().put("productId", l.getString("productId")).put("quantity", 1))));
                     arr.put(c);
                 }
-                e.enqueue("sale.quick", new JSONObject().put("saleId", Crypto.uuid()).put("method", method).put("lines", arr).put("total", Money.str(amount)));
+                JSONObject data = new JSONObject().put("saleId", saleId).put("method", method).put("lines", arr).put("total", Money.str(amount));
+                if (customer[0] != null) data.put("customerId", customer[0].getString("id"));
+                e.enqueue("sale.quick", data);
             } catch (Exception ex) { err.setText(ex.getMessage()); return; }
             ok.setEnabled(false);
             d.dismiss();
-            if (emit) m.emitReceipt(null, "Vendita prodotti", amount, method);
+            if (emit) m.emitReceipt(null, saleId, "Vendita prodotti", amount, BigDecimal.ZERO, method);
             else m.toast("Vendita registrata: " + Money.fmt(Money.str(amount)));
             if (m.refreshTab != null) m.refreshTab.run();
         });
@@ -175,6 +198,64 @@ final class QuickSale {
         frame.addView(buttons, lp(-1, -2));
         d.setContentView(frame);
         d.show();
+    }
+
+    /** Punti Fidelity stimati sulla vendita: solo programma "a spesa" (BY_SPEND), come il server. */
+    static int salePoints(Engine e, BigDecimal total) {
+        JSONObject f = e.fidelity().optJSONObject("settings");
+        if (f == null || !"BY_SPEND".equals(f.optString("awardMode")) || f.optInt("spendCents") <= 0 || total.signum() <= 0) return 0;
+        return (int) (total.movePointRight(2).longValue() / f.optInt("spendCents")) * f.optInt("pointsAward");
+    }
+
+    /** Clienti che corrispondono alla ricerca (nome, telefono, email); senza testo: quelli di oggi e recenti. */
+    static List<JSONObject> searchCustomers(Engine e, String q, int limit) {
+        String t = q == null ? "" : q.trim().toLowerCase(java.util.Locale.ITALY);
+        if (t.isEmpty()) return BookingScreen.suggested(e, limit);
+        String digits = t.replaceAll("[^0-9]", "");
+        List<JSONObject> out = new ArrayList<>();
+        for (JSONObject c : e.items("customers")) {
+            boolean hit = c.optString("name").toLowerCase(java.util.Locale.ITALY).contains(t) || c.optString("email").toLowerCase(java.util.Locale.ITALY).contains(t)
+                    || (digits.length() >= 3 && c.optString("phone").replaceAll("[^0-9]", "").contains(digits));
+            if (hit) out.add(c);
+            if (out.size() >= limit) break;
+        }
+        return out;
+    }
+
+    interface Picked { void on(JSONObject customer); }
+
+    /** Selettore cliente (cerca mentre scrivi; "Nessun cliente" toglie la scelta). */
+    static void pickCustomer(MainActivity m, Picked cb) {
+        Engine e = m.engine;
+        MainActivity.Sheet sh = m.newSheet("Cliente della vendita");
+        android.widget.EditText q = m.field(sh.box, "Cerca nome, telefono o email", "", MainActivity.T_TEXT);
+        q.setTag("sale-customer-search");
+        LinearLayout list = vbox(m);
+        sh.box.addView(list);
+        Runnable[] fill = {null};
+        fill[0] = () -> {
+            list.removeAllViews();
+            Button none = secondary(m, "Nessun cliente");
+            none.setOnClickListener(v -> { sh.dialog.dismiss(); cb.on(null); });
+            list.addView(none, lpm(-1, -2, dp(m, 2)));
+            List<JSONObject> found = searchCustomers(e, q.getText().toString(), 30);
+            if (found.isEmpty()) list.addView(text(m, "Nessun cliente trovato. I nuovi clienti si creano da Clienti o dalla prenotazione.", 14, MUTED, false));
+            for (JSONObject c : found) {
+                Button b = secondary(m, c.optString("name") + (c.optString("phone").isEmpty() || c.isNull("phone") ? "" : "  ·  " + c.optString("phone")) + (c.optInt("points") > 0 ? "  ·  " + c.optInt("points") + " pt" : ""));
+                b.setGravity(android.view.Gravity.CENTER_VERTICAL | android.view.Gravity.START);
+                b.setTag("sale-customer-pick:" + c.optString("id"));
+                b.setOnClickListener(v -> { sh.dialog.dismiss(); cb.on(c); });
+                list.addView(b, lpm(-1, -2, dp(m, 2)));
+            }
+        };
+        q.addTextChangedListener(new android.text.TextWatcher() {
+            public void beforeTextChanged(CharSequence s, int a, int b, int c) {}
+            public void onTextChanged(CharSequence s, int a, int b, int c) {}
+            public void afterTextChanged(android.text.Editable s) { fill[0].run(); }
+        });
+        fill[0].run();
+        m.closeButton(sh);
+        sh.dialog.show();
     }
 
     /** Somma le quantità degli stessi articoli; le righe libere si aggiungono. */

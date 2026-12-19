@@ -684,9 +684,14 @@ public final class Engine {
 
     /** {@code prepaid}: parte già pagata online da registrare come pagamento elettronico (totale = amount + prepaid). */
     public void emitReceipt(String appointmentId, String description, BigDecimal amount, BigDecimal prepaid, String method, Callback<FiscalJournal.Entry> cb) {
+        emitReceipt(appointmentId, null, description, amount, prepaid, method, cb);
+    }
+
+    /** {@code saleId}: vendita al banco (v11) a cui appartiene lo scontrino (storico, storno, annullo). */
+    public void emitReceipt(String appointmentId, String saleId, String description, BigDecimal amount, BigDecimal prepaid, String method, Callback<FiscalJournal.Entry> cb) {
         fiscal(() -> {
             FiscalJournal.Entry e = new FiscalJournal.Entry();
-            e.id = Crypto.uuid(); e.appointmentId = appointmentId; e.amount = Money.str(amount); e.method = method;
+            e.id = Crypto.uuid(); e.appointmentId = appointmentId; e.saleId = saleId; e.amount = Money.str(amount); e.method = method;
             e.prepaid = prepaid != null && prepaid.signum() > 0 ? Money.str(prepaid) : null;
             e.model = fiscalModel(); e.createdAt = System.currentTimeMillis();
             AxonProtocol.Wire w = null;
@@ -706,6 +711,7 @@ public final class Engine {
                 final AxonProtocol.Wire wire = w;
                 FiscalProof proof = AxonProtocol.emit(wire, sale, dcr13, () -> { e.state = FiscalJournal.STARTED; db.save(e); });
                 e.state = FiscalJournal.EMITTED; e.documentNumber = proof.documentNumber(); e.detail = proof.serial;
+                e.docDate = proof.date != null ? proof.date : LocalDate.now(zone()).toString();
                 db.save(e);
             } catch (FiscalErrors.NotSent ns) {
                 e.state = FiscalJournal.NOT_SENT; e.detail = ns.getMessage(); db.save(e);
@@ -719,6 +725,44 @@ public final class Engine {
         }, true);
     }
 
+    /**
+     * Annullo automatico dello scontrino {@code originalId} sul registratore (Axon Dado, v11). Stesse regole dell'emissione:
+     * intento durevole prima dell'unico comando, esito incerto = blocco finché l'operatore non verifica, mai un secondo annullo.
+     */
+    public void voidReceipt(String originalId, Callback<FiscalJournal.Entry> cb) {
+        fiscal(() -> {
+            FiscalJournal.Entry o = db.entry(originalId);
+            FiscalJournal.Entry e = new FiscalJournal.Entry();
+            e.id = Crypto.uuid(); e.kind = FiscalJournal.VOID; e.originalId = originalId; e.model = fiscalModel(); e.createdAt = System.currentTimeMillis();
+            e.amount = o == null ? "0.00" : o.amount; e.method = o == null ? null : o.method; e.saleId = o == null ? null : o.saleId; e.appointmentId = o == null ? null : o.appointmentId;
+            AxonProtocol.Wire w = null;
+            try {
+                if (!can("cassa.fiscale") || !(can("cassa.storno") || isAdmin())) { deliver(cb, null, new Exception("Servono i permessi cassa.fiscale e cassa.storno")); return; }
+                String reason = fiscalUnavailableReason();
+                if (reason == null) reason = FiscalJournal.voidBlocker(db, o, fiscalModel());
+                if (reason == null) {
+                    try {
+                        FiscalJournal.requireClear(db);
+                        FiscalClosing.Entry zb = FiscalClosing.blocking(db);
+                        if (zb != null) throw new Exception("Chiusura " + zb.kind + " con esito da verificare: risolvila in Chiusura prima.");
+                    } catch (Exception blocked) { reason = blocked.getMessage(); }
+                }
+                if (reason != null) { deliver(cb, null, new Exception(reason)); return; }
+                int[] zn = FiscalJournal.zAndNumber(o.documentNumber);
+                try { w = openWire(false); } catch (Exception offline) { throw new FiscalErrors.NotSent(offline); }
+                FiscalProof proof = AxonProtocol.voidReceipt(w, o.docDate, zn[0], zn[1], o.detail, () -> { e.state = FiscalJournal.STARTED; db.save(e); });
+                e.state = FiscalJournal.EMITTED; e.documentNumber = proof.documentNumber(); e.detail = proof.serial; e.docDate = proof.date;
+                db.save(e);
+            } catch (FiscalErrors.NotSent ns) {
+                e.state = FiscalJournal.NOT_SENT; e.detail = ns.getMessage(); db.save(e);
+            } catch (Exception uncertain) {
+                e.state = FiscalJournal.UNCERTAIN; e.detail = uncertain.getMessage(); db.save(e);
+            } finally { closeWire(w); }
+            sendFiscalOutcome(e, null);
+            deliver(cb, e, null);
+        }, true);
+    }
+
     private void sendFiscalOutcome(FiscalJournal.Entry e, String note) {
         try {
             String outcome = FiscalJournal.EMITTED.equals(e.state) || FiscalJournal.VERIFIED_EMITTED.equals(e.state) ? "EMITTED"
@@ -726,9 +770,19 @@ public final class Engine {
             BigDecimal prepaid = e.prepaid == null ? BigDecimal.ZERO : Money.of(e.prepaid);
             JSONObject d = new JSONObject().put("amount", Money.str(Money.of(e.amount).add(prepaid))).put("outcome", outcome).put("model", e.model);
             if (prepaid.signum() > 0) d.put("prepaidOnline", Money.str(prepaid));
-            if (e.appointmentId != null) d.put("appointmentId", e.appointmentId);
+            if (e.appointmentId != null && !e.isVoid()) d.put("appointmentId", e.appointmentId);
             if (e.documentNumber != null) d.put("documentNumber", e.documentNumber);
-            if ("EMITTED".equals(outcome)) d.put("documentDate", Instant.ofEpochMilli(e.createdAt).atZone(zone()).toLocalDate().toString());
+            if ("EMITTED".equals(outcome)) d.put("documentDate", e.docDate != null ? e.docDate : Instant.ofEpochMilli(e.createdAt).atZone(zone()).toLocalDate().toString());
+            // v11: vendita al banco e annullo (il server < v11 ignora i campi in più)
+            if (apiVersion() >= 11) {
+                if (e.saleId != null) d.put("saleId", e.saleId);
+                if (e.isVoid()) {
+                    d.put("kind", "VOID");
+                    FiscalJournal.Entry o = e.originalId == null ? null : db.entry(e.originalId);
+                    if (o != null && o.documentNumber != null) d.put("originalDocument", o.documentNumber);
+                }
+            }
+            if (e.isVoid() && apiVersion() < 11) d.put("amount", "0.00"); // server vecchio: un annullo non deve sommarsi agli scontrini
             String detail = (note == null ? "" : note + " · ") + (e.detail == null ? "" : e.detail);
             if (!detail.isEmpty()) d.put("detail", detail);
             enqueue("fiscal.receipt", d);

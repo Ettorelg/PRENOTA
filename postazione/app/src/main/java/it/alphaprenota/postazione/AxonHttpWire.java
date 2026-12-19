@@ -22,7 +22,7 @@ import java.util.Map;
  * Axon Dado RT G100 via HTTP (GET /_io?cmd=4&js=1&pkt=...). Porting di AlphaMenu AxonSingleRequest:
  * socket grezzo con UNA sola scrittura per comando (HttpURLConnection può ripetere in silenzio una GET).
  */
-public final class AxonHttpWire implements AxonProtocol.Wire {
+public final class AxonHttpWire implements AxonProtocol.Wire, AxonProtocol.Snapshot {
     static final int LIMIT = 65536;
     private final String host;
     private final int port;
@@ -42,6 +42,7 @@ public final class AxonHttpWire implements AxonProtocol.Wire {
     }
 
     /** Istantanea in sola lettura (GET /_io?cmd=0, come AlphaMenu Axon.request(config,null)): ej.lastdoc.{zno,docno}. */
+    @Override
     public JSONObject snapshot() throws Exception { return get("cmd=0"); }
 
     private JSONObject get(String query) throws Exception {

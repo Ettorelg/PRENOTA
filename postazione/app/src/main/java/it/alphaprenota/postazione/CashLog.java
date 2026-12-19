@@ -50,6 +50,11 @@ final class CashLog {
             }
             case "giftcard.pay":
                 return new Entry(BUONO, "PREPAID".equals(cardKind) ? "PREPAID" : "GIFT_CARD", data.optString("amount"), data.optString("appointmentId"));
+            case "sale.void": { // v11 storno vendita al banco: denaro restituito (negativo) sul metodo della vendita
+                String method = r.optString("method");
+                if (method.isEmpty() || Money.of(r.optString("refundToCustomer", "0")).signum() <= 0) return null;
+                return new Entry(STORNO, method, Money.str(Money.of(r.optString("refundToCustomer")).negate()), null);
+            }
             case "payment.reverse": {
                 String method = r.optString("method");
                 if (method.isEmpty()) return null;

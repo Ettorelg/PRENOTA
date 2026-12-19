@@ -1,3 +1,4 @@
+import { ensureCounterSaleSchema } from "@/lib/ensure-counter-sale-schema";
 import { sql } from "drizzle-orm";
 import { db } from "@/db/client";
 import { bucketConfigured } from "@/lib/bucket";
@@ -39,7 +40,7 @@ type Row = Record<string, unknown>;
 
 /** Istantanea completa per la postazione (vedi docs/API_POSTAZIONE.md). */
 export async function stationSnapshot(businessId: string) {
-  await Promise.all([ensureStationSchema(), ensurePaymentSchema(), ensureFidelitySchema(), ensureAdditionalServicesSchema(), ensureInventorySchema(), ensureServicePricingSchema(), ensureRescheduleSchema(), ensureReminderSchema(), ensureBusinessProfileSchema(), ensureCustomerExtrasSchema(), ensureBusinessSettingsSchema(), ensureConsentSchema(), ensurePetSchema(), ensureOnlinePaymentSchema()]);
+  await Promise.all([ensureStationSchema(), ensurePaymentSchema(), ensureFidelitySchema(), ensureAdditionalServicesSchema(), ensureInventorySchema(), ensureServicePricingSchema(), ensureRescheduleSchema(), ensureReminderSchema(), ensureBusinessProfileSchema(), ensureCustomerExtrasSchema(), ensureBusinessSettingsSchema(), ensureConsentSchema(), ensurePetSchema(), ensureOnlinePaymentSchema(), ensureCounterSaleSchema()]);
   await expireStaleRescheduleRequests(businessId);
   const q = async (query: ReturnType<typeof sql>) => (await db.execute(query)).rows as Row[];
   // Moduli disponibili limitati dal piano dell'abbonamento (la postazione nasconde quelli non inclusi).
@@ -59,6 +60,11 @@ export async function stationSnapshot(businessId: string) {
     q(sql`select model, host, port, vat_code, verified from station_fiscal_settings where business_id=${businessId}`),
     q(sql`select id, device_id, outcome, z_number, to_char(closing_date,'YYYY-MM-DD') as closing_date, total, receipts_count, created_at from fiscal_closings where business_id=${businessId} order by created_at desc limit 10`),
   ]);
+  // v11: vendite al banco di ieri e oggi (storico scontrini della postazione, storno)
+  const counterSales = await q(sql`select s.id, s.customer_relation_id, c.name as customer_name, s.total, s.method, s.sold_by, s.created_at, s.voided_at, s.void_reason, s.fidelity_points,
+      coalesce((select json_agg(json_build_object('lineId', l.id, 'productId', l.product_id, 'description', l.description, 'quantity', l.quantity, 'unitPrice', l.unit_price)) from counter_sale_lines l where l.sale_id=s.id), '[]'::json) as lines
+    from counter_sales s left join customer_relations c on c.id=s.customer_relation_id
+    where s.business_id=${businessId} and s.created_at >= date_trunc('day', now() - interval '1 day') order by s.created_at desc limit 500`);
   const appointmentIds = appointments.map(a => String(a.id));
   const [categories, staffServices, hours, absences, extras, products, requests, waitlist, invCategories, invProducts, fidelity, rules, promotions, occurrences, productLinks, categoryLinks, categoryGroupLinks, movements, broadcasts] = await Promise.all([
     q(sql`select id, name, sort_order, active from service_categories where business_id=${businessId} order by sort_order, name`),
@@ -160,7 +166,11 @@ export async function stationSnapshot(businessId: string) {
     petMode: petCategory ? { kind: petCategory.kind, requirePet: petCategory.kind === "GROOMING", defaultRecallWeeks: petCategory.recallWeeks } : null,
     serviceSizes: Object.entries(sizes).flatMap(([serviceId, list]) => list.map(v => ({ serviceId, size: v.size, durationMinutes: v.durationMinutes, price: v.price.toFixed(2) }))),
     boarding: petCategory?.kind === "BOARDING" ? { settings: boarding, stays } : null,
-    apiVersion: 10,
+    // aggiunta compatibile (apiVersion 11): vendite al banco recenti (storno, storico scontrini)
+    counterSales: counterSales.map(s => ({ id: s.id, customerId: s.customer_relation_id ?? null, customerName: s.customer_name ?? null, total: money(s.total), method: s.method, soldBy: s.sold_by ?? null, createdAt: iso(s.created_at),
+      voidedAt: iso(s.voided_at), voidReason: s.void_reason ?? null, fidelityPoints: Number(s.fidelity_points ?? 0),
+      lines: ((s.lines ?? []) as { lineId: string; productId: string | null; description: string; quantity: number; unitPrice: string | number }[]).map(l => ({ ...l, quantity: Number(l.quantity), unitPrice: money(l.unitPrice) })) })),
+    apiVersion: 11,
     fiscal: { model: f?.model ?? null, host: f?.host ?? null, port: f ? Number(f.port) : 80, vatCode: f?.vat_code ?? "1", verified: Boolean(f?.verified),
       // aggiunta compatibile (apiVersion 3): ultime 10 chiusure Z di tutte le postazioni
       closings: closings.map(c => ({ id: c.id, deviceId: c.device_id, outcome: c.outcome, zNumber: c.z_number == null ? null : Number(c.z_number), closingDate: c.closing_date, total: money(c.total), receiptsCount: Number(c.receipts_count), createdAt: iso(c.created_at) })) },

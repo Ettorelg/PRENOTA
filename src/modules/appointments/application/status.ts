@@ -4,7 +4,7 @@ import { offerNextWaitlist } from "@/lib/waitlist";
 import { refundAfterCancellation } from "@/lib/online-payments/payments";
 import { awardCompletionPoints, reverseAppointmentRedemption } from "@/modules/fidelity/application/points";
 import { actorNote, assertStaffScope, DomainError, runUnit, type ActorContext, type Tx, type UnitOptions } from "@/modules/shared/application/actor";
-import { canTransitionAppointment, type AppointmentStatus } from "../domain/status";
+import { canTransitionAppointment, canUndoArrival, type AppointmentStatus } from "../domain/status";
 import { appointmentBalance, applyPayment, preservedPaymentStatus } from "../domain/pricing";
 
 export async function lockAppointment(tx: Tx, businessId: string, id: string, message = "Appuntamento non trovato.") {
@@ -41,15 +41,18 @@ export async function changeAppointmentStatus(actor: ActorContext, input: Status
     const from = current.status as AppointmentStatus, next = input.status;
     if (input.strict) {
       if (from === next) return { changed: false };
-      const allowed = canTransitionAppointment(from, next) || (from === "BOOKED" && (next === "CONFIRMED" || next === "ARRIVED"));
+      const allowed = canTransitionAppointment(from, next) || (from === "BOOKED" && (next === "CONFIRMED" || next === "ARRIVED"))
+        || canUndoArrival(from, next, Number(current.amountPaid ?? 0));
+      if (from === "ARRIVED" && next === "CONFIRMED" && !allowed) throw new DomainError("Arrivo non annullabile: sull'appuntamento c'è già un incasso.");
       if (!allowed) throw new DomainError(`Passaggio di stato non consentito (${from} → ${next}).`);
     }
     const nothingPaid = Number(current.amountPaid ?? 0) <= 0;
     const paymentStatus = next === "COMPLETED" ? preservedPaymentStatus(current.paymentStatus)
       : input.payment === "UNPAID" && nothingPaid ? "NOT_DUE" : current.paymentStatus;
-    const note = input.payment === "UNPAID" && next === "COMPLETED" && !input.settleWith
+    const undoNote = from === "ARRIVED" && next === "CONFIRMED" ? "Arrivo annullato" : undefined;
+    const note = undoNote ?? (input.payment === "UNPAID" && next === "COMPLETED" && !input.settleWith
       ? [input.completionNote, `Pagamento: ${paymentStatus === "PAID" ? "pagato" : "in sospeso"}`].filter(Boolean).join(" · ")
-      : next === "COMPLETED" && input.completionNote ? [input.completionNote, input.note].filter(Boolean).join(" · ") : input.note;
+      : next === "COMPLETED" && input.completionNote ? [input.completionNote, input.note].filter(Boolean).join(" · ") : input.note);
     await tx.update(appointments).set({ status: next, paymentStatus, paidAt: paymentStatus === "PAID" ? current.paidAt : null, ...(next === "COMPLETED" && input.completionNote ? { notes: input.completionNote } : {}), version: sql`${appointments.version} + 1`, updatedAt: new Date() }).where(eq(appointments.id, current.id));
     await tx.insert(appointmentEvents).values({ appointmentId: current.id, businessId: actor.businessId, type: "STATUS_CHANGED", fromStatus: from, toStatus: next, actorId: actor.actorUserId ?? null, note: actorNote(actor, note) });
     if (next === "CANCELLED" && from !== "CANCELLED") {
