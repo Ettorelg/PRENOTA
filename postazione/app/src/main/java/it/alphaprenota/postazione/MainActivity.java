@@ -169,7 +169,26 @@ public class MainActivity extends Activity {
         if (requestCode == REQ_EXTERNAL && pendingResult != null) { ResultHandler h = pendingResult; pendingResult = null; h.handle(resultCode, data); }
     }
 
-    @Override protected void onResume() { super.onResume(); immersive(); engine.startLoop(); engine.syncAsync(null); }
+    @Override protected void onResume() { super.onResume(); immersive(); wifiLock(true); engine.startLoop(); engine.syncAsync(null); }
+    @Override protected void onPause() { wifiLock(false); super.onPause(); }
+
+    private android.net.wifi.WifiManager.WifiLock wifiLock;
+    /** Tiene il Wi-Fi sveglio mentre la postazione è in primo piano: senza, dopo un periodo fermo
+     *  il tablet può perdere per qualche secondo il registratore in rete locale (prova reale su Axon Dado). */
+    private void wifiLock(boolean on) {
+        try {
+            if (on) {
+                if (wifiLock == null) {
+                    android.net.wifi.WifiManager wm = (android.net.wifi.WifiManager) getApplicationContext().getSystemService(WIFI_SERVICE);
+                    if (wm == null) return;
+                    int mode = android.os.Build.VERSION.SDK_INT >= 29 ? android.net.wifi.WifiManager.WIFI_MODE_FULL_LOW_LATENCY : android.net.wifi.WifiManager.WIFI_MODE_FULL_HIGH_PERF;
+                    wifiLock = wm.createWifiLock(mode, "AlphaPostazione:fiscal");
+                    wifiLock.setReferenceCounted(false);
+                }
+                if (!wifiLock.isHeld()) wifiLock.acquire();
+            } else if (wifiLock != null && wifiLock.isHeld()) wifiLock.release();
+        } catch (RuntimeException ignored) { }
+    }
 
     // Nessun blocco automatico a tempo (0.10.0): l'operatore resta collegato finché preme "Blocca" o cambia operatore.
 
