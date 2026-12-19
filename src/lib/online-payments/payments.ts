@@ -7,6 +7,7 @@ import { sendBookingConfirmation } from "@/lib/staff-invitations";
 import { reverseAppointmentRedemption } from "@/modules/fidelity/application/points";
 import { DomainError, type Tx } from "@/modules/shared/application/actor";
 import { applicationFee, feeRefundTarget, PAYMENT_HOLD_MINUTES, policyRefundCents, type PaymentChoice } from "./fees";
+import { onOnlineRefund } from "./fiscal";
 import { ensureOnlinePaymentSchema } from "./schema";
 import { connectConfigured, loadOnlinePaymentSettings } from "./settings";
 
@@ -267,6 +268,8 @@ export async function applyChargeRefund(charge: Stripe.Charge, accountId: string
     await tx.execute(sql`update appointments set online_refunded_cents=${refunded}, online_payment_status=${refunded >= paid ? "REFUNDED" : "PARTIALLY_REFUNDED"}, online_refund_error=null,
       amount_paid=${(amountPaid / 100).toFixed(2)}, payment_status=${paymentStatusFor(String(row.status), cents(row.total), amountPaid)}, version=version+1, updated_at=now() where id=${row.id}`);
     await tx.execute(sql`insert into appointment_events(appointment_id,business_id,type,note) values(${row.id},${row.business_id},'PAYMENT_REVERSED',${`Rimborso online € ${(delta / 100).toFixed(2)}`})`);
+    // Scontrino acconto già emesso → annullo da fare sul registratore (non blocca il rimborso, già avvenuto su Stripe).
+    await onOnlineRefund(tx, String(row.id));
   });
   return "processed";
 }

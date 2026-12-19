@@ -137,6 +137,7 @@ final class ApptSheet {
         Runnable sign = () -> { d.dismiss(); Consents.sign(m, a.optString("customerId"), a.optString("id"), consentKind, null); };
         if (edit && needConsent && m.engine.can("clienti.edit")) state.add(tagged(m.action("Fai firmare il consenso", 0xFF6D4C41, sign), "appt-consent"));
         if (edit && (booked || confirmed)) state.add(tagged(m.action("Arrivato", 0xFF1E88E5, () -> { if (needConsent) { m.toast("Prima serve il consenso firmato"); sign.run(); return; } m.setStatus(a, "ARRIVED"); d.dismiss(); }), "appt-arrived"));
+        if (arrived && m.canUndoArrival(a)) state.add(tagged(btn(m, "Annulla arrivo", () -> { d.dismiss(); m.undoArrival(id, status); }), "appt-undo-arrived"));
         if (edit && (booked || confirmed || arrived)) state.add(tagged(m.action("Completato", 0xFF2E7D32, () -> { if (needConsent) { m.toast("Prima serve il consenso firmato"); sign.run(); return; } m.setStatus(a, "COMPLETED"); d.dismiss(); }), "appt-complete"));
         group(m, box, "Stato", state);
 

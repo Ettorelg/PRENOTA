@@ -387,7 +387,7 @@ public class UiSmokeTest {
         idle();
         java.util.List<String> ids = new java.util.ArrayList<>();
         for (String[] s : m.sections()) ids.add(s[0]);
-        assertEquals(java.util.Arrays.asList("home", "agenda", "richieste", "sospesi", "staff"), ids);
+        assertEquals(java.util.Arrays.asList("home", "agenda", "richieste", "staff", "sospesi", "scontrini"), ids);
         assertNull(m.getWindow().getDecorView().findViewWithTag("nav:report"));
         assertNull(m.getWindow().getDecorView().findViewWithTag("nav:clienti"));
     }
@@ -842,5 +842,102 @@ public class UiSmokeTest {
         scan.onEditorAction(android.view.inputmethod.EditorInfo.IME_ACTION_DONE); idle();
         assertNotNull("si apre il carico dell'articolo", tagged("inv-move-qty"));
         assertTrue(tagged("inv-reason-CARICO").isSelected());
+    }
+
+    int count(String type) { int n = 0; for (Outbox.Op o : engine.db.pending(100)) if (type.equals(o.type)) n++; return n; }
+
+    /** 0.14.0: "Arrivato" toccato per sbaglio si annulla dalla barra in basso o dalla scheda (server v11, nulla incassato). */
+    @Test public void undoArrival() throws Exception {
+        engine.snapshot().put("apiVersion", 11);
+        m.setStatus(engine.find("appointments", "a1"), "ARRIVED"); idle();
+        assertEquals("ARRIVED", engine.find("appointments", "a1").getString("status"));
+        assertTrue(tagged("undo-action").performClick()); idle();
+        assertEquals("CONFIRMED", lastOp("appointment.status").data.getString("status"));
+        assertEquals("CONFIRMED", engine.find("appointments", "a1").getString("status"));
+        m.setStatus(engine.find("appointments", "a1"), "ARRIVED"); idle();
+        m.appointmentSheet("a1"); idle();
+        assertTrue(tagged("appt-undo-arrived").performClick()); idle();
+        assertEquals("CONFIRMED", engine.find("appointments", "a1").getString("status"));
+    }
+
+    @Test public void noUndoArrivalOnOldServerOrAfterPayment() throws Exception {
+        m.setStatus(engine.find("appointments", "a1"), "ARRIVED"); idle();
+        assertNull("server < v11", m.getWindow().getDecorView().findViewWithTag("undo-bar"));
+        engine.snapshot().put("apiVersion", 11);
+        engine.find("appointments", "a1").put("amountPaid", "5.00");
+        m.appointmentSheet("a1"); idle();
+        assertNull("già incassato: si usa lo storno", m.getWindow().getDecorView().findViewWithTag("appt-undo-arrived"));
+    }
+
+    /** 0.14.0: cliente facoltativo sulla vendita al banco; la vendita compare subito in "Scontrini". */
+    @Test public void quickSaleWithCustomer() throws Exception {
+        engine.snapshot().put("apiVersion", 11);
+        engine.inventoryItems("products").get(0).put("stock", 4);
+        nav("sospesi");
+        assertTrue(tagged("cassa-quick-sale").performClick()); idle();
+        assertTrue(tagged("prod-plus-p1").performClick()); idle();
+        assertTrue(tagged("product-confirm").performClick()); idle();
+        assertTrue(tagged("sale-customer").performClick()); idle();
+        ((android.widget.EditText) tagged("sale-customer-search")).setText("ross"); idle();
+        assertTrue(tagged("sale-customer-pick:c1").performClick()); idle();
+        assertTrue(((android.widget.TextView) tagged("sale-customer-name")).getText().toString().startsWith("Anna Rossi"));
+        assertTrue(tagged("sale-confirm").performClick()); idle();
+        Outbox.Op op = lastOp("sale.quick");
+        assertEquals("c1", op.data.getString("customerId"));
+        nav("scontrini");
+        assertNotNull("vendita in attesa visibile nello storico", tagged("sale-row:" + op.data.getString("saleId")));
+        assertNull("in attesa del server: niente storno", m.getWindow().getDecorView().findViewWithTag("sale-void:" + op.data.getString("saleId")));
+    }
+
+    /** 0.14.0: storno vendita al banco = operazione online con motivo obbligatorio (mai in coda). */
+    @Test public void counterSaleVoidNeedsReasonAndServer() throws Exception {
+        engine.snapshot().put("apiVersion", 11).put("counterSales", new JSONArray().put(j("id", "cs1", "total", "6.00", "method", "CASH", "customerId", JSONObject.NULL, "customerName", JSONObject.NULL,
+                "createdAt", Instant.now().toString(), "voidedAt", JSONObject.NULL, "voidReason", JSONObject.NULL, "fidelityPoints", 0,
+                "lines", new JSONArray().put(j("lineId", "l9", "productId", "p1", "description", "Shampoo", "quantity", 2, "unitPrice", "3.00")))));
+        nav("scontrini");
+        assertTrue(tagged("sale-void:cs1").performClick()); idle();
+        assertTrue(tagged("sale-void-confirm").performClick()); idle();
+        assertEquals(0, count("sale.void"));
+        ((android.widget.EditText) tagged("sale-void-reason")).setText("Cliente ha cambiato idea");
+        assertTrue(tagged("sale-void-confirm").performClick());
+        for (int i = 0; i < 50 && tagged("sale-void-confirm").isEnabled() == false; i++) { Thread.sleep(50); idle(); }
+        Thread.sleep(300); idle();
+        assertEquals("online: mai accodato", 0, count("sale.void"));
+        assertTrue("non stornata senza conferma del server", engine.items("counterSales").get(0).isNull("voidedAt"));
+    }
+
+    /** 0.14.0: doppio tocco su "Registra" del magazzino e su "Aggiungi" dei prodotti: una sola operazione. */
+    @Test public void doubleTapRegistersOnce() throws Exception {
+        nav("magazzino");
+        assertTrue(tagged("inv-load-p1").performClick()); idle();
+        ((android.widget.EditText) tagged("inv-move-qty")).setText("6"); idle();
+        View save = tagged("inv-move-save");
+        save.performClick(); save.performClick(); idle();
+        assertEquals(1, count("stock.move"));
+        engine.inventoryItems("products").get(0).put("stock", 5);
+        ApptSheet.addProduct(m, "a1", null); idle();
+        assertTrue(tagged("prod-plus-p1").performClick()); idle();
+        View ok = tagged("product-confirm");
+        ok.performClick(); ok.performClick(); idle();
+        assertEquals(1, count("appointment.product.add"));
+    }
+
+    /** 0.14.0: Chiusura Z con riepilogo per metodo e avvisi; menu raggruppato con cambio operatore; login con ultimo operatore. */
+    @Test public void closingSummaryMenuAndLogin() throws Exception {
+        nav("chiusura");
+        assertNotNull(tagged("closing-summary"));
+        assertNotNull(tagged("closing-warnings"));
+        engine.enqueue("appointment.note", new JSONObject().put("appointmentId", "a1").put("note", "x"));
+        nav("chiusura");
+        boolean warned = false;
+        for (android.widget.TextView t : PortraitPhoneTest.texts(tagged("closing-warnings"))) if (t.getText().toString().contains("in coda")) warned = true;
+        assertTrue(warned);
+        nav("richieste");
+        assertNotNull(tagged("request-approve"));
+        assertNotNull(tagged("waitlist-book"));
+        nav("fiscale");
+        assertNotNull(tagged("fiscal-state"));
+        assertTrue(tagged("nav-switch-operator").performClick()); idle();
+        assertNotNull("schermata operatori", tagged("operator:Titolare"));
     }
 }

@@ -211,6 +211,7 @@ final class InventoryScreen {
         Button save = big(m, "Registra", BRAND);
         save.setTag("inv-move-save");
         save.setOnClickListener(v -> {
+            if (!save.isEnabled()) return; // doppio tocco: un solo movimento (un carico doppio falserebbe la giacenza)
             try {
                 String reason = reasons[sel[0]];
                 int q = Integer.parseInt(qty.getText().toString().trim());
@@ -219,7 +220,7 @@ final class InventoryScreen {
                 if ("RETTIFICA".equals(reason) && note.getText().toString().trim().length() < 3) { m.toast("Scrivi il motivo della rettifica"); return; }
                 JSONObject d = new JSONObject().put("productId", p.getString("id")).put("reason", reason).put("quantity", q);
                 if (!note.getText().toString().trim().isEmpty()) d.put("note", note.getText().toString().trim());
-                if (m.enqueue("stock.move", d, "Movimento registrato")) { sh.dialog.dismiss(); if (m.refreshTab != null) m.refreshTab.run(); }
+                if (m.enqueue("stock.move", d, "Movimento registrato")) { save.setEnabled(false); sh.dialog.dismiss(); if (m.refreshTab != null) m.refreshTab.run(); }
             } catch (Exception ex) { m.toast("Quantità non valida"); }
         });
         sh.box.addView(save, lpm(-1, -2, dp(m, 4)));

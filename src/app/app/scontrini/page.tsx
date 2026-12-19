@@ -7,7 +7,8 @@ import { ensureStationSchema } from "@/lib/stations/schema";
 import { AppNav } from "../app-nav";
 import { StationNotice } from "../station-notice";
 
-type Receipt = { id: string; created_at: Date; amount: string; outcome: string; document_number: string | null; device: string; customer: string | null };
+type Receipt = { id: string; created_at: Date; amount: string; outcome: string; document_number: string | null; device: string; customer: string | null; kind: string | null };
+const kindLabel: Record<string, string> = { ACCONTO: "Acconto online (elettronico)", VOID: "Annullo" };
 const outcomeLabel: Record<string, string> = { EMITTED: "Emesso", UNCERTAIN: "Esito incerto", FAILED: "Non emesso" };
 const money = (value: number) => new Intl.NumberFormat("it-IT", { style: "currency", currency: "EUR" }).format(value);
 
@@ -20,7 +21,7 @@ export default async function ReceiptsPage({ searchParams }: { searchParams: Pro
   const valid = (value?: string) => value && /^\d{4}-\d{2}-\d{2}$/.test(value) ? value : undefined;
   const from = valid(query.from) ?? `${today.slice(0, 7)}-01`;
   const to = valid(query.to) ?? today;
-  const result = await db.execute(sql`select r.id, r.created_at, r.amount, r.outcome, r.document_number, d.name as device, cr.name as customer
+  const result = await db.execute(sql`select r.id, r.created_at, r.amount, r.outcome, r.document_number, r.kind, d.name as device, cr.name as customer
     from fiscal_receipts r join station_devices d on d.id=r.device_id
     left join appointments a on a.id=r.appointment_id left join customer_relations cr on cr.id=a.customer_relation_id
     where r.business_id=${c.businessId} and (r.created_at at time zone ${c.timezone})::date between ${from}::date and ${to}::date
@@ -45,7 +46,7 @@ export default async function ReceiptsPage({ searchParams }: { searchParams: Pro
     </section>
     <section className="dash-card">
       <h2>Elenco scontrini</h2>
-      {receipts.length ? <ul className="dash-list">{receipts.map(r => <li key={r.id}><span><strong>{money(Number(r.amount))}</strong>{r.customer ? ` · ${r.customer}` : ""}<small>{fmt(r.created_at)} · {r.device}{r.document_number ? ` · n. ${r.document_number}` : ""}</small></span><em>{outcomeLabel[r.outcome] ?? r.outcome}</em></li>)}</ul> : <div className="empty-state">Nessuno scontrino nel periodo selezionato.</div>}
+      {receipts.length ? <ul className="dash-list">{receipts.map(r => <li key={r.id}><span><strong>{money(Number(r.amount))}</strong>{r.kind && kindLabel[r.kind] ? ` · ${kindLabel[r.kind]}` : ""}{r.customer ? ` · ${r.customer}` : ""}<small>{fmt(r.created_at)} · {r.device}{r.document_number ? ` · n. ${r.document_number}` : ""}</small></span><em>{outcomeLabel[r.outcome] ?? r.outcome}</em></li>)}</ul> : <div className="empty-state">Nessuno scontrino nel periodo selezionato.</div>}
     </section>
     <section className="dash-card" style={{ marginTop: 18 }}>
       <h2>Chiusure fiscali Z</h2>

@@ -26,6 +26,8 @@ export function ensureStationSchema() {
       // Tentativi falliti di ricerca codice gift card per dispositivo (limite anti-enumerazione).
       `CREATE TABLE IF NOT EXISTS station_code_failures (id bigserial PRIMARY KEY, business_id uuid NOT NULL REFERENCES businesses(id) ON DELETE CASCADE, device_id uuid NOT NULL, created_at timestamptz NOT NULL DEFAULT now())`,
       `CREATE INDEX IF NOT EXISTS station_code_failures_device_idx ON station_code_failures(device_id, created_at)`,
+      // v11: scontrino di una vendita al banco e annullo (documento che annulla l'originale)
+      `ALTER TABLE fiscal_receipts ADD COLUMN IF NOT EXISTS kind text NOT NULL DEFAULT 'SALE', ADD COLUMN IF NOT EXISTS sale_id uuid, ADD COLUMN IF NOT EXISTS original_document text`,
     ]) await db.execute(sql.raw(statement));
   })().catch(error => { ready = undefined; throw error; });
   return ready;

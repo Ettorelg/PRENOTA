@@ -11,8 +11,8 @@ android {
         applicationId 'it.alphasystemsrl.prenota.postazione'
         minSdk 28
         targetSdk 35
-        versionCode 20
-        versionName '0.13.1'
+        versionCode 22
+        versionName '0.14.1'
     }
     signingConfigs {
         release {

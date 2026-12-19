@@ -44,7 +44,7 @@ export default async function PaymentReturnPage({ params, searchParams }: { para
       <p className="muted">{String(row?.service_name)} · {when}</p>
       <p className="booking-payment-summary"><span>Pagato online</span><strong>{euro(paid)}</strong></p>
       {total > paid ? <p className="booking-payment-summary"><span>Da saldare in salone</span><strong>{euro(total - paid)}</strong></p> : null}
-      <p className="muted">Riceverai una email di conferma. Lo scontrino viene emesso in salone al momento del servizio.</p>
+      <p className="muted">Riceverai una email di conferma. Lo scontrino dell’importo pagato viene emesso dal salone; il resto si salda in salone.</p>
     </> : status === "PENDING" ? <>
       <h1>Pagamento in verifica</h1>
       <p className="muted">Stiamo ricevendo la conferma da Stripe. Aggiorna la pagina tra qualche secondo: non ripetere il pagamento.</p>

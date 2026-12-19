@@ -364,9 +364,24 @@ Se il servizio è interamente prepagato (residuo 0) l'app permette "Emetti scont
 - **Dati**: tabelle `counter_sales` (testata: totale, metodo, cliente facoltativo, operatore) e `counter_sale_lines`.
 - **Report**: `GET report` e statistiche dashboard contano le vendite al banco nell'incassato (`collected.total`, `collected.byMethod`) e in `collected.counterSales: { count, amount }` (sorgente `COUNTER_SALE`).
 - **Fiscale**: come per gli appuntamenti lo scontrino è emesso dall'app sul registratore (riga singola "Vendita prodotti", reparto/IVA = `fiscal.vatCode` configurato, solo contanti/carta) e l'esito registrato con `fiscal.receipt` **senza** `appointmentId`. Il registro locale di cassa della postazione (chiusura giornaliera) la conta come VENDITA; la chiusura Z del registratore la include perché è uno scontrino del registratore. Gli articoli non hanno un'aliquota IVA propria: tutte le righe usano il reparto configurato (come oggi servizi e articoli sugli scontrini degli appuntamenti).
-- **Storno**: non previsto in v10 (nessun `payment.reverse` per le vendite al banco): per un reso fare il documento sul registratore e ricaricare la giacenza con `stock.move` CARICO.
+- **Storno**: non previsto in v10; da v11 `sale.void` (vedi sotto).
 
 **Quando scende la giacenza (invariato, documentato).** Articoli sull'appuntamento: allo **inserimento** (`appointment.product.add`, movimento `PRENOTAZIONE`), non all'incasso; la rimozione (`appointment.product.remove`, solo appuntamenti attivi) la ricarica (`STORNO_PRENOTAZIONE`). Vendita al banco: alla registrazione (`sale.quick`, `VENDITA`). Movimenti manuali: `stock.move`. In nessun caso la giacenza può diventare negativa. L'app applica lo scarico subito alla cache locale (offline-first); se il server rifiuta, l'operazione è scartata e la sync riallinea.
+
+## Storno vendita al banco, annulla arrivo, annullo scontrino (apiVersion 11, app 0.14.0)
+
+`sync.apiVersion` = 11. Aggiunte compatibili: nessun campo esistente cambia; un'app < 0.14 continua a funzionare.
+
+| type | permesso | data | result | note |
+|---|---|---|---|---|
+| `sale.void` | `cassa.storno` | `{ saleId, reason (3-200) }` | `{ saleId, refundToCustomer, method, restocked, pointsRemoved }` | Storno di una vendita al banco (modello AlphaMenu: un fatto nuovo, mai una cancellazione). La vendita resta in `counter_sales` con `voided_at`, `void_reason`, `voided_by`; gli articoli tornano in giacenza (movimento `CARICO`, nota "Storno vendita al banco <saleId>"; articolo eliminato nel frattempo = nessun carico); i punti Fidelity accreditati dalla vendita vengono tolti. Una sola volta: un secondo storno → "Vendita già stornata.". L'app lo invia **solo online** (come `payment.reverse`), mai in coda. |
+| `sale.quick` (v11) | `cassa.incassa` | come v10 | come v10 + `customerId`, `fidelityPoints` | Con `customerId` e programma Fidelity "a spesa" (`BY_SPEND`) accredita i punti sul totale (salvati in `counter_sales.fidelity_points` per poterli togliere allo storno). Le modalità per servizio/prenotazione non si applicano agli articoli. |
+| `appointment.status` (v11) | `agenda.edit` | `{ appointmentId, status: CONFIRMED }` su un appuntamento `ARRIVED` | — | **Annulla arrivo**: `ARRIVED → CONFIRMED` consentito solo se sull'appuntamento non è stato incassato nulla (`amount_paid = 0`), altrimenti "Arrivo non annullabile: sull'appuntamento c'è già un incasso.". Regola di dominio condivisa con la dashboard (`canUndoArrival`); evento `STATUS_CHANGED` con nota "Arrivo annullato". Si torna a "Confermato" (non a "Prenotato"): l'appuntamento resta attivo e il cliente era comunque atteso. |
+| `fiscal.receipt` (v11) | `cassa.fiscale` | come prima + `kind: SALE\|VOID` (default SALE), `saleId?`, `originalDocument?` | — | `kind=VOID`: documento di **annullo** emesso dal registratore per lo scontrino `originalDocument` ("ZZZZ-NNNN"); non tocca la parte prepagata online. `saleId`: scontrino di una vendita al banco. Colonne `fiscal_receipts.kind`, `sale_id`, `original_document`. Server < v11: l'app manda gli annulli con `amount` 0. |
+
+- **Istantanea**: `counterSales: [{ id, customerId, customerName, total, method, soldBy, createdAt, voidedAt, voidReason, fidelityPoints, lines: [{ lineId, productId, description, quantity, unitPrice }] }]` = vendite al banco di ieri e oggi (max 500), per lo storico "Scontrini" della postazione.
+- **Report**: la vendita stornata resta contata nel giorno della vendita; nel giorno dello storno compare come storno (`COUNTER_SALE` con importo negativo, `collected.reversals`), come gli storni degli incassi degli appuntamenti.
+- **Fiscale (app)**: con Axon Dado RT (G100, rete) l'app può emettere l'**annullo con riferimento** dello scontrino originale (pacchetto `+/1/ddMMyyyy/Z/N////`, porting di AlphaMenu `AxonReferencedVoid`): stato libero, stessa matricola, data e contatori coerenti, originale non successivo ai contatori e leggibile dal giornale (`0/4/Z/N/`), intento salvato prima dell'unico comando, nessun reinvio; numero non incrementato di 1 o annullo lasciato aperto = esito INCERTO (da verificare). Serve il riferimento dell'originale (Z, matricola, data), letto dal Dado dopo ogni scontrino emesso dall'app 0.14+. DCR13/C80 e scontrini senza riferimento: annullo manuale dal registratore (AlphaMenu richiede la lettura verificata del giornale DCR13, non portata). Chiusura giornaliera: scontrini al netto degli annulli.
 
 ## Modello di minaccia (PIN operatore e letture)
 
@@ -375,3 +390,23 @@ Se il servizio è interamente prepagato (residuo 0) l'app permette "Emetti scont
 - **Operatore dichiarato**: il server non può verificare il PIN (offline). Le operazioni portano `operatorId` e le letture sensibili `X-Operator-Id`: il server verifica che l'operatore esista, sia attivo e abbia il permesso. Questo impedisce a un'app manomessa di usare un operatore disattivato o di superare i permessi assegnati, ma non di impersonare un altro operatore attivo della stessa attività: il confine di sicurezza resta il dispositivo attivato.
 - **Sync**: è a livello di dispositivo (serve all'uso offline di tutti gli operatori) e contiene dati clienti, operatori (hash PIN) e gift card attive con i codici. Revocare subito i dispositivi persi.
 - **Codici gift card**: 60 bit casuali; le ricerche per codice dal server sono limitate a 10 errori/10 minuti per dispositivo.
+
+## Scontrino acconto dei pagamenti online (apiVersion 12, app 0.14.1)
+
+Decisione del commercialista del 2026-12-19 (vedi `docs/PAGAMENTI_ONLINE.md`): il pagamento online è un acconto e si documenta alla prima occasione con uno scontrino a pagamento elettronico. Aggiunte additive: i client v11 ignorano i nuovi campi e continuano col comportamento v9 (scontrino unico in cassa con la parte online come `PE`).
+
+**Istantanea**
+- `onlineAcconti[]`: pagamenti online confermati non ancora documentati, di qualsiasi data/stato dell'appuntamento (max 500): `{ appointmentId, customerId, customerName, serviceName, startsAt, appointmentStatus, amount, description, receiptText, paidAt, claimedBy, claimedByName, claimedAt }`. `amount` = pagato online al netto dei rimborsi; `receiptText` = riga breve per il registratore ("Acconto 24/12/26 Piega"); `claimedBy` = id della postazione che l'ha in carico (o null).
+- `onlineVoidTasks[]`: annulli da fare dopo un rimborso di un acconto già scontrinato: `{ appointmentId, customerName, serviceName, startsAt, neededAt, document, documentDate, amount, retained }` (`amount` = importo dello scontrino da annullare, `retained` = trattenuto da riemettere dopo l'annullo).
+- per appuntamento: `onlineAccontoFiscalized` (parte online già documentata dallo scontrino acconto: in cassa lo scontrino copre solo il resto) e `onlineAccontoDocument` (numero "ZZZZ-NNNN" o null). `onlineToFiscalize` resta: > 0 solo se l'acconto non è ancora documentato (ripiego in cassa).
+
+**Operazioni** (inviate solo online, come `sale.void`)
+
+| Tipo | Permesso | Dati | Risultato | Note |
+| --- | --- | --- | --- | --- |
+| `online.fiscal.claim` | `cassa.fiscale` | `{ appointmentId }` | `{ appointmentId, claimed: true, amount, description, receiptText }` | Presa in carico **prima** del primo comando al registratore (scontrino acconto o, in ripiego, scontrino in cassa con `prepaidOnline`). Errori: "Pagamento online già scontrinato.", "Scontrino dell'acconto in emissione su un'altra postazione.", "Nessun pagamento online da scontrinare.". La stessa postazione può ripeterla (idempotente). Non scade. |
+| `online.fiscal.release` | `admin` | `{ appointmentId }` | `{ released: true }` | Rilascio manuale di una presa in carico rimasta aperta (postazione persa), solo dopo aver verificato sul registratore che nulla è stato emesso. |
+| `fiscal.receipt` (v12) | `cassa.fiscale` | come v11 + `kind: ACCONTO`, `onlineAppointmentId?` | — | `kind=ACCONTO` + `appointmentId`, `amount` = importo dell'acconto: EMITTED/UNCERTAIN documentano la parte online (numero, data, esito salvati; presa in carico chiusa), FAILED la rilascia. Se l'importo supera il netto (rimborso arrivato durante l'emissione) apre subito l'annullo da fare. `kind=VOID` + `onlineAppointmentId` (esito non FAILED): chiude l'annullo da fare; se resta un trattenuto l'acconto torna da scontrinare. `kind=SALE` con `prepaidOnline` (ripiego): parte online documentata in modalità `CASSA`. |
+| `online.void.done` | `cassa.fiscale` | `{ appointmentId, documentNumber? }` | `{ resolved, reissue }` | Annullo dello scontrino acconto fatto a mano sul registratore (DCR13, scontrino di un'altra postazione, riferimento non noto). |
+
+I rimborsi (`refundOnline`, webhook `charge.refunded`) aprono l'annullo da fare nella stessa transazione che registra il rimborso, solo se lo scontrino acconto è già emesso (modalità `ACCONTO`). L'app emette l'acconto da sola dopo ogni sincronizzazione riuscita se l'operatore sbloccato ha `cassa.fiscale` e il registratore è configurato e senza esiti da verificare.

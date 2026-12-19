@@ -180,13 +180,16 @@ final class ProductPicker {
         });
         freeLine.setOnClickListener(v -> freeLineDialog(m, f -> { free.add(f); render[0].run(); }));
         cancel.setOnClickListener(v -> d.dismiss());
+        final boolean[] confirmed = {false};
         ok.setOnClickListener(v -> {
+            if (confirmed[0]) return; // doppio tocco: gli articoli si aggiungono una sola volta (ogni aggiunta scala la giacenza)
             List<JSONObject> lines = new ArrayList<>();
             try {
                 for (Map.Entry<String, Integer> c : cart.entrySet()) lines.add(new JSONObject().put("productId", c.getKey()).put("quantity", c.getValue()));
                 for (JSONObject f : free) lines.add(f);
             } catch (Exception ignored) {}
             if (lines.isEmpty()) return;
+            confirmed[0] = true;
             d.dismiss();
             done.lines(lines);
         });

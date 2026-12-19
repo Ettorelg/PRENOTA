@@ -21,7 +21,10 @@ export async function computeCashSummary(input: { businessId: string; timezone: 
       from gift_cards g where g.business_id=${businessId} and ${inPeriod(sql`g.created_at`)} group by 1, g.payment_method
     union all
     select 'COUNTER_SALE', s.method, count(*)::int, coalesce(sum(s.total),0), 0
-      from counter_sales s where s.business_id=${businessId} and ${inPeriod(sql`s.created_at`)} group by s.method`);
+      from counter_sales s where s.business_id=${businessId} and ${inPeriod(sql`s.created_at`)} group by s.method
+    union all
+    select 'COUNTER_SALE', s.method, 0, -coalesce(sum(s.total),0), coalesce(sum(s.total),0)
+      from counter_sales s where s.business_id=${businessId} and s.voided_at is not null and ${inPeriod(sql`s.voided_at`)} group by s.method`);
   const rows = (result.rows as { source: CashRow["source"]; method: string; count: number; amount: string; reversals: string }[])
     .map(r => ({ source: r.source, method: r.method, count: Number(r.count), amount: Number(r.amount), reversals: Number(r.reversals) }));
   return { ...splitCash(rows), rows };

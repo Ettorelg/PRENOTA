@@ -28,7 +28,13 @@ public final class Api {
         return call(baseUrl, method, path, bearer, body, null);
     }
 
+    /** Solo test: risponde al posto della rete (null = HTTP reale). */
+    interface Transport { JSONObject call(String method, String path, JSONObject body) throws Exception; }
+    static volatile Transport testTransport;
+
     public static JSONObject call(String baseUrl, String method, String path, String bearer, JSONObject body, java.util.Map<String, String> headers) throws Exception {
+        Transport t = testTransport;
+        if (t != null) return t.call(method, path, body);
         HttpURLConnection c = (HttpURLConnection) new URL(baseUrl.replaceAll("/+$", "") + path).openConnection();
         c.setConnectTimeout(10000);
         c.setReadTimeout(30000);

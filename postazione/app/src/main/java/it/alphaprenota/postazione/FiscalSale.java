@@ -50,9 +50,15 @@ public final class FiscalSale {
         if (journal != null) for (FiscalJournal.Entry e : journal) {
             if (!appointmentId.equals(e.appointmentId) || e.prepaid == null || Money.of(e.prepaid).signum() <= 0) continue;
             if (FiscalJournal.NOT_SENT.equals(e.state) || FiscalJournal.VERIFIED_NOT_EMITTED.equals(e.state)) continue;
+            if (voided(journal, e.id)) continue; // (v12) scontrino acconto annullato dopo un rimborso: il trattenuto si riemette
             return BigDecimal.ZERO;
         }
         return onlineToFiscalize.setScale(2, java.math.RoundingMode.HALF_UP);
+    }
+
+    private static boolean voided(java.util.List<FiscalJournal.Entry> journal, String id) {
+        for (FiscalJournal.Entry v : journal) if (v.isVoid() && id.equals(v.originalId) && v.emitted()) return true;
+        return false;
     }
 
     /** Testo per il registratore: ASCII stampabile, senza '/', max width. */

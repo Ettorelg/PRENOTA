@@ -2,6 +2,7 @@ package it.alphaprenota.postazione;
 
 import android.widget.Button;
 import android.widget.LinearLayout;
+import android.widget.TextView;
 
 import org.json.JSONArray;
 import org.json.JSONObject;
@@ -54,6 +55,44 @@ final class ClosingScreen {
         }
     }
 
+    /** Conteggio scontrini del giorno dal registro locale: emessi (vendite), annulli, da verificare, non emessi. */
+    static final class Receipts {
+        int emitted, voids, review, failed, acconti;
+        BigDecimal emittedAmount = BigDecimal.ZERO.setScale(2), voidAmount = BigDecimal.ZERO.setScale(2), accontiAmount = BigDecimal.ZERO.setScale(2);
+        BigDecimal net() { return emittedAmount.subtract(voidAmount); }
+    }
+
+    static Receipts receipts(List<FiscalJournal.Entry> all, long from, long to) {
+        Receipts r = new Receipts();
+        for (FiscalJournal.Entry x : all) {
+            if (x.createdAt < from || x.createdAt >= to) continue;
+            // totale documento = incassato + parte online (elettronico); gli acconti online (v12) sono scontrini del giorno di emissione
+            if (x.emitted() && x.isVoid()) { r.voids++; r.voidAmount = r.voidAmount.add(ReceiptsScreen.total(x)); }
+            else if (x.emitted()) {
+                r.emitted++; r.emittedAmount = r.emittedAmount.add(ReceiptsScreen.total(x));
+                if (x.isAcconto()) { r.acconti++; r.accontiAmount = r.accontiAmount.add(ReceiptsScreen.total(x)); }
+            }
+            else if (FiscalJournal.needsReview(x)) r.review++;
+            else r.failed++;
+        }
+        return r;
+    }
+
+    /** Avvisi prima della chiusura (stile AlphaMenu: cosa manca o è incerto, in chiaro). Lista vuota = tutto pronto. */
+    static List<String> warnings(int queued, int pendingCash, Receipts rc, FiscalClosing.Entry closingToVerify) { return warnings(queued, pendingCash, rc, closingToVerify, 0, 0); }
+
+    static List<String> warnings(int queued, int pendingCash, Receipts rc, FiscalClosing.Entry closingToVerify, int accontiPending, int voidTasks) {
+        List<String> w = new java.util.ArrayList<>();
+        if (accontiPending > 0) w.add(accontiPending + (accontiPending == 1 ? " acconto online da scontrinare" : " acconti online da scontrinare") + ": emettili prima della Z (vanno nel giorno del pagamento o alla prima occasione).");
+        if (voidTasks > 0) w.add(voidTasks + (voidTasks == 1 ? " annullo" : " annulli") + " di scontrino acconto da fare (pagamenti online rimborsati).");
+        if (closingToVerify != null) w.add("Chiusura " + closingToVerify.kind + " precedente con esito incerto: verificala prima di procedere.");
+        if (rc.review > 0) w.add(rc.review + " scontrin" + (rc.review == 1 ? "o" : "i") + " con esito da verificare sul registratore.");
+        if (queued > 0) w.add(queued + " operazion" + (queued == 1 ? "e" : "i") + " ancora in coda (postazione offline?): il totale del server non le include.");
+        if (pendingCash > 0) w.add(pendingCash + " incass" + (pendingCash == 1 ? "o" : "i") + " in attesa di conferma del server.");
+        if (rc.failed > 0) w.add(rc.failed + " scontrin" + (rc.failed == 1 ? "o" : "i") + " non emess" + (rc.failed == 1 ? "o" : "i") + ": controlla in Scontrini se va emesso di nuovo.");
+        return w;
+    }
+
     static void show(MainActivity m) {
         Engine e = m.engine;
         LinearLayout box = m.scrollPage();
@@ -61,22 +100,67 @@ final class ClosingScreen {
         long from = d.atStartOfDay(e.zone()).toInstant().toEpochMilli(), to = d.plusDays(1).atStartOfDay(e.zone()).toInstant().toEpochMilli();
         m.sectionTitle(box, "Chiusura giornaliera · " + MainActivity.capital(d.format(MainActivity.DAY)));
 
-        LinearLayout local = vbox(m);
-        card(m, local);
-        local.addView(text(m, "Incassato da questa postazione (denaro)", 17, TEXT, true));
+        // ---- 1. riepilogo per metodo (questa postazione), numeri grandi
         List<String[]> rows = e.db.payments(from, to);
         CashLog.Summary sum = CashLog.summarize(rows);
-        for (Map.Entry<String, BigDecimal> x : sum.collected.entrySet()) local.addView(m.row(Labels.method(x.getKey()), Money.fmt(x.getValue())));
-        local.addView(m.row("Totale incassato", Money.fmt(sum.collectedTotal) + " · " + sum.collectedCount + " movimenti"));
-        if (sum.sales.signum() != 0) local.addView(m.row("di cui vendite pacchetti/gift card", Money.fmt(sum.sales)));
+        LinearLayout local = vbox(m);
+        card(m, local);
+        local.setTag("closing-summary");
+        LinearLayout head = hbox(m);
+        head.setGravity(android.view.Gravity.CENTER_VERTICAL);
+        head.addView(text(m, "Incassato da questa postazione", 17, TEXT, true), weight(1));
+        TextView tot = text(m, Money.fmt(sum.collectedTotal), 30, OK, true);
+        tot.setTag("closing-total");
+        head.addView(tot);
+        local.addView(head);
+        Grid methods = new Grid(m, 150, 10, 4);
+        for (Map.Entry<String, BigDecimal> x : sum.collected.entrySet()) HomeScreen.tile(m, methods, Labels.method(x.getKey()), Money.fmt(x.getValue()));
+        LinearLayout.LayoutParams mp = lp(-1, -2); mp.topMargin = dp(m, 6);
+        local.addView(methods, mp);
+        local.addView(m.row("Movimenti", String.valueOf(sum.collectedCount)));
+        if (sum.sales.signum() != 0) local.addView(m.row("di cui vendite (banco, pacchetti, gift card)", Money.fmt(sum.sales)));
         if (sum.reversals.signum() != 0) local.addView(m.row("di cui storni (sottratti)", "−" + Money.fmt(sum.reversals)));
-        local.addView(text(m, "Consumo buoni (già incassati alla vendita, non è incasso)", 15, TEXT, true));
-        if (sum.vouchers.isEmpty()) local.addView(text(m, "Nessun utilizzo di pacchetti o carte.", 14, MUTED, false));
-        for (Map.Entry<String, BigDecimal> x : sum.vouchers.entrySet()) local.addView(m.row(Labels.method(x.getKey()), Money.fmt(x.getValue())));
-        int waiting = e.db.pendingPayments();
-        if (waiting > 0) local.addView(text(m, waiting + " incass" + (waiting == 1 ? "o" : "i") + " in attesa di conferma del server: contat" + (waiting == 1 ? "o" : "i") + " solo dopo l'invio.", 13, 0xFFE65100, false));
+        if (!sum.vouchers.isEmpty()) {
+            local.addView(text(m, "Consumo buoni (già incassati alla vendita, non è incasso)", 15, TEXT, true));
+            for (Map.Entry<String, BigDecimal> x : sum.vouchers.entrySet()) local.addView(m.row(Labels.method(x.getKey()), Money.fmt(x.getValue())));
+        }
         box.addView(local, lpm(-1, -2, dp(m, 4)));
 
+        // ---- 2. avvisi prima della Z
+        Receipts rc = receipts(e.db.all(), from, to);
+        List<String> warn = warnings(e.pendingOps(), e.db.pendingPayments(), rc, FiscalClosing.blocking(e.db), e.accontiToFiscalize().size(), e.onlineVoidTasks().size());
+        LinearLayout alerts = vbox(m);
+        alerts.setTag("closing-warnings");
+        alerts.setPadding(dp(m, 16), dp(m, 12), dp(m, 16), dp(m, 12));
+        if (warn.isEmpty()) {
+            alerts.setBackground(round(0xFFE8F5E9, dp(m, 12), 0, 0));
+            alerts.addView(text(m, "✓ Tutto pronto per la chiusura: nessuna operazione in coda o scontrino da verificare.", 16, OK, true));
+        } else {
+            alerts.setBackground(round(0xFFFFF3E0, dp(m, 12), dp(m, 2), 0xFFE65100));
+            alerts.addView(text(m, "Prima della chiusura", 17, 0xFFE65100, true));
+            for (String w : warn) alerts.addView(text(m, "⚠ " + w, 15, TEXT, false));
+            LinearLayout bs = hbox(m);
+            if (rc.review > 0) { Button go = secondary(m, "Verifica scontrini"); go.setOnClickListener(v -> m.go("fiscale")); bs.addView(go, weight(1)); bs.addView(gap(m, 8)); }
+            Button list = secondary(m, "Scontrini di oggi"); list.setOnClickListener(v -> m.go("scontrini")); bs.addView(list, weight(1));
+            LinearLayout.LayoutParams bp = lp(-1, -2); bp.topMargin = dp(m, 6);
+            alerts.addView(bs, bp);
+        }
+        box.addView(alerts, lpm(-1, -2, dp(m, 4)));
+
+        // ---- 3. scontrini del registro locale
+        LinearLayout fiscal = vbox(m);
+        card(m, fiscal);
+        fiscal.addView(text(m, "Scontrini di oggi (registro di questa postazione)", 17, TEXT, true));
+        fiscal.addView(m.row("Emessi", rc.emitted + " · " + Money.fmt(rc.emittedAmount)));
+        if (rc.acconti > 0) fiscal.addView(m.row("di cui acconti online (pagamento elettronico)", rc.acconti + " · " + Money.fmt(rc.accontiAmount)));
+        if (rc.voids > 0) fiscal.addView(m.row("Annulli", rc.voids + " · −" + Money.fmt(rc.voidAmount)));
+        if (rc.voids > 0) fiscal.addView(m.row("Netto scontrini", Money.fmt(rc.net())));
+        fiscal.addView(m.row("Da verificare", String.valueOf(rc.review)));
+        fiscal.addView(m.row("Non emessi", String.valueOf(rc.failed)));
+        box.addView(fiscal, lpm(-1, -2, dp(m, 4)));
+        box.addView(zCard(m, rc.emitted, rc.net(), rc.review), lpm(-1, -2, dp(m, 4)));
+
+        // ---- 4. tutto il salone (server)
         LinearLayout server = vbox(m);
         card(m, server);
         server.addView(text(m, "Tutto il salone (dal server)", 17, TEXT, true));
@@ -88,28 +172,6 @@ final class ClosingScreen {
             fillServerCash(m, server, r);
             if (e.pendingOps() > 0) server.addView(text(m, e.pendingOps() + " operazioni ancora in coda: il totale del server potrebbe non includerle.", 13, 0xFFE65100, false));
         });
-
-        LinearLayout fiscal = vbox(m);
-        card(m, fiscal);
-        fiscal.addView(text(m, "Scontrini di oggi (registro di questa postazione)", 17, TEXT, true));
-        int emitted = 0, review = 0, failed = 0;
-        BigDecimal emittedAmount = BigDecimal.ZERO.setScale(2);
-        for (FiscalJournal.Entry x : e.db.all()) {
-            if (x.createdAt < from || x.createdAt >= to) continue;
-            if (FiscalJournal.EMITTED.equals(x.state) || FiscalJournal.VERIFIED_EMITTED.equals(x.state)) { emitted++; emittedAmount = emittedAmount.add(Money.of(x.amount)); }
-            else if (FiscalJournal.needsReview(x)) review++;
-            else failed++;
-        }
-        fiscal.addView(m.row("Emessi", emitted + " · " + Money.fmt(emittedAmount)));
-        fiscal.addView(m.row("Da verificare", String.valueOf(review)));
-        fiscal.addView(m.row("Non emessi", String.valueOf(failed)));
-        if (review > 0) {
-            Button go = button(m, "Verifica esiti incerti in Fiscale", 0xFFFFF3E0, 0xFFE65100);
-            go.setOnClickListener(v -> m.go("fiscale"));
-            fiscal.addView(go, lpm(-1, -2, dp(m, 2)));
-        }
-        box.addView(fiscal, lpm(-1, -2, dp(m, 4)));
-        box.addView(zCard(m, emitted, emittedAmount, review), lpm(-1, -2, dp(m, 4)));
 
         m.sectionTitle(box, "Dettaglio incassi di questa postazione");
         for (String[] r : rows) {
@@ -126,7 +188,7 @@ final class ClosingScreen {
     }
 
     static String summary(int receipts, BigDecimal amount, int uncertainReceipts) {
-        String t = "Totale scontrini emessi oggi: " + Money.fmt(amount) + "\nNumero scontrini: " + receipts;
+        String t = "Totale scontrini di oggi (al netto degli annulli): " + Money.fmt(amount) + "\nNumero scontrini: " + receipts;
         if (uncertainReceipts > 0) t += "\n\nATTENZIONE: " + uncertainReceipts + " scontrin" + (uncertainReceipts == 1 ? "o" : "i")
                 + " con esito incerto. Ti consigliamo di verificarl" + (uncertainReceipts == 1 ? "o" : "i") + " in Fiscale prima della chiusura: dopo la Z non potranno più essere inclusi in questa giornata.";
         return t;
@@ -175,7 +237,9 @@ final class ClosingScreen {
                 m.confirm("Eseguire la chiusura fiscale Z?", msg, "Esegui chiusura Z", doneToday == null ? send
                         : () -> m.confirm("Seconda chiusura Z oggi", "Una chiusura Z risulta già eseguita oggi" + (doneToday.zNumber > 0 ? " (n. " + doneToday.zNumber + ")" : "") + ". Eseguirne un'altra?", "Sì, esegui un'altra Z", send));
             });
-            z.addView(go, lpm(-1, dp(m, 60), dp(m, 4)));
+            go.setTag("closing-z");
+            go.setTextSize(20); go.setTypeface(android.graphics.Typeface.DEFAULT_BOLD);
+            z.addView(go, lpm(-1, dp(m, 72), dp(m, 6)));
         }
         java.util.List<FiscalClosing.Entry> list = FiscalClosing.of(e.db, day);
         for (FiscalClosing.Entry c : list) z.addView(text(m, m.fmtTime(Instant.ofEpochMilli(c.createdAt).toString()) + " · " + (FiscalClosing.Z.equals(c.kind) ? "Chiusura Z" : "Lettura X")

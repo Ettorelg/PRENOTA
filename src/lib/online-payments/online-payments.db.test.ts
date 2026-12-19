@@ -138,7 +138,7 @@ describe.skipIf(!run)("pagamenti online clienti (DB, Stripe simulato)", () => {
 
     // postazione v9: pagato online e parte da scontrinare
     const snapshot = m.sync.onlineFields(await appt(id));
-    expect(snapshot).toEqual({ onlinePaymentStatus: "PAID", onlinePaid: "15.00", onlineToFiscalize: "15.00" });
+    expect(snapshot).toMatchObject({ onlinePaymentStatus: "PAID", onlinePaid: "15.00", onlineToFiscalize: "15.00" });
   });
 
   it("importo manomesso: il webhook non conferma", async () => {
@@ -218,7 +218,123 @@ describe.skipIf(!run)("pagamenti online clienti (DB, Stripe simulato)", () => {
     expect(await receipt("FAILED")).toMatchObject({ ok: true });
     expect(m.sync.onlineFields(await appt(id)).onlineToFiscalize).toBe("50.00");
     expect(await receipt("EMITTED")).toMatchObject({ ok: true });
-    expect(m.sync.onlineFields(await appt(id))).toEqual({ onlinePaymentStatus: "PAID", onlinePaid: "50.00", onlineToFiscalize: "0.00" });
+    expect(m.sync.onlineFields(await appt(id))).toMatchObject({ onlinePaymentStatus: "PAID", onlinePaid: "50.00", onlineToFiscalize: "0.00", onlineAccontoFiscalized: "0.00" });
+  });
+
+  describe("scontrino acconto (v12, decisione del commercialista 2026-12-19)", () => {
+    let devA: { id: string; businessId: string; name: string }, devB: { id: string; businessId: string; name: string }, operatorId = "";
+    const op = (device: { id: string; businessId: string; name: string }, type: string, data: Record<string, unknown>) => m.ops.applyOperation(device, { id: crypto.randomUUID(), type, operatorId, data });
+    const listed = async (id: string) => (await m.sync.stationSnapshot(businessId)).onlineAcconti.find(x => x.appointmentId === id);
+    const tasks = async (id: string) => (await m.sync.stationSnapshot(businessId)).onlineVoidTasks.filter(x => x.appointmentId === id);
+    async function paid(cents: number) { const id = await pending(cents); await m.payments.createCheckoutSession(id, { slug: "x" }); await payAndWebhook(id); return id; }
+
+    beforeAll(async () => {
+      const mk = async (name: string) => {
+        const id = crypto.randomUUID();
+        await m.db.execute(m.sql`insert into station_devices(id,business_id,name,platform,credential_hash) values(${id},${businessId},${name},'test','x')`);
+        return { id, businessId, name };
+      };
+      devA = await mk("Postazione A"); devB = await mk("Postazione B");
+      operatorId = (await q<{ id: string }>(m.sql`insert into station_operators(business_id,name,pin_salt,pin_hash,iterations,permissions,admin) values(${businessId},'Cassa acconti','s','h',1,'["cassa.fiscale"]',false) returning id`))[0].id;
+    });
+
+    it("presa in carico exactly-once tra due postazioni; esito EMITTED documenta e toglie dalla lista", async () => {
+      const id = await paid(1500);
+      const item = await listed(id);
+      expect(item).toMatchObject({ amount: "15.00", claimedBy: null });
+      expect(item!.description).toMatch(/^Acconto prenotazione Colore test del \d{2}\/\d{2}\/\d{4}$/);
+      const [a, b] = await Promise.all([op(devA, "online.fiscal.claim", { appointmentId: id }), op(devB, "online.fiscal.claim", { appointmentId: id })]);
+      expect([a.ok, b.ok].filter(Boolean)).toHaveLength(1);
+      const winner = a.ok ? devA : devB, loser = a.ok ? devB : devA;
+      expect((a.ok ? b : a).error).toBe("Scontrino dell'acconto in emissione su un'altra postazione.");
+      expect((await op(winner, "online.fiscal.claim", { appointmentId: id })).ok).toBe(true); // stessa postazione: idempotente
+      expect((await listed(id))!.claimedBy).toBe(winner.id);
+      // esito FAILED dell'altra postazione non rilascia la presa in carico
+      await op(loser, "fiscal.receipt", { appointmentId: id, amount: "15.00", outcome: "FAILED", kind: "ACCONTO", model: "AXON_DADO" });
+      expect((await listed(id))!.claimedBy).toBe(winner.id);
+      expect(await op(winner, "fiscal.receipt", { appointmentId: id, amount: "15.00", outcome: "EMITTED", kind: "ACCONTO", documentNumber: "0012-0034", documentDate: "2026-12-19", model: "AXON_DADO" })).toMatchObject({ ok: true });
+      expect(await listed(id)).toBeUndefined();
+      expect(m.sync.onlineFields(await appt(id))).toMatchObject({ onlineToFiscalize: "0.00", onlineAccontoFiscalized: "15.00", onlineAccontoDocument: "0012-0034" });
+      expect((await op(loser, "online.fiscal.claim", { appointmentId: id })).error).toBe("Pagamento online già scontrinato.");
+      // in cassa, un eventuale scontrino con prepagato non cambia la modalità ACCONTO
+      await op(winner, "fiscal.receipt", { appointmentId: id, amount: "35.00", outcome: "EMITTED", model: "AXON_DADO" });
+      expect((await appt(id)).online_fiscal_mode).toBe("ACCONTO");
+    });
+
+    it("FAILED rilascia, UNCERTAIN non si ripete; ripiego in cassa (CASSA) toglie dalla lista", async () => {
+      const id = await paid(1500);
+      await op(devA, "online.fiscal.claim", { appointmentId: id });
+      await op(devA, "fiscal.receipt", { appointmentId: id, amount: "15.00", outcome: "FAILED", kind: "ACCONTO", model: "AXON_DADO" });
+      expect((await listed(id))!.claimedBy).toBeNull();
+      expect((await op(devB, "online.fiscal.claim", { appointmentId: id })).ok).toBe(true);
+      await op(devB, "fiscal.receipt", { appointmentId: id, amount: "15.00", outcome: "UNCERTAIN", kind: "ACCONTO", model: "AXON_DADO" });
+      expect(await listed(id)).toBeUndefined();
+      expect((await appt(id)).online_fiscal_outcome).toBe("UNCERTAIN");
+
+      const other = await paid(1500);
+      await op(devA, "fiscal.receipt", { appointmentId: other, amount: "50.00", prepaidOnline: "15.00", outcome: "EMITTED", model: "AXON_DADO" });
+      expect(await listed(other)).toBeUndefined();
+      expect(await appt(other)).toMatchObject({ online_fiscal_mode: "CASSA", online_fiscal_claim_device: null });
+      expect(m.sync.onlineFields(await appt(other)).onlineAccontoFiscalized).toBe("0.00");
+    });
+
+    it("no-show / annullamento tardivo con acconto trattenuto: l'acconto resta da scontrinare", async () => {
+      const id = await paid(1500);
+      await m.db.execute(m.sql`update appointments set status='NO_SHOW' where id=${id}`);
+      expect(await listed(id)).toMatchObject({ amount: "15.00", appointmentStatus: "NO_SHOW" });
+      await m.db.execute(m.sql`update appointments set status='CANCELLED' where id=${id}`);
+      expect((await m.payments.refundOnline(id, { amountCents: 0, reason: "trattenuto" })).refundedCents).toBe(0);
+      expect(await listed(id)).toMatchObject({ amount: "15.00" });
+      expect(await tasks(id)).toHaveLength(0);
+    });
+
+    it("rimborso prima dello scontrino: solo Stripe, l'acconto esce dalla lista (parziale: resta il trattenuto)", async () => {
+      const id = await paid(1500);
+      await m.payments.refundOnline(id, { amountCents: 500, reason: "parziale" });
+      expect(await listed(id)).toMatchObject({ amount: "10.00" });
+      await m.payments.refundOnline(id, { mode: "full", reason: "annullata" });
+      expect(await listed(id)).toBeUndefined();
+      expect(await tasks(id)).toHaveLength(0);
+    });
+
+    it("rimborso dopo lo scontrino: annullo da fare; parziale → dopo l'annullo si riemette per il trattenuto", async () => {
+      const id = await paid(1500);
+      await op(devA, "online.fiscal.claim", { appointmentId: id });
+      await op(devA, "fiscal.receipt", { appointmentId: id, amount: "15.00", outcome: "EMITTED", kind: "ACCONTO", documentNumber: "0012-0040", documentDate: "2026-12-19", model: "AXON_DADO" });
+      await m.payments.refundOnline(id, { amountCents: 1000, reason: "parziale" });
+      expect(await tasks(id)).toEqual([expect.objectContaining({ document: "0012-0040", documentDate: "2026-12-19", amount: "15.00", retained: "5.00" })]);
+      expect(await listed(id)).toBeUndefined(); // finché l'annullo non è fatto
+      // annullo automatico (Dado) registrato con l'esito
+      await op(devA, "fiscal.receipt", { amount: "15.00", outcome: "EMITTED", kind: "VOID", originalDocument: "0012-0040", onlineAppointmentId: id, documentNumber: "0012-0041", model: "AXON_DADO" });
+      expect(await tasks(id)).toHaveLength(0);
+      expect(await listed(id)).toMatchObject({ amount: "5.00" });
+
+      // rimborso totale dopo lo scontrino, annullo fatto a mano (DCR13)
+      const full = await paid(1500);
+      await op(devB, "online.fiscal.claim", { appointmentId: full });
+      await op(devB, "fiscal.receipt", { appointmentId: full, amount: "15.00", outcome: "EMITTED", kind: "ACCONTO", documentNumber: "77", model: "AXON_DCR13" });
+      await m.payments.refundOnline(full, { mode: "full", reason: "annullata" });
+      expect(await tasks(full)).toHaveLength(1);
+      expect(await op(devB, "online.void.done", { appointmentId: full })).toMatchObject({ ok: true, result: { resolved: true, reissue: false } });
+      expect(await tasks(full)).toHaveLength(0);
+      expect(await listed(full)).toBeUndefined();
+    });
+
+    it("rimborso arrivato durante l'emissione: lo scontrino più alto del netto apre subito l'annullo", async () => {
+      const id = await paid(1500);
+      await op(devA, "online.fiscal.claim", { appointmentId: id });
+      await m.payments.refundOnline(id, { mode: "full", reason: "annullata" });
+      await op(devA, "fiscal.receipt", { appointmentId: id, amount: "15.00", outcome: "EMITTED", kind: "ACCONTO", documentNumber: "0012-0050", model: "AXON_DADO" });
+      expect(await tasks(id)).toEqual([expect.objectContaining({ document: "0012-0050", retained: "0.00" })]);
+    });
+
+    it("permessi: presa in carico con cassa.fiscale, rilascio solo admin", async () => {
+      const id = await paid(1500);
+      await op(devA, "online.fiscal.claim", { appointmentId: id });
+      expect((await op(devA, "online.fiscal.release", { appointmentId: id })).error).toBe("Operazione riservata agli operatori amministratori.");
+      const none = (await q<{ id: string }>(m.sql`insert into station_operators(business_id,name,pin_salt,pin_hash,iterations,permissions,admin) values(${businessId},'Agenda','s','h',1,'["agenda.edit"]',false) returning id`))[0].id;
+      expect((await m.ops.applyOperation(devB, { id: crypto.randomUUID(), type: "online.fiscal.claim", operatorId: none, data: { appointmentId: id } })).error).toBe("Permesso negato per questo operatore.");
+    });
   });
 
   it("agenda / area cliente: etichetta pagato e da saldare in una query", async () => {

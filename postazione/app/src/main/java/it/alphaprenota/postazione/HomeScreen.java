@@ -42,6 +42,16 @@ final class HomeScreen {
     /** Incassato oggi dal server (pagamenti con data odierna, anche di appuntamenti di altri giorni). */
     static volatile String serverCollected, serverCollectedDay;
 
+    /** Testo del badge "Acconti da scontrinare" / "Annulli da fare" (null = niente da fare). */
+    static String fiscalBadge(Engine e) {
+        int acc = e.accontiToFiscalize().size(), voids = e.onlineVoidTasks().size();
+        if (acc == 0 && voids == 0) return null;
+        StringBuilder sb = new StringBuilder("⚠ ");
+        if (acc > 0) sb.append(acc).append(acc == 1 ? " acconto online da scontrinare" : " acconti online da scontrinare");
+        if (voids > 0) sb.append(acc > 0 ? " · " : "").append(voids).append(voids == 1 ? " annullo da fare" : " annulli da fare");
+        return sb.toString();
+    }
+
     static void show(MainActivity m) {
         Engine e = m.engine;
         LinearLayout box = m.scrollPage();
@@ -98,6 +108,14 @@ final class HomeScreen {
                 quick.addView(b);
             }
             box.addView(quick, lpm(-1, -2, dp(m, 3)));
+            // v12: acconti online da scontrinare / annulli da fare (badge visibile, apre Scontrini)
+            String fiscalBadge = fiscalBadge(e);
+            if (fiscalBadge != null && ReceiptsScreen.visible(e)) {
+                Button fb = button(m, fiscalBadge, 0xFFFFF3E0, 0xFFE65100);
+                fb.setTag("home-acconti");
+                fb.setOnClickListener(v -> m.go("scontrini"));
+                box.addView(fb, lpm(-1, -2, dp(m, 3)));
+            }
             // 3) la giornata in cifre
             Today t = today(appts);
             Grid tiles = new Grid(m, 150, 6, 4);

@@ -172,7 +172,7 @@ public final class Engine {
         if (!activated()) return new Exception("Postazione non attivata");
         syncing = true; notifyChanged();
         Exception err = null;
-        try { syncNow(); online = true; lastSyncError = null; lastSyncAt = System.currentTimeMillis(); }
+        try { syncNow(); online = true; lastSyncError = null; lastSyncAt = System.currentTimeMillis(); autoFiscalizeAcconti(); }
         catch (Api.HttpError h) {
             err = h; online = true; lastSyncError = h.getMessage();
             if (h.revoked()) wipe();
@@ -617,7 +617,11 @@ public final class Engine {
         try { return Integer.parseInt(fiscalConfig().optString("vatCode", "1").trim()); } catch (Exception e) { return 1; }
     }
 
+    /** Solo test: registratore simulato al posto di quello reale. */
+    static volatile AxonProtocol.Wire testWire;
+
     private AxonProtocol.Wire openWire(boolean dcr13) throws Exception {
+        if (testWire != null) return testWire;
         if (dcr13) return new Dcr13Wire(context);
         JSONObject f = fiscalConfig();
         return new AxonHttpWire(f.optString("host"), f.optInt("port", 80));
@@ -684,10 +688,121 @@ public final class Engine {
 
     /** {@code prepaid}: parte già pagata online da registrare come pagamento elettronico (totale = amount + prepaid). */
     public void emitReceipt(String appointmentId, String description, BigDecimal amount, BigDecimal prepaid, String method, Callback<FiscalJournal.Entry> cb) {
+        emitReceipt(appointmentId, null, description, amount, prepaid, method, cb);
+    }
+
+    /** {@code saleId}: vendita al banco (v11) a cui appartiene lo scontrino (storico, storno, annullo). */
+    public void emitReceipt(String appointmentId, String saleId, String description, BigDecimal amount, BigDecimal prepaid, String method, Callback<FiscalJournal.Entry> cb) {
+        emitCore(null, appointmentId, saleId, description, amount, prepaid, method, cb);
+    }
+
+    // ------------------------------------------------------------ v12: scontrino acconto dei pagamenti online
+    /** Pagamenti online da documentare (istantanea v12), esclusi quelli che questa postazione ha già emesso / ha in verifica. */
+    public List<JSONObject> accontiToFiscalize() {
+        List<JSONObject> out = new ArrayList<>();
+        if (apiVersion() < 12) return out;
+        List<FiscalJournal.Entry> journal = db.all();
+        for (JSONObject x : items("onlineAcconti")) {
+            if (FiscalSale.prepaidToInclude(Money.of(x.optString("amount", "0")), journal, x.optString("appointmentId")).signum() > 0) out.add(x);
+        }
+        return out;
+    }
+
+    /** Parte online già documentata con lo scontrino acconto (server v12 o registro locale non ancora sincronizzato). */
+    public BigDecimal accontoFiscalized(JSONObject a) {
+        BigDecimal server = Money.of(a.optString("onlineAccontoFiscalized", "0"));
+        if (server.signum() > 0) return server;
+        FiscalJournal.Entry x = accontoReceipt(a.optString("id"), null);
+        if (x == null || x.prepaid == null || FiscalSale.prepaidToInclude(Money.of(x.prepaid), db.all(), a.optString("id")).signum() != 0) return BigDecimal.ZERO;
+        return Money.of(x.prepaid);
+    }
+
+    public String accontoDocument(JSONObject a) {
+        String d = a.isNull("onlineAccontoDocument") ? "" : a.optString("onlineAccontoDocument");
+        if (!d.isEmpty()) return d;
+        FiscalJournal.Entry x = accontoReceipt(a.optString("id"), null);
+        return x == null ? null : x.documentNumber;
+    }
+
+    /** In carico a un'altra postazione (non va emesso da qui). */
+    public boolean claimedElsewhere(JSONObject acconto) {
+        String by = acconto.isNull("claimedBy") ? "" : acconto.optString("claimedBy");
+        return !by.isEmpty() && !by.equals(deviceId());
+    }
+
+    /** Annulli da fare dopo un rimborso di un acconto già scontrinato (istantanea v12). */
+    public List<JSONObject> onlineVoidTasks() { return apiVersion() < 12 ? new ArrayList<>() : items("onlineVoidTasks"); }
+
+    /** Scontrino acconto emesso (o in verifica) da questa postazione con quel numero documento. */
+    public FiscalJournal.Entry accontoReceipt(String appointmentId, String documentNumber) {
+        for (FiscalJournal.Entry x : db.all()) if (FiscalJournal.ACCONTO.equals(x.kind) && appointmentId.equals(x.appointmentId)
+                && (documentNumber == null || documentNumber.equals(x.documentNumber)) && (x.emitted() || FiscalJournal.needsReview(x))) return x;
+        return null;
+    }
+
+    private final java.util.Set<String> accontiQueued = java.util.Collections.synchronizedSet(new java.util.HashSet<>());
+
+    /**
+     * Emissione automatica alla prima occasione (dopo ogni sincronizzazione riuscita): solo con un operatore che ha cassa.fiscale,
+     * registratore configurato, nessun esito da verificare, server v12. Exactly-once: presa in carico sul server prima dell'invio,
+     * registro locale durevole, esito incerto = mai ripetuto.
+     */
+    public void autoFiscalizeAcconti() {
+        if (apiVersion() < 12 || !can("cassa.fiscale") || fiscalUnavailableReason() != null || localInt("acconti_auto_off", 0) == 1) return;
+        if (FiscalJournal.blocking(db) != null || FiscalClosing.blocking(db) != null) return;
+        for (JSONObject x : accontiToFiscalize()) {
+            if (claimedElsewhere(x) || !accontiQueued.add(x.optString("appointmentId"))) continue;
+            emitAcconto(x, (entry, err) -> accontiQueued.remove(x.optString("appointmentId")));
+        }
+    }
+
+    /** Scontrino acconto per un pagamento online (importo e descrizione dal server alla presa in carico). */
+    public void emitAcconto(JSONObject acconto, Callback<FiscalJournal.Entry> cb) {
+        emitCore(FiscalJournal.ACCONTO, acconto.optString("appointmentId"), null, acconto.optString("receiptText", acconto.optString("description", "Acconto prenotazione")),
+                BigDecimal.ZERO.setScale(2), Money.of(acconto.optString("amount", "0")), "CARD", cb);
+    }
+
+    /** Annullo dello scontrino acconto fatto a mano sul registratore (solo online: chiude l'annullo da fare). */
+    public void markOnlineVoidDone(String appointmentId, String voidDocument, Callback<JSONObject> cb) {
+        try {
+            JSONObject d = new JSONObject().put("appointmentId", appointmentId);
+            if (voidDocument != null && !voidDocument.trim().isEmpty()) d.put("documentNumber", voidDocument.trim());
+            submit("online.void.done", d, (r, ex) -> {
+                if (ex == null && r != null && r.optBoolean("ok")) {
+                    // annullo manuale: lo si registra anche nel registro locale (riepiloghi, riemissione del trattenuto)
+                    JSONObject task = null;
+                    for (JSONObject t : onlineVoidTasks()) if (appointmentId.equals(t.optString("appointmentId"))) task = t;
+                    FiscalJournal.Entry o = accontoReceipt(appointmentId, task == null || task.isNull("document") ? null : task.optString("document"));
+                    if (o != null && FiscalJournal.voidOf(db, o.id) == null) {
+                        FiscalJournal.Entry v = new FiscalJournal.Entry();
+                        v.id = Crypto.uuid(); v.kind = FiscalJournal.VOID; v.originalId = o.id; v.appointmentId = appointmentId; v.model = o.model;
+                        v.state = FiscalJournal.VERIFIED_EMITTED; v.createdAt = System.currentTimeMillis(); v.method = o.method;
+                        v.amount = Money.str(Money.of(o.amount).add(o.prepaid == null ? BigDecimal.ZERO : Money.of(o.prepaid)));
+                        v.documentNumber = d.optString("documentNumber", null); v.detail = "Annullo manuale sul registratore";
+                        db.save(v);
+                    }
+                }
+                if (cb != null) cb.done(r, ex);
+            });
+        } catch (Exception e) { deliver(cb, null, e); }
+    }
+
+    /**
+     * Presa in carico sul server (v12) prima di inviare al registratore un documento con la parte online.
+     * Ritorna la risposta del claim, null se il server non è raggiungibile.
+     */
+    private JSONObject claimOnline(String appointmentId) {
+        try { return submitBlocking("online.fiscal.claim", new JSONObject().put("appointmentId", appointmentId)); }
+        catch (Exception offline) { return null; }
+    }
+
+    private void emitCore(String kind, String appointmentId, String saleId, String description0, BigDecimal amount, BigDecimal prepaid0, String method, Callback<FiscalJournal.Entry> cb) {
         fiscal(() -> {
+            String description = description0;
+            BigDecimal prepaid = prepaid0;
+            boolean acconto = FiscalJournal.ACCONTO.equals(kind);
             FiscalJournal.Entry e = new FiscalJournal.Entry();
-            e.id = Crypto.uuid(); e.appointmentId = appointmentId; e.amount = Money.str(amount); e.method = method;
-            e.prepaid = prepaid != null && prepaid.signum() > 0 ? Money.str(prepaid) : null;
+            e.id = Crypto.uuid(); e.kind = kind; e.appointmentId = appointmentId; e.saleId = saleId; e.amount = Money.str(amount); e.method = method;
             e.model = fiscalModel(); e.createdAt = System.currentTimeMillis();
             AxonProtocol.Wire w = null;
             try {
@@ -698,7 +813,20 @@ public final class Engine {
                     FiscalJournal.requireClear(db);
                     FiscalClosing.Entry zb = FiscalClosing.blocking(db);
                     if (zb != null) throw new Exception("Chiusura " + zb.kind + " con esito da verificare: risolvila in Chiusura prima di emettere scontrini.");
+                    // v12: la parte online va documentata una sola volta tra tutte le postazioni → presa in carico sul server
+                    if (acconto || (appointmentId != null && prepaid != null && prepaid.signum() > 0 && apiVersion() >= 12)) {
+                        if (acconto && FiscalSale.prepaidToInclude(prepaid, db.all(), appointmentId).signum() <= 0) throw new Exception("Acconto già scontrinato da questa postazione");
+                        JSONObject claim = claimOnline(appointmentId);
+                        if (claim == null && acconto) throw new Exception("Serve la connessione al server per emettere lo scontrino dell'acconto: verrà emesso appena torna online.");
+                        if (claim != null && !claim.optBoolean("ok")) throw new Exception(claim.optString("error", "Presa in carico rifiutata") + (acconto ? "" : " Sincronizza e riprova: lo scontrino coprirà solo il resto."));
+                        JSONObject r = claim == null ? null : claim.optJSONObject("result");
+                        if (acconto && r != null) {
+                            prepaid = Money.of(r.optString("amount", Money.str(prepaid)));
+                            description = r.optString("receiptText", r.optString("description", description));
+                        }
+                    }
                 } catch (Exception blocked) { deliver(cb, null, blocked); return; }
+                e.prepaid = prepaid != null && prepaid.signum() > 0 ? Money.str(prepaid) : null;
                 boolean dcr13 = "AXON_DCR13".equals(e.model);
                 FiscalSale sale = new FiscalSale(e.id, appointmentId, description, amount, prepaid, method, department(),
                         localInt("fiscal_cash_index", 1), localInt("fiscal_card_index", 2));
@@ -706,6 +834,7 @@ public final class Engine {
                 final AxonProtocol.Wire wire = w;
                 FiscalProof proof = AxonProtocol.emit(wire, sale, dcr13, () -> { e.state = FiscalJournal.STARTED; db.save(e); });
                 e.state = FiscalJournal.EMITTED; e.documentNumber = proof.documentNumber(); e.detail = proof.serial;
+                e.docDate = proof.date != null ? proof.date : LocalDate.now(zone()).toString();
                 db.save(e);
             } catch (FiscalErrors.NotSent ns) {
                 e.state = FiscalJournal.NOT_SENT; e.detail = ns.getMessage(); db.save(e);
@@ -719,16 +848,68 @@ public final class Engine {
         }, true);
     }
 
+    /**
+     * Annullo automatico dello scontrino {@code originalId} sul registratore (Axon Dado, v11). Stesse regole dell'emissione:
+     * intento durevole prima dell'unico comando, esito incerto = blocco finché l'operatore non verifica, mai un secondo annullo.
+     */
+    public void voidReceipt(String originalId, Callback<FiscalJournal.Entry> cb) {
+        fiscal(() -> {
+            FiscalJournal.Entry o = db.entry(originalId);
+            FiscalJournal.Entry e = new FiscalJournal.Entry();
+            e.id = Crypto.uuid(); e.kind = FiscalJournal.VOID; e.originalId = originalId; e.model = fiscalModel(); e.createdAt = System.currentTimeMillis();
+            e.amount = o == null ? "0.00" : Money.str(Money.of(o.amount).add(o.prepaid == null ? BigDecimal.ZERO : Money.of(o.prepaid))); e.method = o == null ? null : o.method; e.saleId = o == null ? null : o.saleId; e.appointmentId = o == null ? null : o.appointmentId;
+            AxonProtocol.Wire w = null;
+            try {
+                if (!can("cassa.fiscale") || !(can("cassa.storno") || isAdmin())) { deliver(cb, null, new Exception("Servono i permessi cassa.fiscale e cassa.storno")); return; }
+                String reason = fiscalUnavailableReason();
+                if (reason == null) reason = FiscalJournal.voidBlocker(db, o, fiscalModel());
+                if (reason == null) {
+                    try {
+                        FiscalJournal.requireClear(db);
+                        FiscalClosing.Entry zb = FiscalClosing.blocking(db);
+                        if (zb != null) throw new Exception("Chiusura " + zb.kind + " con esito da verificare: risolvila in Chiusura prima.");
+                    } catch (Exception blocked) { reason = blocked.getMessage(); }
+                }
+                if (reason != null) { deliver(cb, null, new Exception(reason)); return; }
+                int[] zn = FiscalJournal.zAndNumber(o.documentNumber);
+                try { w = openWire(false); } catch (Exception offline) { throw new FiscalErrors.NotSent(offline); }
+                FiscalProof proof = AxonProtocol.voidReceipt(w, o.docDate, zn[0], zn[1], o.detail, () -> { e.state = FiscalJournal.STARTED; db.save(e); });
+                e.state = FiscalJournal.EMITTED; e.documentNumber = proof.documentNumber(); e.detail = proof.serial; e.docDate = proof.date;
+                db.save(e);
+            } catch (FiscalErrors.NotSent ns) {
+                e.state = FiscalJournal.NOT_SENT; e.detail = ns.getMessage(); db.save(e);
+            } catch (Exception uncertain) {
+                e.state = FiscalJournal.UNCERTAIN; e.detail = uncertain.getMessage(); db.save(e);
+            } finally { closeWire(w); }
+            sendFiscalOutcome(e, null);
+            deliver(cb, e, null);
+        }, true);
+    }
+
     private void sendFiscalOutcome(FiscalJournal.Entry e, String note) {
         try {
             String outcome = FiscalJournal.EMITTED.equals(e.state) || FiscalJournal.VERIFIED_EMITTED.equals(e.state) ? "EMITTED"
                     : FiscalJournal.UNCERTAIN.equals(e.state) ? "UNCERTAIN" : "FAILED";
             BigDecimal prepaid = e.prepaid == null ? BigDecimal.ZERO : Money.of(e.prepaid);
             JSONObject d = new JSONObject().put("amount", Money.str(Money.of(e.amount).add(prepaid))).put("outcome", outcome).put("model", e.model);
-            if (prepaid.signum() > 0) d.put("prepaidOnline", Money.str(prepaid));
-            if (e.appointmentId != null) d.put("appointmentId", e.appointmentId);
+            boolean acconto = FiscalJournal.ACCONTO.equals(e.kind);
+            if (prepaid.signum() > 0 && !acconto) d.put("prepaidOnline", Money.str(prepaid));
+            if (acconto) d.put("kind", "ACCONTO");
+            if (e.appointmentId != null && !e.isVoid()) d.put("appointmentId", e.appointmentId);
             if (e.documentNumber != null) d.put("documentNumber", e.documentNumber);
-            if ("EMITTED".equals(outcome)) d.put("documentDate", Instant.ofEpochMilli(e.createdAt).atZone(zone()).toLocalDate().toString());
+            if ("EMITTED".equals(outcome)) d.put("documentDate", e.docDate != null ? e.docDate : Instant.ofEpochMilli(e.createdAt).atZone(zone()).toLocalDate().toString());
+            // v11: vendita al banco e annullo (il server < v11 ignora i campi in più)
+            if (apiVersion() >= 11) {
+                if (e.saleId != null) d.put("saleId", e.saleId);
+                if (e.isVoid()) {
+                    d.put("kind", "VOID");
+                    FiscalJournal.Entry o = e.originalId == null ? null : db.entry(e.originalId);
+                    if (o != null && o.documentNumber != null) d.put("originalDocument", o.documentNumber);
+                    // v12: annullo dello scontrino acconto → chiude l'annullo da fare (e riapre il trattenuto da riemettere)
+                    if (o != null && FiscalJournal.ACCONTO.equals(o.kind) && o.appointmentId != null && apiVersion() >= 12) d.put("onlineAppointmentId", o.appointmentId);
+                }
+            }
+            if (e.isVoid() && apiVersion() < 11) d.put("amount", "0.00"); // server vecchio: un annullo non deve sommarsi agli scontrini
             String detail = (note == null ? "" : note + " · ") + (e.detail == null ? "" : e.detail);
             if (!detail.isEmpty()) d.put("detail", detail);
             enqueue("fiscal.receipt", d);

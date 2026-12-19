@@ -8,6 +8,7 @@ import { ensureFidelitySchema } from "@/lib/ensure-fidelity-schema";
 import { ensureInventorySchema } from "@/lib/ensure-inventory-schema";
 import { ensurePaymentSchema } from "@/lib/ensure-payment-schema";
 import { ensureOnlinePaymentSchema } from "@/lib/online-payments/schema";
+import { claimAcconto, recordAccontoReceipt, recordCassaInclusion, releaseAcconto, resolveVoidTask } from "@/lib/online-payments/fiscal";
 import { ensureRescheduleSchema } from "@/lib/ensure-reschedule-schema";
 import { ensureServicePricingSchema } from "@/lib/ensure-service-pricing-schema";
 import { ensureCustomerExtrasSchema } from "@/lib/ensure-customer-extras-schema";
@@ -35,7 +36,7 @@ import { consumePackageSession, payWithVoucher, savePackageTemplate, saveWalletS
 import { createFidelityRule, createPromotion, deleteFidelityRule, deletePromotion, saveFidelitySettings, sendPromotionToAllCustomers } from "@/modules/fidelity/application/config";
 import { redeemFidelityReward } from "@/modules/fidelity/application/points";
 import { createInventoryCategory, createInventoryProduct, linkInventoryCategoryToService, linkInventoryCategoryToServiceCategory, linkProductToService, moveStock } from "@/modules/inventory/application/inventory";
-import { sellAtCounter } from "@/modules/sales/application/counter-sale";
+import { sellAtCounter, voidCounterSale } from "@/modules/sales/application/counter-sale";
 import { ensureCounterSaleSchema } from "@/lib/ensure-counter-sale-schema";
 import { assertPlanModules } from "@/lib/billing/service";
 import { ensureBillingSchema } from "@/lib/billing/schema";
@@ -144,15 +145,33 @@ const HANDLERS: Record<string, Handler> = {
     return reversePayment(actor, { paymentId: data.paymentId, reason: data.reason, reversalId: op.id }, options);
   } },
   "fiscal.receipt": { permission: "cassa.fiscale", run: async ({ tx, device, op, actor }) => {
-    const data = z.object({ appointmentId: uuid.nullish(), amount: z.coerce.number().min(0), documentNumber: z.string().max(60).nullish(), documentDate: z.string().max(40).nullish(), outcome: z.enum(["EMITTED", "UNCERTAIN", "FAILED"]), model: z.string().max(40).nullish(), detail: z.string().max(2000).nullish(), prepaidOnline: z.coerce.number().min(0).max(100000).nullish() }).parse(op.data);
+    const data = z.object({ appointmentId: uuid.nullish(), amount: z.coerce.number().min(0), documentNumber: z.string().max(60).nullish(), documentDate: z.string().max(40).nullish(), outcome: z.enum(["EMITTED", "UNCERTAIN", "FAILED"]), model: z.string().max(40).nullish(), detail: z.string().max(2000).nullish(), prepaidOnline: z.coerce.number().min(0).max(100000).nullish(),
+      // v11: vendita al banco e annullo (kind VOID: documento di annullo dell'originale `originalDocument`)
+      kind: z.enum(["SALE", "VOID", "ACCONTO"]).default("SALE"), saleId: uuid.nullish(), originalDocument: z.string().max(60).nullish(),
+      // v12: annullo dello scontrino acconto di questo appuntamento (chiude l'annullo da fare)
+      onlineAppointmentId: uuid.nullish() }).parse(op.data);
     if (data.appointmentId) await lockAppointment(tx, actor.businessId, data.appointmentId);
     // v9: scontrino che include la parte pagata online come pagamento elettronico → non va ripetuta su scontrini successivi.
     // Anche l'esito INCERTO la considera registrata (mai rischiare un doppio scontrino); un esito FAILED no.
     // Un FAILED (es. verificato "non emesso") rende di nuovo da scontrinare la parte online.
-    if (data.appointmentId && (data.prepaidOnline ?? 0) > 0) await tx.execute(data.outcome === "FAILED"
-      ? sql`update appointments set online_fiscalized_at=null where id=${data.appointmentId} and business_id=${actor.businessId}`
-      : sql`update appointments set online_fiscalized_at=coalesce(online_fiscalized_at, now()) where id=${data.appointmentId} and business_id=${actor.businessId}`);
-    await tx.execute(sql`insert into fiscal_receipts(id,business_id,device_id,operator_id,appointment_id,amount,outcome,model,document_number,document_date,detail) values(${op.id},${device.businessId},${device.id},${op.operatorId ?? null},${data.appointmentId ?? null},${data.amount.toFixed(2)},${data.outcome},${data.model ?? null},${data.documentNumber ?? null},${data.documentDate ?? null},${data.detail ?? null}) on conflict(id) do nothing`);
+    if (data.kind === "SALE" && data.appointmentId && (data.prepaidOnline ?? 0) > 0) await recordCassaInclusion(tx, actor.businessId, data.appointmentId, data.outcome);
+    // v12: scontrino acconto (pagamento online documentato alla prima occasione, decisione del commercialista 2026-12-19)
+    if (data.kind === "ACCONTO") {
+      if (!data.appointmentId) throw new OperationError("Scontrino acconto senza appuntamento.");
+      await recordAccontoReceipt(tx, actor.businessId, device.id, { appointmentId: data.appointmentId, amount: data.amount, outcome: data.outcome, documentNumber: data.documentNumber, documentDate: data.documentDate });
+    }
+    if (data.kind === "VOID" && data.onlineAppointmentId && data.outcome !== "FAILED") await resolveVoidTask(tx, actor.businessId, data.onlineAppointmentId, data.documentNumber);
+    await tx.execute(sql`insert into fiscal_receipts(id,business_id,device_id,operator_id,appointment_id,amount,outcome,model,document_number,document_date,detail,kind,sale_id,original_document) values(${op.id},${device.businessId},${device.id},${op.operatorId ?? null},${data.appointmentId ?? null},${data.amount.toFixed(2)},${data.outcome},${data.model ?? null},${data.documentNumber ?? null},${data.documentDate ?? null},${data.detail ?? null},${data.kind},${data.saleId ?? null},${data.originalDocument ?? null}) on conflict(id) do nothing`);
+  } },
+  // ---- v12: scontrino acconto dei pagamenti online (exactly-once tra più postazioni) ----
+  "online.fiscal.claim": { permission: "cassa.fiscale", run: async ({ tx, device, actor, op }) =>
+    claimAcconto(tx, actor.businessId, device.id, z.object({ appointmentId: uuid }).parse(op.data).appointmentId) },
+  "online.fiscal.release": { permission: ADMIN, run: async ({ tx, actor, op }) =>
+    releaseAcconto(tx, actor.businessId, z.object({ appointmentId: uuid }).parse(op.data).appointmentId) },
+  // Annullo dello scontrino acconto fatto a mano sul registratore (DCR13, Dado senza riferimento, scontrini di altre postazioni)
+  "online.void.done": { permission: "cassa.fiscale", run: async ({ tx, actor, op }) => {
+    const data = z.object({ appointmentId: uuid, documentNumber: z.string().max(60).nullish() }).parse(op.data);
+    return resolveVoidTask(tx, actor.businessId, data.appointmentId, data.documentNumber);
   } },
   // Chiusura Z: stesso closingId = aggiornamento (es. esito incerto poi verificato), mai una seconda riga.
   "fiscal.closing": { permission: "chiusure", run: async ({ tx, device, op }) => {
@@ -350,6 +369,11 @@ const HANDLERS: Record<string, Handler> = {
       lines: z.array(z.object({ lineId: uuid.nullish(), productId: uuid.nullish(), description: z.string().trim().min(2).max(120).nullish(), quantity: z.coerce.number().int().positive().max(1000), unitPrice: money.nullish() })).min(1).max(50) }).parse(op.data);
     return sellAtCounter(actor, { saleId: data.saleId, method: data.method, customerId: data.customerId ?? null, inventoryEnabled: (await business()).modules.includes("INVENTORY"),
       lines: data.lines.map(l => ({ lineId: l.lineId ?? undefined, productId: l.productId ?? null, description: l.description ?? null, quantity: l.quantity, unitPrice: l.unitPrice ?? null })) }, options);
+  } },
+  // ---- v11: storno vendita al banco (giacenza ricaricata, punti tolti, storno nel report) ----
+  "sale.void": { permission: "cassa.storno", run: async ({ actor, op, options }) => {
+    const data = z.object({ saleId: uuid, reason: z.string().trim().min(3).max(200) }).parse(op.data);
+    return voidCounterSale(actor, data, options);
   } },
   "package.sell": { permission: "cassa.incassa", run: async ({ actor, op, options }) => {
     const data = z.object({ packageId: uuid.nullish(), customerId: uuid, templateId: uuid, method: saleMethod }).parse(op.data);
