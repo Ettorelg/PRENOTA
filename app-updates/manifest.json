@@ -1,14 +1,14 @@
 {
   "postazione": {
     "packageName": "it.alphasystemsrl.prenota.postazione",
-    "versionCode": 19,
-    "versionName": "0.13.0",
-    "file": "alpha-prenota-postazione-0.13.0.apk",
-    "sha256": "25cdea726e0ed7e931e007e9a0566f5c20264abc4d3e245083ddcef9e2eea3ff",
-    "size": 6570243,
-    "notes": "Nuova grafica: Prossimo cliente con Arrivato e Incassa a un tocco, cassa con tasti grandi, nuova prenotazione in 3 passi con orari liberi, prodotti durante il servizio e in cassa (anche con lettore codici), vendita al banco e magazzino con carico e rettifica.",
+    "versionCode": 20,
+    "versionName": "0.13.1",
+    "file": "alpha-prenota-postazione-0.13.1.apk",
+    "sha256": "9204fecd6a773d9464ae70b459851e61ab96e4e7b475b96d983cba8993fa682f",
+    "size": 6573063,
+    "notes": "Correzioni: prezzi della vendita al banco allineati allo scontrino, niente doppio incasso al doppio tocco, orari liberi corretti al cambio d'ora. Clienti con tasto Prenota, agenda e scheda appuntamento più leggibili.",
     "minSupportedVersionCode": 0,
-    "publishedAt": "2026-12-19T00:25:11.633Z"
+    "publishedAt": "2026-12-19T01:50:19.698Z"
   },
   "staff": {
     "packageName": "it.alphasystemsrl.prenota",
