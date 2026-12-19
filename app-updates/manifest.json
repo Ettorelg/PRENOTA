@@ -1,14 +1,14 @@
 {
   "postazione": {
     "packageName": "it.alphasystemsrl.prenota.postazione",
-    "versionCode": 18,
-    "versionName": "0.12.1",
-    "file": "alpha-prenota-postazione-0.12.1.apk",
-    "sha256": "e429778d2fdd61ca6a1867bd93bd0925c2c431801faab3b32b254945ac7dd6bc",
-    "size": 6509427,
-    "notes": "Agenda: appuntamenti annullati nascosti con l'interruttore Mostra annullati; quando visibili sono grigi e non si sovrappongono agli attivi.",
+    "versionCode": 19,
+    "versionName": "0.13.0",
+    "file": "alpha-prenota-postazione-0.13.0.apk",
+    "sha256": "25cdea726e0ed7e931e007e9a0566f5c20264abc4d3e245083ddcef9e2eea3ff",
+    "size": 6570243,
+    "notes": "Nuova grafica: Prossimo cliente con Arrivato e Incassa a un tocco, cassa con tasti grandi, nuova prenotazione in 3 passi con orari liberi, prodotti durante il servizio e in cassa (anche con lettore codici), vendita al banco e magazzino con carico e rettifica.",
     "minSupportedVersionCode": 0,
-    "publishedAt": "2026-12-18T18:46:17.932Z"
+    "publishedAt": "2026-12-19T00:25:11.633Z"
   },
   "staff": {
     "packageName": "it.alphasystemsrl.prenota",
