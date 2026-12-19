@@ -740,6 +740,32 @@ public final class Engine {
         return null;
     }
 
+    /** Motivo dell'ultimo tentativo di scontrino acconto non riuscito (anche se fermato prima del registro), per la schermata Scontrini. */
+    private final java.util.Map<String, String> accontoLastError = new java.util.concurrent.ConcurrentHashMap<>();
+    public String lastAccontoError(String appointmentId) { return appointmentId == null ? null : accontoLastError.get(appointmentId); }
+
+    /** Motivo breve e leggibile di un esito non riuscito (una riga, max 160 caratteri). */
+    public static String shortReason(String detail) {
+        if (detail == null) return "";
+        String t = detail.replaceAll("\\s+", " ").trim();
+        return t.length() > 160 ? t.substring(0, 159) + "…" : t;
+    }
+
+    private void noteFiscalFailure(FiscalJournal.Entry e, String kind, String appointmentId, Throwable blocked) {
+        boolean acconto = FiscalJournal.ACCONTO.equals(kind) && appointmentId != null;
+        if (blocked != null) {
+            String r = shortReason(blocked.getMessage());
+            android.util.Log.w("AlphaFiscal", "Scontrino " + (acconto ? "acconto " : "") + "non avviato: " + r);
+            if (acconto) accontoLastError.put(appointmentId, r);
+            return;
+        }
+        if (FiscalJournal.NOT_SENT.equals(e.state) || FiscalJournal.UNCERTAIN.equals(e.state)) {
+            String r = shortReason(e.detail);
+            android.util.Log.w("AlphaFiscal", (e.isVoid() ? "Annullo " : acconto ? "Scontrino acconto " : "Scontrino ") + e.state + ": " + r);
+            if (acconto) accontoLastError.put(appointmentId, r);
+        } else if (acconto && e.emitted()) accontoLastError.remove(appointmentId);
+    }
+
     private final java.util.Set<String> accontiQueued = java.util.Collections.synchronizedSet(new java.util.HashSet<>());
 
     /**
@@ -825,7 +851,7 @@ public final class Engine {
                             description = r.optString("receiptText", r.optString("description", description));
                         }
                     }
-                } catch (Exception blocked) { deliver(cb, null, blocked); return; }
+                } catch (Exception blocked) { noteFiscalFailure(null, kind, appointmentId, blocked); deliver(cb, null, blocked); return; }
                 e.prepaid = prepaid != null && prepaid.signum() > 0 ? Money.str(prepaid) : null;
                 boolean dcr13 = "AXON_DCR13".equals(e.model);
                 FiscalSale sale = new FiscalSale(e.id, appointmentId, description, amount, prepaid, method, department(),
@@ -843,6 +869,7 @@ public final class Engine {
             } finally {
                 if (w instanceof AutoCloseable) try { ((AutoCloseable) w).close(); } catch (Exception ignored) {}
             }
+            noteFiscalFailure(e, kind, appointmentId, null);
             sendFiscalOutcome(e, null);
             deliver(cb, e, null);
         }, true);
@@ -881,6 +908,7 @@ public final class Engine {
             } catch (Exception uncertain) {
                 e.state = FiscalJournal.UNCERTAIN; e.detail = uncertain.getMessage(); db.save(e);
             } finally { closeWire(w); }
+            noteFiscalFailure(e, FiscalJournal.VOID, null, null);
             sendFiscalOutcome(e, null);
             deliver(cb, e, null);
         }, true);
