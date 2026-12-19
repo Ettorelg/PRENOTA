@@ -790,7 +790,21 @@ public class UiSmokeTest {
         assertEquals(1, op.data.getJSONArray("lines").length());
         assertEquals("p1", op.data.getJSONArray("lines").getJSONObject(0).getString("productId"));
         assertEquals(2, op.data.getJSONArray("lines").getJSONObject(0).getInt("quantity"));
+        assertEquals("0.13.1: prezzo bloccato su quello dello scontrino", "3.00", op.data.getJSONArray("lines").getJSONObject(0).getString("unitPrice"));
         assertEquals(2, engine.inventoryItems("products").get(0).getInt("stock"));
+        // doppio tocco: nessuna seconda vendita
+        ok.performClick(); idle();
+        int n = 0; for (Outbox.Op o : engine.db.pending(100)) if ("sale.quick".equals(o.type)) n++;
+        assertEquals(1, n);
+    }
+
+    /** 0.13.1: "Prenota" dalla lista clienti apre la prenotazione con il cliente già scelto. */
+    @Test public void bookFromCustomerList() throws Exception {
+        nav("clienti");
+        assertTrue(tagged("clienti-book").performClick()); idle();
+        View chosen = tagged("booking-chosen");
+        assertEquals(View.VISIBLE, chosen.getVisibility());
+        assertTrue(((android.widget.TextView) ((android.widget.LinearLayout) chosen).getChildAt(0)).getText().toString().contains("Anna Rossi"));
     }
 
     @Test public void quickSaleHiddenOnOldServer() throws Exception {

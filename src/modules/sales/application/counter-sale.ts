@@ -10,6 +10,8 @@ const cents = (value: number) => Math.round(value * 100);
 /**
  * Vendita al banco (senza appuntamento): articoli di magazzino al prezzo di vendita (scarico giacenza, movimento VENDITA,
  * rifiuto se insufficiente: stessa regola di appointment.product.add) e/o righe libere (descrizione + prezzo, nessun movimento).
+ * Se la riga articolo porta `unitPrice` (prezzo mostrato in cassa e battuto sullo scontrino, anche offline) vale quello,
+ * così totale registrato e scontrino coincidono anche se il prezzo di listino è cambiato nel frattempo.
  * Incasso ricevuto subito con `method`; compare nel report incassi come COUNTER_SALE.
  */
 export async function sellAtCounter(actor: ActorContext, input: CounterSaleInput, options?: UnitOptions) {
@@ -29,7 +31,7 @@ export async function sellAtCounter(actor: ActorContext, input: CounterSaleInput
         if (Number(product.stock) < line.quantity) throw new DomainError(`${product.name}: giacenza insufficiente (${product.stock}).`);
         await tx.execute(sql`update inventory_products set stock=stock-${line.quantity}, updated_at=now() where id=${product.id}`);
         await tx.execute(sql`insert into inventory_movements(business_id,product_id,quantity,reason,note) values(${actor.businessId},${product.id},${-line.quantity},'VENDITA',${`Vendita al banco ${input.saleId}`})`);
-        lines.push({ id: line.lineId ?? crypto.randomUUID(), productId: product.id, description: product.name, quantity: line.quantity, unitPrice: Number(product.sale_price) });
+        lines.push({ id: line.lineId ?? crypto.randomUUID(), productId: product.id, description: product.name, quantity: line.quantity, unitPrice: line.unitPrice ?? Number(product.sale_price) });
       } else {
         if (!line.description || line.unitPrice == null) throw new DomainError("Indica un articolo di magazzino oppure descrizione e prezzo.");
         lines.push({ id: line.lineId ?? crypto.randomUUID(), productId: null, description: line.description, quantity: line.quantity, unitPrice: line.unitPrice });

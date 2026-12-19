@@ -45,3 +45,25 @@ Richiesta: prenotazione più rapida e prodotti aggiunti spesso durante il serviz
 - Non verificato su dispositivo reale né con registratore Axon reale: solo Robolectric (telefono verticale, 640/780/800dp orizzontale, tablet 1280x800).
 
 Screenshot prima/dopo: `screenshots-postazione/before-*.png`, `screenshots-postazione/after-*.png`.
+
+## 0.13.1 review (versionCode 20)
+
+Riletta l'app come la usa la reception tutto il giorno su tablet orizzontale.
+
+**Bug trovati e corretti**
+- **Alta – vendita al banco: totale scontrino ≠ totale registrato.** L'app calcolava il totale (e batteva lo scontrino) con i prezzi della cache locale, il server registrava con il prezzo di listino del momento della sync: se il prezzo era cambiato (o la postazione era offline) incasso, report e chiusura non tornavano con lo scontrino. Ora ogni riga articolo di `sale.quick` porta `unitPrice` = prezzo mostrato in cassa e il server lo usa (retrocompatibile: senza `unitPrice` vale il listino). Test DB `counter-sale.db.test.ts` + `UiSmokeTest.quickSaleWithoutAppointment`.
+- **Media – doppio tocco su "Incassa" della vendita al banco** poteva accodare due vendite (doppio scarico giacenza). Pulsante disattivato al primo tocco e controllo all'inizio del gestore. Test nello stesso caso.
+- **Media – orari liberi sbagliati di un'ora nei giorni del cambio ora** (`Slots.free` usava "mezzanotte + minuti"): ora converte l'ora locale con il fuso. Test `SlotsTest.dstDayUsesLocalClock` (fallisce senza la correzione).
+
+**Migliorie**
+- Clienti: pulsante **Prenota** su ogni riga (apre la prenotazione con il cliente già scelto), avviso ⚠ (allergie ecc.) visibile in lista, righe da 64dp, stato vuoto con azione "Nuova prenotazione con nuovo cliente".
+- Scheda cliente: azione principale **"+ Prenota per <nome>"** (64dp, colore principale) sopra le azioni secondarie.
+- Agenda su tablet: barra a 52dp e testo 16 (telefono invariato, compatta); "Richieste" mostra i numeri solo se ci sono ed è evidenziata quando ci sono richieste in attesa.
+- Scheda appuntamento: aggiuntivi e articoli come righe a card da 52dp con pulsante **Rimuovi** vero (48dp) invece del link di testo.
+
+**Non fatto (valutato)**
+- Annulla "Arrivato": il server non consente ARRIVED → CONFIRMED (macchina a stati condivisa con la dashboard); richiede una modifica di dominio, rinviata.
+- Storno vendita al banco: resta manuale come da API v10 (documento sul registratore + `stock.move` CARICO).
+- Cliente sulla vendita al banco: il server lo accetta già (`customerId`), manca l'interfaccia.
+
+Screenshot: `screenshots-postazione/v3-*-tablet.png` e `v3-*-portrait.png` (agenda, sheet-appointment, clienti, sheet-customer, home).

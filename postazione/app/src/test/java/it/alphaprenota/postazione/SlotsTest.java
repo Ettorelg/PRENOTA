@@ -41,4 +41,13 @@ public class SlotsTest {
         assertEquals("b", f.get(4).staffId);
         assertEquals("10:00", Slots.hm(f.get(4).minute));
     }
+
+    /** Giorno del cambio ora (29/03/2026, 23 ore): 10:00 locale deve restare 10:00, non 11:00. */
+    @Test public void dstDayUsesLocalClock() throws Exception {
+        LocalDate dst = LocalDate.of(2026, 3, 29);
+        List<JSONObject> wh = Arrays.asList(j("staffId", "t1", "weekday", 0, "startMinutes", 540, "endMinutes", 660));
+        String s = dst.atTime(10, 0).atZone(Z).toInstant().toString(), e = dst.atTime(10, 30).atZone(Z).toInstant().toString();
+        List<JSONObject> appts = Arrays.asList(j("staffId", "t1", "status", "BOOKED", "startsAt", s, "endsAt", e));
+        assertEquals(Arrays.asList(540, 555, 570, 630), Slots.free(wh, new ArrayList<>(), appts, "t1", dst, Z, 30, 0));
+    }
 }

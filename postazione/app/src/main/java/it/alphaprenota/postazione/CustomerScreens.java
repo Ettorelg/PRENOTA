@@ -51,6 +51,13 @@ final class CustomerScreens {
                 box.addView(sw, lp(-1, -2));
             }
         }
+        if (c != null && e.can("agenda.edit")) {
+            // azione principale della scheda: prenotare per questo cliente (cliente già scelto nel passo 1)
+            Button book = big(m, "+ Prenota per " + firstName(c.optString("name")), BRAND);
+            book.setTag("customer-book");
+            book.setOnClickListener(v -> { sh.dialog.dismiss(); BookingScreen.show(m, null, null, customerId); });
+            box.addView(book, lpm(-1, -2, dp(m, 6)));
+        }
         Grid actions = new Grid(m, 140, 6, 4);
         if (c != null && !c.optString("phone").isEmpty()) actions.addView(ApptSheet.btn(m, "📞 Chiama", () -> {
             try { m.startActivity(new Intent(Intent.ACTION_DIAL, Uri.parse("tel:" + c.optString("phone")))); } catch (Exception ex) { m.toast("Nessuna app telefono"); }
@@ -101,6 +108,8 @@ final class CustomerScreens {
         m.closeButton(sh);
         sh.dialog.show();
     }
+
+    static String firstName(String name) { String n = name.trim(); int i = n.indexOf(' '); return i > 0 ? n.substring(0, i) : n.isEmpty() ? "il cliente" : n; }
 
     static void fillHistory(MainActivity m, LinearLayout box, JSONObject r) {
         JSONObject s = r.optJSONObject("summary"), f = r.optJSONObject("fidelity"), cu = r.optJSONObject("customer");

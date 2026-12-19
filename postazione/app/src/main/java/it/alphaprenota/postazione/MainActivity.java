@@ -728,10 +728,12 @@ public class MainActivity extends Activity {
     // ================================================================ agenda
     /** Pulsante più basso (40dp) per barre strumenti dense. */
     Button compact(Button b) {
-        b.setTextSize(14); b.setSingleLine(true);
-        b.setMinHeight(dp(this, 40)); b.setMinimumHeight(dp(this, 40));
-        b.setMinWidth(dp(this, 44)); b.setMinimumWidth(dp(this, 44));
-        b.setPadding(dp(this, 12), 0, dp(this, 12), 0);
+        // tablet: pulsanti della barra a misura di dito (52dp, testo 16); telefono: compatti per lasciare spazio alla griglia
+        boolean big = getResources().getConfiguration().screenWidthDp >= 1000;
+        b.setTextSize(big ? 16 : 14); b.setSingleLine(true);
+        b.setMinHeight(dp(this, big ? 52 : 40)); b.setMinimumHeight(dp(this, big ? 52 : 40));
+        b.setMinWidth(dp(this, big ? 56 : 44)); b.setMinimumWidth(dp(this, big ? 56 : 44));
+        b.setPadding(dp(this, big ? 16 : 12), 0, dp(this, big ? 16 : 12), 0);
         return b;
     }
 
@@ -792,7 +794,9 @@ public class MainActivity extends Activity {
         final int[] scroll = {-1, 0};
         refreshTab = () -> {
             int pend = engine.list("rescheduleRequests").length(), wait = engine.list("waitlist").length();
-            req.setText("Richieste " + pend + " · Attesa " + wait);
+            req.setText(pend + wait == 0 ? "Richieste" : "Richieste " + pend + " · Attesa " + wait);
+            req.setTypeface(pend > 0 ? android.graphics.Typeface.DEFAULT_BOLD : android.graphics.Typeface.DEFAULT);
+            req.setTextColor(pend > 0 ? 0xFFB45309 : TEXT);
             view.setText("day".equals(agendaView) ? "Giorno" : "week".equals(agendaView) ? "Settimana" : "Mese");
             cancelledToggle.setText(showCancelled() ? "Nascondi annullati" : "Mostra annullati");
             View old = gridHolder.getChildCount() > 0 ? gridHolder.getChildAt(0) : null;
@@ -1434,12 +1438,36 @@ public class MainActivity extends Activity {
                 info.addView(text(this, c.optString("name"), 17, TEXT, true));
                 String contact = c.optString("phone") + (c.optString("phone").isEmpty() || c.optString("email").isEmpty() ? "" : " · ") + c.optString("email");
                 if (!contact.isEmpty()) info.addView(text(this, contact, 14, MUTED, false));
+                if (!Ui.str(c, "alert").isEmpty()) {
+                    TextView warn = text(this, "⚠ " + Ui.str(c, "alert"), 14, DANGER, true);
+                    warn.setSingleLine(true); warn.setEllipsize(android.text.TextUtils.TruncateAt.END);
+                    info.addView(warn);
+                }
                 r.addView(info, weight(1));
                 r.addView(text(this, c.optInt("points") + " pt", 15, BRAND, true));
+                r.setMinimumHeight(dp(this, 64));
+                r.setGravity(android.view.Gravity.CENTER_VERTICAL);
+                if (engine.can("agenda.edit")) {
+                    // azione più frequente dalla lista: prenotare per quel cliente senza aprire la scheda
+                    Button book = secondary(this, "Prenota");
+                    book.setTag("clienti-book");
+                    book.setMinHeight(dp(this, 52)); book.setMinimumHeight(dp(this, 52));
+                    book.setOnClickListener(v -> BookingScreen.show(this, null, null, c.optString("id")));
+                    r.addView(gap(this, 12));
+                    r.addView(book, lp(dp(this, getResources().getConfiguration().screenWidthDp >= 600 ? 120 : 100), -2));
+                }
                 r.setOnClickListener(v -> customerSheet(c));
                 list.addView(r, lpm(-1, -2, dp(this, 4)));
             }
-            if (found.isEmpty()) list.addView(text(this, "Nessun cliente trovato.", 16, MUTED, false));
+            if (found.isEmpty()) {
+                String q = search.getText().toString().trim();
+                list.addView(text(this, q.isEmpty() ? "Ancora nessun cliente: si aggiungono con la prima prenotazione." : "Nessun cliente per «" + q + "».", 16, MUTED, false));
+                if (!q.isEmpty() && engine.can("agenda.edit")) {
+                    Button nb = primary(this, "+ Nuova prenotazione con nuovo cliente");
+                    nb.setOnClickListener(v -> newAppointment(null, null));
+                    list.addView(nb, lpm(-1, -2, dp(this, 8)));
+                }
+            }
         };
         search.addTextChangedListener(watcher(q -> refreshTab.run()));
         refreshTab.run();
