@@ -1,14 +1,14 @@
 {
   "postazione": {
     "packageName": "it.alphasystemsrl.prenota.postazione",
-    "versionCode": 20,
-    "versionName": "0.13.1",
-    "file": "alpha-prenota-postazione-0.13.1.apk",
-    "sha256": "9204fecd6a773d9464ae70b459851e61ab96e4e7b475b96d983cba8993fa682f",
-    "size": 6573063,
-    "notes": "Correzioni: prezzi della vendita al banco allineati allo scontrino, niente doppio incasso al doppio tocco, orari liberi corretti al cambio d'ora. Clienti con tasto Prenota, agenda e scheda appuntamento più leggibili.",
+    "versionCode": 22,
+    "versionName": "0.14.1",
+    "file": "alpha-prenota-postazione-0.14.1.apk",
+    "sha256": "be02aa9799df689e63faac28963604161535cb4225c456d55948069ad2c1c591",
+    "size": 6632199,
+    "notes": "Acconti online scontrinati in automatico, cassa solo per il resto, annulli guidati sui rimborsi. Annulla arrivo, storno vendita al banco con annullo sul registratore, storico scontrini, chiusura Z con riepilogo per metodo, nuovo accesso operatori.",
     "minSupportedVersionCode": 0,
-    "publishedAt": "2026-12-19T01:50:19.698Z"
+    "publishedAt": "2026-12-19T12:15:28.448Z"
   },
   "staff": {
     "packageName": "it.alphasystemsrl.prenota",
