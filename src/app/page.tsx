@@ -135,7 +135,7 @@ export default async function HomePage() {
         <div className="landing-section-heading">
           <p className="landing-kicker">Prezzi</p>
           <h2 id="prezzi-title">Il piano giusto per la tua attività.</h2>
-          <p>Prova gratuita di 14 giorni con tutte le funzioni, oppure abbonati subito. Nessuna commissione sulle prenotazioni. Prezzi IVA esclusa.</p>
+          <p>Prova gratuita di 14 giorni con tutte le funzioni, oppure abbonati subito. Prenotazioni illimitate incluse. Prezzi IVA esclusa.</p>
         </div>
         {plans.length ? <>
           {toggle ? <>
