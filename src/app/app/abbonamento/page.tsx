@@ -1,7 +1,7 @@
 import { redirect } from "next/navigation";
 import { requireBusinessContext } from "@/lib/business-context";
 import { MODULE_LABELS } from "@/lib/business-settings";
-import { billingDetailsComplete, hasLiveStripeSubscription } from "@/lib/billing/checkout";
+import { billingDetailsComplete, hasLiveStripeSubscription, trialCarriesOver } from "@/lib/billing/checkout";
 import { getSubscription, listPlans } from "@/lib/billing/service";
 import { SUSPENSION_MESSAGES } from "@/lib/billing/state";
 import { billingConfigured, vatConfigured } from "@/lib/billing/stripe";
@@ -19,7 +19,8 @@ export default async function SubscriptionPage({ searchParams }: { searchParams:
   if (context.role !== "OWNER") redirect("/app/agenda");
   const query = await searchParams;
   const [sub, plans] = await Promise.all([getSubscription(context.businessId), listPlans(true)]);
-  const configured = billingConfigured() && vatConfigured();
+  const portalReady = billingConfigured();
+  const configured = portalReady && vatConfigured();
   const current = plans.find(plan => plan.id === sub?.planId);
   const licence = context.licence;
   const live = hasLiveStripeSubscription(sub);
@@ -29,7 +30,7 @@ export default async function SubscriptionPage({ searchParams }: { searchParams:
   const intent = parseSignupIntent(query);
   const chosen = intent ? plans.find(plan => plan.code === intent.plan && isPlanOnSale(plan)) : undefined;
   const chosenBuyable = Boolean(chosen && intent && configured && !live && !free && canBuyOnline(chosen, intent.interval));
-  const trialNote = sub?.status === "trialing" && sub.trialEndsAt && licence.active && licence.kind === "trial" && licence.daysLeft >= 3
+  const trialNote = sub?.status === "trialing" && sub.trialEndsAt && trialCarriesOver(sub)
     ? <p className="muted" data-testid="first-charge">La prova gratuita continua: primo addebito il {day(sub.trialEndsAt)}. Nessun addebito oggi.</p> : null;
   return <main className="dashboard-shell">{licence.active ? <AppNav businessName={context.businessName} role={context.role}/> : null}
     <section className="page-heading"><div><p className="eyebrow">Account</p><h1>Abbonamento</h1></div><p className="muted">Piano, pagamenti e dati di fatturazione di {context.businessName}.</p></section>
@@ -55,12 +56,12 @@ export default async function SubscriptionPage({ searchParams }: { searchParams:
         {sub?.currentPeriodEnd && live ? <p>{sub.cancelAtPeriodEnd ? "Termina il" : "Prossimo rinnovo"}: {day(sub.currentPeriodEnd)}</p> : null}
         {free ? <p className="muted">La tua licenza è gestita direttamente da Alpha Prenota: non serve un abbonamento.</p> : null}
         <p className="muted">Limiti attuali: {context.limits.maxStations ?? "∞"} postazion{context.limits.maxStations === 1 ? "e" : "i"} · {context.limits.maxStaff ?? "∞"} staff · promemoria WhatsApp {context.limits.whatsappReminders ? "inclusi" : "non inclusi"}.</p>
-        {configured && sub?.stripeCustomerId ? <form action={openBillingPortal}><button className="ghost-button">Gestisci abbonamento, carta e fatture</button></form> : null}
+        {portalReady && sub?.stripeCustomerId ? <form action={openBillingPortal}><button className="ghost-button">Gestisci abbonamento, carta e fatture</button></form> : null}
       </article>
 
       <article className="panel">
         <h2>Dati di fatturazione</h2>
-        <BillingForm intent={intent ? { plan: intent.plan, interval: intent.interval } : null} initial={{ billingName: sub?.billingName ?? context.businessName, vatNumber: sub?.vatNumber ?? "", taxCode: sub?.taxCode ?? "", sdiCode: sub?.sdiCode ?? "", pec: sub?.pec ?? "", billingAddress: sub?.billingAddress ?? "", billingCity: sub?.billingCity ?? "", billingPostalCode: sub?.billingPostalCode ?? "", billingCountry: sub?.billingCountry ?? "IT" }}/>
+        <BillingForm key={query.saved ?? "form"} intent={intent ? { plan: intent.plan, interval: intent.interval } : null} initial={{ billingName: sub?.billingName ?? context.businessName, vatNumber: sub?.vatNumber ?? "", taxCode: sub?.taxCode ?? "", sdiCode: sub?.sdiCode ?? "", pec: sub?.pec ?? "", billingAddress: sub?.billingAddress ?? "", billingCity: sub?.billingCity ?? "", billingPostalCode: sub?.billingPostalCode ?? "", billingCountry: sub?.billingCountry ?? "IT" }}/>
       </article>
     </section>
 

@@ -31,6 +31,11 @@ async function ensureCustomer(stripe: Stripe, businessId: string, email: string,
   return customer.id;
 }
 
+/** La prova locale prosegue su Stripe solo con più di 49 ore residue (Stripe ne richiede almeno 48). */
+export function trialCarriesOver(sub: Pick<BusinessSubscription, "status" | "trialEndsAt"> | null, now = Date.now()) {
+  return Boolean(sub?.status === "trialing" && sub.trialEndsAt && sub.trialEndsAt.getTime() > now + 49 * 3_600_000);
+}
+
 /** Crea una sessione Stripe Checkout (mode subscription) e restituisce l'URL a cui reindirizzare il titolare. */
 export async function createSubscriptionCheckout(input: { businessId: string; businessName: string; email: string; planId: string; interval: "month" | "year" }) {
   const stripe = getStripe();
@@ -46,7 +51,7 @@ export async function createSubscriptionCheckout(input: { businessId: string; bu
   if (hasLiveStripeSubscription(sub)) throw new Error("Hai già un abbonamento attivo: per cambiare piano usa “Gestisci abbonamento”.");
   const customer = await ensureCustomer(stripe, input.businessId, input.email, input.businessName, sub);
   // La prova locale non ancora consumata prosegue su Stripe (Stripe richiede almeno 48 ore di anticipo).
-  const trialEnd = sub.status === "trialing" && sub.trialEndsAt && sub.trialEndsAt.getTime() > Date.now() + 49 * 3_600_000 ? Math.floor(sub.trialEndsAt.getTime() / 1000) : undefined;
+  const trialEnd = trialCarriesOver(sub) && sub.trialEndsAt ? Math.floor(sub.trialEndsAt.getTime() / 1000) : undefined;
   const base = appBaseUrl();
   const session = await stripe.checkout.sessions.create({
     mode: "subscription",
