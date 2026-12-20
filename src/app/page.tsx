@@ -3,7 +3,7 @@ import Image from "next/image";
 import Link from "next/link";
 import { AUDIENCES, FAQS, FEATURE_GROUPS, STEPS, STRENGTHS } from "@/content/landing";
 import { listPlans, type BillingPlan } from "@/lib/billing/service";
-import { billingConfigured } from "@/lib/billing/stripe";
+import { billingConfigured, vatConfigured } from "@/lib/billing/stripe";
 import { MODULE_LABELS } from "@/lib/business-settings";
 import { canBuyOnline, formatEuro, isPlanOnSale, trialPath, type BillingInterval } from "@/lib/public-plans";
 
@@ -48,7 +48,7 @@ function PlanActions({ plan, interval, stripe }: { plan: BillingPlan; interval: 
 
 export default async function HomePage() {
   const plans = await plansOnSale();
-  const stripe = billingConfigured();
+  const stripe = billingConfigured() && vatConfigured();
   const hasYearly = plans.some(plan => plan.yearlyPriceCents != null);
   const hasMonthly = plans.some(plan => plan.monthlyPriceCents != null);
   const toggle = hasYearly && hasMonthly;

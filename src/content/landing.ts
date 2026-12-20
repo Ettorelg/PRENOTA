@@ -80,7 +80,7 @@ export const STEPS = [
 export type Strength = { title: string; text: string; comparison?: string };
 export const STRENGTHS: Strength[] = [
   { title: "Prenotazione, pagamento e scontrino in un unico sistema", text: "La postazione Android è collegata al registratore telematico Axon: scontrini, chiusura Z e annulli senza ribattere nulla." },
-  { title: "Zero commissioni sui tuoi clienti", text: "I clienti sono tuoi: nessuna percentuale sulle prenotazioni, nessun marketplace che li porta altrove." },
+  { title: "Zero commissioni sui tuoi clienti", text: "I clienti sono tuoi: nessuna percentuale sulle prenotazioni né sui nuovi clienti, nessun marketplace che li porta altrove. Solo sugli incassi online, se li attivi, costo della transazione + 2%." },
   { title: "Acconti online a norma", text: "Acconti con carta gestiti secondo le regole fiscali italiane, con rimborsi automatici in caso di annullamento." },
   { title: "Un’app con il tuo nome", text: "I tuoi clienti installano l’app del tuo salone e accedono senza password, con un codice via email o Google." },
   { title: "Verticale animali", text: "Schede animali, prezzi per taglia e calendario della pensione: pensato per toelettature e pensioni." },

@@ -2,7 +2,7 @@ import { sql } from "drizzle-orm";
 import type Stripe from "stripe";
 import { db } from "@/db/client";
 import { getPlan, getSubscription, type BusinessSubscription } from "./service";
-import { appBaseUrl, automaticTaxEnabled, getStripe } from "./stripe";
+import { appBaseUrl, automaticTaxEnabled, fixedTaxRateId, getStripe, vatConfigured } from "./stripe";
 
 export class BillingNotConfiguredError extends Error { constructor() { super("Pagamenti online non configurati."); } }
 
@@ -38,6 +38,8 @@ export async function createSubscriptionCheckout(input: { businessId: string; bu
   const [plan, sub] = await Promise.all([getPlan(input.planId), getSubscription(input.businessId)]);
   if (!plan || !plan.active) throw new Error("Piano non disponibile.");
   const price = input.interval === "year" ? plan.stripePriceYearly : plan.stripePriceMonthly;
+  if (!vatConfigured()) throw new Error("Abbonamenti non ancora acquistabili: IVA non configurata.");
+  const taxRate = automaticTaxEnabled() ? null : fixedTaxRateId();
   if (!price) throw new Error(`Il piano ${plan.name} non è acquistabile con fatturazione ${input.interval === "year" ? "annuale" : "mensile"}.`);
   if (!sub) throw new Error("Abbonamento non inizializzato.");
   if (!billingDetailsComplete(sub)) throw new Error("Completa prima i dati di fatturazione.");
@@ -52,7 +54,7 @@ export async function createSubscriptionCheckout(input: { businessId: string; bu
     client_reference_id: input.businessId,
     line_items: [{ price, quantity: 1 }],
     metadata: { business_id: input.businessId, plan_id: plan.id },
-    subscription_data: { metadata: { business_id: input.businessId, plan_id: plan.id }, ...(trialEnd ? { trial_end: trialEnd } : {}) },
+    subscription_data: { metadata: { business_id: input.businessId, plan_id: plan.id }, ...(taxRate ? { default_tax_rates: [taxRate] } : {}), ...(trialEnd ? { trial_end: trialEnd } : {}) },
     allow_promotion_codes: true,
     billing_address_collection: "required",
     locale: "it",

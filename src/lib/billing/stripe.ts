@@ -20,6 +20,17 @@ export function automaticTaxEnabled() {
   return process.env.STRIPE_AUTOMATIC_TAX === "1";
 }
 
+/** Aliquota IVA fissa di Stripe (es. IVA 22%, id "txr_…") applicata a ogni abbonamento, in alternativa a Stripe Tax. */
+export function fixedTaxRateId(): string | null {
+  const id = process.env.STRIPE_TAX_RATE_ID?.trim();
+  return id && /^txr_[A-Za-z0-9]+$/.test(id) ? id : null;
+}
+
+/** Si vende solo con l'IVA configurata (Stripe Tax o aliquota fissa): i prezzi dei piani sono IVA esclusa. */
+export function vatConfigured() {
+  return automaticTaxEnabled() || fixedTaxRateId() !== null;
+}
+
 export function getStripe(): Stripe | null {
   if (client !== undefined) return client;
   const key = process.env.STRIPE_SECRET_KEY;

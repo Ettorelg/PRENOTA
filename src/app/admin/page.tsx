@@ -4,7 +4,7 @@ import { computeKpis, euro, licenceOfRow } from "@/lib/admin/kpis";
 import { loadAdminOverview } from "@/lib/admin/overview";
 import { getEntry, UPDATE_APPS } from "@/lib/app-updates/manifest";
 import { listPlans } from "@/lib/billing/service";
-import { automaticTaxEnabled, billingConfigured, webhookConfigured } from "@/lib/billing/stripe";
+import { automaticTaxEnabled, billingConfigured, fixedTaxRateId, webhookConfigured } from "@/lib/billing/stripe";
 import { BUSINESS_TYPES, BUSINESS_TYPE_LABELS, OPTIONAL_MODULES } from "@/lib/business-settings";
 import { requireSuperAdmin } from "@/lib/super-admin";
 import { BusinessTable } from "./business-table";
@@ -89,7 +89,7 @@ export default async function AdminDashboardPage({ searchParams }: { searchParam
             {pastDue.map(row => <li key={`p${row.id}`} className="bad"><b>Ritardo</b> {row.name}<span>dal {shortDate(row.pastDueSince)}</span></li>)}
             {overview.webhookErrors.map(e => <li key={e.id} className="bad" title={e.error}><b>Webhook</b> {e.type}{e.businessId && byId.get(e.businessId) ? ` · ${byId.get(e.businessId)!.name}` : ""}<span>{shortDate(e.receivedAt)}</span></li>)}
           </ul>}
-          <p className="adm-hint">Stripe: {billingConfigured() ? "configurato" : "non configurato"} · webhook {webhookConfigured() ? "ok" : "mancante"} · IVA auto {automaticTaxEnabled() ? "sì" : "no"}</p>
+          <p className="adm-hint">Stripe: {billingConfigured() ? "configurato" : "non configurato"} · webhook {webhookConfigured() ? "ok" : "mancante"} · IVA {automaticTaxEnabled() ? "Stripe Tax" : fixedTaxRateId() ? "aliquota fissa" : "NON configurata"}</p>
         </section>
 
         <section className="adm-card" data-testid="admin-updates">
