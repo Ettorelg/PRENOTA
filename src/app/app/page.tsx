@@ -7,7 +7,7 @@ import { db } from "@/db/client";
 import { appointments, customerRelations, staffMembers } from "@/db/schema";
 import { requireBusinessContext } from "@/lib/business-context";
 import { ensureStationSchema } from "@/lib/stations/schema";
-import { isSuperAdminEmail } from "@/lib/super-admin";
+import { isSuperAdmin } from "@/lib/super-admin";
 import { computeBusinessReport } from "@/modules/reports/application/report";
 import { zonedLocalToUtc } from "@/modules/availability/domain/timezone";
 import { AppNav } from "./app-nav";
@@ -19,7 +19,7 @@ const money = (value: number) => new Intl.NumberFormat("it-IT", { style: "curren
 
 export default async function AppPage() {
   const session = await auth.api.getSession({ headers: await headers() });
-  if (session && isSuperAdminEmail(session.user.email)) redirect("/admin");
+  if (session && isSuperAdmin(session.user)) redirect("/admin");
 
   const context = await requireBusinessContext();
   if (context.role === "STAFF") redirect("/app/lavoro");
