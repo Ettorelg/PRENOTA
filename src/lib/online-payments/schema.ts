@@ -13,11 +13,17 @@ export const ONLINE_PAYMENT_DDL = [
     deposit_type text NOT NULL DEFAULT 'PERCENT' CHECK (deposit_type IN ('FIXED','PERCENT')),
     deposit_value integer NOT NULL DEFAULT 3000 CHECK (deposit_value >= 0),
     refund_hours integer NOT NULL DEFAULT 24 CHECK (refund_hours BETWEEN 0 AND 720),
-    commission_bps integer NOT NULL DEFAULT 500 CHECK (commission_bps >= 0 AND commission_bps < 10000),
+    commission_bps integer NOT NULL DEFAULT 350 CHECK (commission_bps >= 0 AND commission_bps < 10000),
     created_at timestamptz NOT NULL DEFAULT now(), updated_at timestamptz NOT NULL DEFAULT now())`,
   `CREATE TABLE IF NOT EXISTS business_commission_events (
     id bigserial PRIMARY KEY, business_id uuid NOT NULL REFERENCES businesses(id) ON DELETE CASCADE, admin_user_id uuid,
     previous_bps integer NOT NULL, new_bps integer NOT NULL, created_at timestamptz NOT NULL DEFAULT now())`,
+  `ALTER TABLE business_online_payments ALTER COLUMN commission_bps SET DEFAULT 350`,
+  // 2026-12-20: il vecchio predefinito 5% passa a 3,5% (quota Alpha 2%) per i saloni mai modificati a mano dal Superadmin.
+  `WITH changed AS (UPDATE business_online_payments p SET commission_bps=350, updated_at=now()
+     WHERE p.commission_bps=500 AND NOT EXISTS (SELECT 1 FROM business_commission_events e WHERE e.business_id=p.business_id)
+     RETURNING p.business_id)
+   INSERT INTO business_commission_events(business_id, admin_user_id, previous_bps, new_bps) SELECT business_id, NULL, 500, 350 FROM changed`,
   // null = segue l'impostazione del salone
   `ALTER TABLE services ADD COLUMN IF NOT EXISTS online_payment_mode text`,
   `ALTER TABLE appointments ADD COLUMN IF NOT EXISTS online_payment_status text`,

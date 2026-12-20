@@ -6,6 +6,7 @@ import { db } from "@/db/client";
 import { requireBusinessContext } from "@/lib/business-context";
 import { createPortalSession, createSubscriptionCheckout } from "@/lib/billing/checkout";
 import { ensureBillingSchema } from "@/lib/billing/schema";
+import { parseSignupIntent } from "@/lib/public-plans";
 
 const back = (params: Record<string, string>) => `/app/abbonamento?${new URLSearchParams(params)}`;
 
@@ -33,13 +34,16 @@ const detailsSchema = z.object({
 
 export async function saveBillingDetails(formData: FormData) {
   const context = await owner();
+  // Il piano scelto dalla landing resta selezionato anche dopo un errore di validazione.
+  const intent = parseSignupIntent({ piano: String(formData.get("piano") ?? ""), intervallo: String(formData.get("intervallo") ?? "") });
+  const keep: Record<string, string> = intent ? { piano: intent.plan, intervallo: intent.interval } : {};
   const parsed = detailsSchema.safeParse(Object.fromEntries(["billingName", "vatNumber", "taxCode", "sdiCode", "pec", "billingAddress", "billingCity", "billingPostalCode", "billingCountry"].map(key => [key, String(formData.get(key) ?? "")])));
-  if (!parsed.success) redirect(back({ error: parsed.error.issues[0]?.message ?? "Dati non validi." }));
+  if (!parsed.success) redirect(back({ error: parsed.error.issues[0]?.message ?? "Dati non validi.", ...keep }));
   const d = parsed.data;
   await db.execute(sql`update business_subscriptions set billing_name=${d.billingName}, vat_number=${d.vatNumber}, tax_code=${d.taxCode}, sdi_code=${d.sdiCode}, pec=${d.pec},
     billing_address=${d.billingAddress}, billing_city=${d.billingCity}, billing_postal_code=${d.billingPostalCode}, billing_country=${(d.billingCountry ?? "IT").toUpperCase()}, updated_at=now()
     where business_id=${context.businessId}`);
-  redirect(back({ saved: "1" }));
+  redirect(back({ saved: "1", ...keep }));
 }
 
 export async function startCheckout(formData: FormData) {

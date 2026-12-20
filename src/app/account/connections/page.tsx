@@ -2,6 +2,7 @@ import Image from "next/image";
 import { headers } from "next/headers";
 import { redirect } from "next/navigation";
 import { auth } from "@/lib/auth";
+import { isAllowedTrialDestination } from "@/lib/public-plans";
 import { GoogleAccountConnection } from "./google-account-connection";
 
 const allowedDestinations = new Set(["/account", "/app", "/admin", "/admin/licenses", "/onboarding"]);
@@ -14,7 +15,7 @@ export default async function AccountConnectionsPage({
   const session = await auth.api.getSession({ headers: await headers() });
   if (!session) redirect("/login");
   const requestedDestination = (await searchParams).next ?? "/account";
-  const nextPath = allowedDestinations.has(requestedDestination) ? requestedDestination : "/account";
+  const nextPath = allowedDestinations.has(requestedDestination) || isAllowedTrialDestination(requestedDestination) ? requestedDestination : "/account";
 
   return <main className="auth-shell account-connections-shell">
     <section className="auth-card">

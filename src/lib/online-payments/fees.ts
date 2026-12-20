@@ -5,7 +5,7 @@
  * indicativo (1,5%); Alpha trattiene come application_fee la differenza, arrotondata al centesimo (ROUND_HALF_UP).
  */
 
-export const DEFAULT_COMMISSION_BPS = 500;
+export const DEFAULT_COMMISSION_BPS = 350; // 2% Alpha + 1,5% costo Stripe indicativo (decisione del titolare 2026-12-20)
 export const STRIPE_REFERENCE_BPS = 150;
 export const STRIPE_REFERENCE_FIXED_CENTS = 25;
 /** Minuti per cui uno slot resta bloccato in attesa del pagamento (Stripe Checkout accetta minimo 30 minuti). */
