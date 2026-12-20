@@ -41,7 +41,7 @@ export default async function FreeTrialPage({ searchParams }: { searchParams: Pr
       {!session ? <>
         <p className="eyebrow">1 · Crea il tuo account titolare</p>
         <SocialAuthButtons appleEnabled={Boolean(process.env.APPLE_CLIENT_ID && process.env.APPLE_CLIENT_SECRET)} callbackURL={back} googleEnabled={Boolean(process.env.GOOGLE_CLIENT_ID && process.env.GOOGLE_CLIENT_SECRET)}/>
-        <RegisterForm redirectTo={back}/>
+        <RegisterForm redirectTo={back} showLoginLink={false}/>
         <details className="auth-password-login"><summary>Hai già un account? Accedi</summary><LoginForm redirectTo={back}/></details>
       </> : <>
         <p className="eyebrow">2 · La tua attività</p>
