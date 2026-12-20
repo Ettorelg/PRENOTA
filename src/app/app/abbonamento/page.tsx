@@ -29,6 +29,8 @@ export default async function SubscriptionPage({ searchParams }: { searchParams:
   const intent = parseSignupIntent(query);
   const chosen = intent ? plans.find(plan => plan.code === intent.plan && isPlanOnSale(plan)) : undefined;
   const chosenBuyable = Boolean(chosen && intent && configured && !live && !free && canBuyOnline(chosen, intent.interval));
+  const trialNote = sub?.status === "trialing" && sub.trialEndsAt && sub.trialEndsAt.getTime() > Date.now() + 49 * 3_600_000
+    ? <p className="muted" data-testid="first-charge">La prova gratuita continua: primo addebito il {day(sub.trialEndsAt)}. Nessun addebito oggi.</p> : null;
   return <main className="dashboard-shell">{licence.active ? <AppNav businessName={context.businessName} role={context.role}/> : null}
     <section className="page-heading"><div><p className="eyebrow">Account</p><h1>Abbonamento</h1></div><p className="muted">Piano, pagamenti e dati di fatturazione di {context.businessName}.</p></section>
     {query.saved ? <p className="success-message">Dati di fatturazione salvati.</p> : null}
@@ -38,7 +40,7 @@ export default async function SubscriptionPage({ searchParams }: { searchParams:
     {chosen && intent ? <section className="panel chosen-plan-banner" data-testid="chosen-plan">
       <h2>Hai scelto {chosen.name} · {intent.interval === "year" ? "annuale" : "mensile"}</h2>
       {chosenBuyable ? (detailsOk
-        ? <form action={startCheckout}><input type="hidden" name="planId" value={chosen.id}/><input type="hidden" name="interval" value={intent.interval}/><button className="primary-button">Procedi al pagamento sicuro</button></form>
+        ? <><form action={startCheckout}><input type="hidden" name="planId" value={chosen.id}/><input type="hidden" name="interval" value={intent.interval}/><button className="primary-button">Procedi al pagamento sicuro</button></form>{trialNote}</>
         : <p className="muted">Compila i dati di fatturazione qui sotto: poi potrai procedere al pagamento.</p>)
         : <p className="muted">{free ? "La tua licenza è già attiva: non serve un abbonamento." : live ? "Hai già un abbonamento attivo: puoi gestirlo qui sotto." : "L’acquisto online di questo piano non è disponibile ora: la prova gratuita è attiva, ti contatteremo per l’attivazione."}</p>}
     </section> : null}
@@ -66,6 +68,7 @@ export default async function SubscriptionPage({ searchParams }: { searchParams:
       <h2>Piani</h2>
       {!configured ? <p className="error-message" data-testid="billing-not-configured">Pagamenti non configurati: l’acquisto online del piano non è ancora disponibile. Contatta l’assistenza Alpha Prenota.</p> : null}
       {configured && !detailsOk && !live ? <p className="error-message" data-testid="billing-details-missing">Completa prima i dati di fatturazione: poi i pulsanti “Abbonati” si attivano.</p> : null}
+      {configured && !live && detailsOk ? trialNote : null}
       {live ? <p className="muted">Per cambiare piano o disdire usa “Gestisci abbonamento”.</p> : null}
       <div className="data-list">{plans.map(plan => <article className="data-row" key={plan.id} data-testid="plan-card">
         <div><h3>{plan.name}{plan.id === current?.id ? " · piano attuale" : ""}</h3>

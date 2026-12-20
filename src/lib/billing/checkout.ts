@@ -56,7 +56,8 @@ export async function createSubscriptionCheckout(input: { businessId: string; bu
     metadata: { business_id: input.businessId, plan_id: plan.id },
     subscription_data: { metadata: { business_id: input.businessId, plan_id: plan.id }, ...(taxRate ? { default_tax_rates: [taxRate] } : {}), ...(trialEnd ? { trial_end: trialEnd } : {}) },
     allow_promotion_codes: true,
-    billing_address_collection: "required",
+    // Nome e indirizzo sono già sul cliente Stripe (dati di fatturazione obbligatori): non li richiediamo di nuovo nel Checkout.
+    billing_address_collection: "auto",
     locale: "it",
     ...(automaticTaxEnabled() ? { automatic_tax: { enabled: true }, customer_update: { address: "auto" as const, name: "auto" as const } } : {}),
     success_url: `${base}/app/abbonamento?checkout=success`,
