@@ -87,7 +87,7 @@ export const STRENGTHS: Strength[] = [
 ];
 
 export const FAQS = [
-  { q: "Ci sono commissioni sulle prenotazioni?", a: "No. Paghi solo l’abbonamento: nessuna percentuale sulle prenotazioni né sui clienti che ti trovano online." },
+  { q: "Ci sono commissioni sulle prenotazioni?", a: "No. Nessuna percentuale sulle prenotazioni né sui clienti che ti trovano online. Solo se attivi i pagamenti online, sugli importi incassati online c’è il costo della transazione Stripe più il 2% di Alpha Prenota, a carico del salone: il cliente paga solo il servizio." },
   { q: "Quali registratori di cassa sono compatibili?", a: "La postazione Android si collega ai registratori telematici Axon (ad esempio Dado e DCR13) per scontrini, annulli e chiusura Z. Se hai un altro modello contattaci prima di attivare un piano." },
   { q: "Che dispositivo serve per la postazione?", a: "Un tablet o un PC Android. La dashboard del titolare e l’app clienti funzionano da qualsiasi browser, anche su iPhone." },
   { q: "La prova gratuita richiede la carta di credito?", a: "No. La prova dura 14 giorni con tutte le funzioni e non richiede alcun metodo di pagamento." },
