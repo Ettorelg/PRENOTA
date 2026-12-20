@@ -54,7 +54,7 @@ export async function saveBillingDetails(_prev: BillingFormState, formData: Form
     billing_address=${d.billingAddress}, billing_city=${d.billingCity}, billing_postal_code=${d.billingPostalCode}, billing_country=${(d.billingCountry ?? "IT").toUpperCase()}, updated_at=now()
     where business_id=${context.businessId}`) as unknown as { rowCount?: number | null };
   if (result.rowCount === 0) return { error: "Abbonamento non inizializzato: contatta l’assistenza Alpha Prenota.", values };
-  redirect(back({ saved: "1", ...keep }));
+  redirect(back({ saved: String(Date.now()), ...keep }));
 }
 
 export async function startCheckout(formData: FormData) {
