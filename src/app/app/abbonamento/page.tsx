@@ -5,6 +5,7 @@ import { billingDetailsComplete, hasLiveStripeSubscription } from "@/lib/billing
 import { getSubscription, listPlans } from "@/lib/billing/service";
 import { SUSPENSION_MESSAGES } from "@/lib/billing/state";
 import { billingConfigured } from "@/lib/billing/stripe";
+import { canBuyOnline, isPlanOnSale, parseSignupIntent } from "@/lib/public-plans";
 import { AppNav } from "../app-nav";
 import { openBillingPortal, saveBillingDetails, startCheckout } from "./actions";
 
@@ -12,7 +13,7 @@ const euro = (cents: number | null) => cents == null ? null : new Intl.NumberFor
 const day = (value: Date | null) => value ? value.toLocaleDateString("it-IT", { timeZone: "Europe/Rome" }) : "—";
 const STATUS_LABELS: Record<string, string> = { trialing: "Prova gratuita", active: "Attivo", past_due: "Pagamento in ritardo", canceled: "Annullato", unpaid: "Non pagato", incomplete: "Da completare", incomplete_expired: "Scaduto", paused: "In pausa", comped: "Licenza omaggio", legacy: "Licenza attiva (cliente storico)" };
 
-export default async function SubscriptionPage({ searchParams }: { searchParams: Promise<{ saved?: string; error?: string; checkout?: string }> }) {
+export default async function SubscriptionPage({ searchParams }: { searchParams: Promise<{ saved?: string; error?: string; checkout?: string; piano?: string; intervallo?: string }> }) {
   const context = await requireBusinessContext({ allowSuspended: true });
   if (context.role !== "OWNER") redirect("/app/agenda");
   const query = await searchParams;
@@ -23,12 +24,23 @@ export default async function SubscriptionPage({ searchParams }: { searchParams:
   const live = hasLiveStripeSubscription(sub);
   const detailsOk = billingDetailsComplete(sub);
   const free = sub?.status === "comped" || sub?.status === "legacy";
+  // Piano scelto dalla landing ("Abbonati"): validato contro i piani in vendita.
+  const intent = parseSignupIntent(query);
+  const chosen = intent ? plans.find(plan => plan.code === intent.plan && isPlanOnSale(plan)) : undefined;
+  const chosenBuyable = Boolean(chosen && intent && configured && !live && !free && canBuyOnline(chosen, intent.interval));
   return <main className="dashboard-shell">{licence.active ? <AppNav businessName={context.businessName} role={context.role}/> : null}
     <section className="page-heading"><div><p className="eyebrow">Account</p><h1>Abbonamento</h1></div><p className="muted">Piano, pagamenti e dati di fatturazione di {context.businessName}.</p></section>
     {query.saved ? <p className="success-message">Dati di fatturazione salvati.</p> : null}
     {query.checkout === "success" ? <p className="success-message">Pagamento completato: l’abbonamento si attiva appena Stripe conferma (pochi secondi).</p> : null}
     {query.checkout === "cancel" ? <p className="muted">Pagamento annullato: nessun addebito.</p> : null}
     {query.error ? <p className="error-message" role="alert">{query.error}</p> : null}
+    {chosen && intent ? <section className="panel chosen-plan-banner" data-testid="chosen-plan">
+      <h2>Hai scelto {chosen.name} · {intent.interval === "year" ? "annuale" : "mensile"}</h2>
+      {chosenBuyable ? (detailsOk
+        ? <form action={startCheckout}><input type="hidden" name="planId" value={chosen.id}/><input type="hidden" name="interval" value={intent.interval}/><button className="primary-button">Procedi al pagamento sicuro</button></form>
+        : <p className="muted">Compila i dati di fatturazione qui sotto: poi potrai procedere al pagamento.</p>)
+        : <p className="muted">L’acquisto online di questo piano non è disponibile ora: la prova gratuita è attiva, ti contatteremo per l’attivazione.</p>}
+    </section> : null}
     {!licence.active ? <p className="error-message" role="alert"><strong>Licenza sospesa.</strong> {SUSPENSION_MESSAGES[licence.reason]}</p> : null}
 
     <section className="management-grid">
@@ -54,6 +66,7 @@ export default async function SubscriptionPage({ searchParams }: { searchParams:
           <label>Indirizzo<input name="billingAddress" defaultValue={sub?.billingAddress ?? ""} required/></label>
           <label>Comune<input name="billingCity" defaultValue={sub?.billingCity ?? ""} required/></label>
           <label>CAP<input name="billingPostalCode" defaultValue={sub?.billingPostalCode ?? ""} inputMode="numeric" required/></label>
+          {intent ? <><input type="hidden" name="piano" value={intent.plan}/><input type="hidden" name="intervallo" value={intent.interval}/></> : null}
           <input type="hidden" name="billingCountry" value={sub?.billingCountry ?? "IT"}/>
           <button className="primary-button">Salva dati di fatturazione</button>
           <p className="muted">La fattura elettronica (SDI) viene emessa da Alpha Prenota con questi dati; Stripe invia la ricevuta del pagamento.</p>
