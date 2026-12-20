@@ -32,17 +32,28 @@ const detailsSchema = z.object({
 }).refine(value => value.vatNumber || value.taxCode, { message: "Indica partita IVA o codice fiscale." })
   .refine(value => !value.vatNumber || value.sdiCode || value.pec, { message: "Per la fattura elettronica indica il codice SDI o la PEC." });
 
-export async function saveBillingDetails(formData: FormData) {
+const BILLING_FIELDS = ["billingName", "vatNumber", "taxCode", "sdiCode", "pec", "billingAddress", "billingCity", "billingPostalCode", "billingCountry"] as const;
+export type BillingFormState = { error?: string; field?: string; values?: Record<string, string> };
+
+/** Salva i dati di fatturazione. In caso di errore restituisce messaggio, campo e valori inseriti, così il form non si svuota. */
+export async function saveBillingDetails(_prev: BillingFormState, formData: FormData): Promise<BillingFormState> {
   const context = await owner();
-  // Il piano scelto dalla landing resta selezionato anche dopo un errore di validazione.
+  // Il piano scelto dalla landing resta selezionato dopo il salvataggio.
   const intent = parseSignupIntent({ piano: String(formData.get("piano") ?? ""), intervallo: String(formData.get("intervallo") ?? "") });
   const keep: Record<string, string> = intent ? { piano: intent.plan, intervallo: intent.interval } : {};
-  const parsed = detailsSchema.safeParse(Object.fromEntries(["billingName", "vatNumber", "taxCode", "sdiCode", "pec", "billingAddress", "billingCity", "billingPostalCode", "billingCountry"].map(key => [key, String(formData.get(key) ?? "")])));
-  if (!parsed.success) redirect(back({ error: parsed.error.issues[0]?.message ?? "Dati non validi.", ...keep }));
+  const values = Object.fromEntries(BILLING_FIELDS.map(key => [key, String(formData.get(key) ?? "")]));
+  const parsed = detailsSchema.safeParse(values);
+  if (!parsed.success) {
+    const issue = parsed.error.issues[0];
+    const path = issue?.path[0];
+    const field = typeof path === "string" ? path : issue?.message.includes("SDI o la PEC") ? "sdiCode" : "vatNumber";
+    return { error: issue?.message ?? "Dati non validi.", field, values };
+  }
   const d = parsed.data;
-  await db.execute(sql`update business_subscriptions set billing_name=${d.billingName}, vat_number=${d.vatNumber}, tax_code=${d.taxCode}, sdi_code=${d.sdiCode}, pec=${d.pec},
+  const result = await db.execute(sql`update business_subscriptions set billing_name=${d.billingName}, vat_number=${d.vatNumber}, tax_code=${d.taxCode}, sdi_code=${d.sdiCode}, pec=${d.pec},
     billing_address=${d.billingAddress}, billing_city=${d.billingCity}, billing_postal_code=${d.billingPostalCode}, billing_country=${(d.billingCountry ?? "IT").toUpperCase()}, updated_at=now()
-    where business_id=${context.businessId}`);
+    where business_id=${context.businessId}`) as unknown as { rowCount?: number | null };
+  if (result.rowCount === 0) return { error: "Abbonamento non inizializzato: contatta l’assistenza Alpha Prenota.", values };
   redirect(back({ saved: "1", ...keep }));
 }
 
