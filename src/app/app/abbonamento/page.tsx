@@ -4,7 +4,7 @@ import { MODULE_LABELS } from "@/lib/business-settings";
 import { billingDetailsComplete, hasLiveStripeSubscription } from "@/lib/billing/checkout";
 import { getSubscription, listPlans } from "@/lib/billing/service";
 import { SUSPENSION_MESSAGES } from "@/lib/billing/state";
-import { billingConfigured } from "@/lib/billing/stripe";
+import { billingConfigured, vatConfigured } from "@/lib/billing/stripe";
 import { canBuyOnline, isPlanOnSale, parseSignupIntent } from "@/lib/public-plans";
 import { AppNav } from "../app-nav";
 import { openBillingPortal, saveBillingDetails, startCheckout } from "./actions";
@@ -18,7 +18,7 @@ export default async function SubscriptionPage({ searchParams }: { searchParams:
   if (context.role !== "OWNER") redirect("/app/agenda");
   const query = await searchParams;
   const [sub, plans] = await Promise.all([getSubscription(context.businessId), listPlans(true)]);
-  const configured = billingConfigured();
+  const configured = billingConfigured() && vatConfigured();
   const current = plans.find(plan => plan.id === sub?.planId);
   const licence = context.licence;
   const live = hasLiveStripeSubscription(sub);
@@ -39,7 +39,7 @@ export default async function SubscriptionPage({ searchParams }: { searchParams:
       {chosenBuyable ? (detailsOk
         ? <form action={startCheckout}><input type="hidden" name="planId" value={chosen.id}/><input type="hidden" name="interval" value={intent.interval}/><button className="primary-button">Procedi al pagamento sicuro</button></form>
         : <p className="muted">Compila i dati di fatturazione qui sotto: poi potrai procedere al pagamento.</p>)
-        : <p className="muted">L’acquisto online di questo piano non è disponibile ora: la prova gratuita è attiva, ti contatteremo per l’attivazione.</p>}
+        : <p className="muted">{free ? "La tua licenza è già attiva: non serve un abbonamento." : live ? "Hai già un abbonamento attivo: puoi gestirlo qui sotto." : "L’acquisto online di questo piano non è disponibile ora: la prova gratuita è attiva, ti contatteremo per l’attivazione."}</p>}
     </section> : null}
     {!licence.active ? <p className="error-message" role="alert"><strong>Licenza sospesa.</strong> {SUSPENSION_MESSAGES[licence.reason]}</p> : null}
 
