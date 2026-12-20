@@ -29,7 +29,7 @@ export default async function SubscriptionPage({ searchParams }: { searchParams:
   const intent = parseSignupIntent(query);
   const chosen = intent ? plans.find(plan => plan.code === intent.plan && isPlanOnSale(plan)) : undefined;
   const chosenBuyable = Boolean(chosen && intent && configured && !live && !free && canBuyOnline(chosen, intent.interval));
-  const trialNote = sub?.status === "trialing" && sub.trialEndsAt && sub.trialEndsAt.getTime() > Date.now() + 49 * 3_600_000
+  const trialNote = sub?.status === "trialing" && sub.trialEndsAt && licence.active && licence.kind === "trial" && licence.daysLeft >= 3
     ? <p className="muted" data-testid="first-charge">La prova gratuita continua: primo addebito il {day(sub.trialEndsAt)}. Nessun addebito oggi.</p> : null;
   return <main className="dashboard-shell">{licence.active ? <AppNav businessName={context.businessName} role={context.role}/> : null}
     <section className="page-heading"><div><p className="eyebrow">Account</p><h1>Abbonamento</h1></div><p className="muted">Piano, pagamenti e dati di fatturazione di {context.businessName}.</p></section>
