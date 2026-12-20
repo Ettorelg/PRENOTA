@@ -22,9 +22,9 @@ function PlanForm({ plan }: { plan?: BillingPlan }) {
     <label>Max staff (vuoto = illimitato)<input name="maxStaff" defaultValue={plan?.maxStaff ?? ""} inputMode="numeric"/></label>
     <label>Giorni di prova indicati<input name="trialDays" type="number" min={0} max={365} defaultValue={plan?.trialDays ?? 14}/></label>
     <label>Ordine<input name="sortOrder" type="number" min={0} defaultValue={plan?.sortOrder ?? 0}/></label>
-    <fieldset><legend>Moduli inclusi</legend>{OPTIONAL_MODULES.map(module => <label key={module} className="check-row"><input type="checkbox" name={`module_${module}`} defaultChecked={plan ? plan.modules.includes(module) : true}/> {MODULE_LABELS[module]}</label>)}
-      <label className="check-row"><input type="checkbox" name="whatsappReminders" defaultChecked={plan?.whatsappReminders ?? true}/> Promemoria WhatsApp</label></fieldset>
-    <label className="check-row"><input type="checkbox" name="active" defaultChecked={plan?.active ?? true}/> Piano in vendita</label>
+    <fieldset><legend>Moduli inclusi</legend>{OPTIONAL_MODULES.map(module => <label key={module} className="check-row"><input type="checkbox" name={`module_${module}`} defaultChecked={plan ? plan.modules.includes(module) : false}/> {MODULE_LABELS[module]}</label>)}
+      <label className="check-row"><input type="checkbox" name="whatsappReminders" defaultChecked={plan?.whatsappReminders ?? false}/> Promemoria WhatsApp</label></fieldset>
+    <label className="check-row"><input type="checkbox" name="active" defaultChecked={plan?.active ?? false}/> Piano in vendita</label>
     <button className="primary-button">{plan ? "Salva piano" : "Crea piano"}</button>
   </form>;
 }
