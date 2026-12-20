@@ -4,10 +4,11 @@ import { MODULE_LABELS } from "@/lib/business-settings";
 import { billingDetailsComplete, hasLiveStripeSubscription } from "@/lib/billing/checkout";
 import { getSubscription, listPlans } from "@/lib/billing/service";
 import { SUSPENSION_MESSAGES } from "@/lib/billing/state";
-import { billingConfigured } from "@/lib/billing/stripe";
+import { billingConfigured, vatConfigured } from "@/lib/billing/stripe";
 import { canBuyOnline, isPlanOnSale, parseSignupIntent } from "@/lib/public-plans";
 import { AppNav } from "../app-nav";
-import { openBillingPortal, saveBillingDetails, startCheckout } from "./actions";
+import { openBillingPortal, startCheckout } from "./actions";
+import { BillingForm } from "./billing-form";
 
 const euro = (cents: number | null) => cents == null ? null : new Intl.NumberFormat("it-IT", { style: "currency", currency: "EUR" }).format(cents / 100);
 const day = (value: Date | null) => value ? value.toLocaleDateString("it-IT", { timeZone: "Europe/Rome" }) : "—";
@@ -18,7 +19,7 @@ export default async function SubscriptionPage({ searchParams }: { searchParams:
   if (context.role !== "OWNER") redirect("/app/agenda");
   const query = await searchParams;
   const [sub, plans] = await Promise.all([getSubscription(context.businessId), listPlans(true)]);
-  const configured = billingConfigured();
+  const configured = billingConfigured() && vatConfigured();
   const current = plans.find(plan => plan.id === sub?.planId);
   const licence = context.licence;
   const live = hasLiveStripeSubscription(sub);
@@ -28,6 +29,8 @@ export default async function SubscriptionPage({ searchParams }: { searchParams:
   const intent = parseSignupIntent(query);
   const chosen = intent ? plans.find(plan => plan.code === intent.plan && isPlanOnSale(plan)) : undefined;
   const chosenBuyable = Boolean(chosen && intent && configured && !live && !free && canBuyOnline(chosen, intent.interval));
+  const trialNote = sub?.status === "trialing" && sub.trialEndsAt && licence.active && licence.kind === "trial" && licence.daysLeft >= 3
+    ? <p className="muted" data-testid="first-charge">La prova gratuita continua: primo addebito il {day(sub.trialEndsAt)}. Nessun addebito oggi.</p> : null;
   return <main className="dashboard-shell">{licence.active ? <AppNav businessName={context.businessName} role={context.role}/> : null}
     <section className="page-heading"><div><p className="eyebrow">Account</p><h1>Abbonamento</h1></div><p className="muted">Piano, pagamenti e dati di fatturazione di {context.businessName}.</p></section>
     {query.saved ? <p className="success-message">Dati di fatturazione salvati.</p> : null}
@@ -37,9 +40,9 @@ export default async function SubscriptionPage({ searchParams }: { searchParams:
     {chosen && intent ? <section className="panel chosen-plan-banner" data-testid="chosen-plan">
       <h2>Hai scelto {chosen.name} · {intent.interval === "year" ? "annuale" : "mensile"}</h2>
       {chosenBuyable ? (detailsOk
-        ? <form action={startCheckout}><input type="hidden" name="planId" value={chosen.id}/><input type="hidden" name="interval" value={intent.interval}/><button className="primary-button">Procedi al pagamento sicuro</button></form>
+        ? <><form action={startCheckout}><input type="hidden" name="planId" value={chosen.id}/><input type="hidden" name="interval" value={intent.interval}/><button className="primary-button">Procedi al pagamento sicuro</button></form>{trialNote}</>
         : <p className="muted">Compila i dati di fatturazione qui sotto: poi potrai procedere al pagamento.</p>)
-        : <p className="muted">L’acquisto online di questo piano non è disponibile ora: la prova gratuita è attiva, ti contatteremo per l’attivazione.</p>}
+        : <p className="muted">{free ? "La tua licenza è già attiva: non serve un abbonamento." : live ? "Hai già un abbonamento attivo: puoi gestirlo qui sotto." : "L’acquisto online di questo piano non è disponibile ora: la prova gratuita è attiva, ti contatteremo per l’attivazione."}</p>}
     </section> : null}
     {!licence.active ? <p className="error-message" role="alert"><strong>Licenza sospesa.</strong> {SUSPENSION_MESSAGES[licence.reason]}</p> : null}
 
@@ -57,27 +60,15 @@ export default async function SubscriptionPage({ searchParams }: { searchParams:
 
       <article className="panel">
         <h2>Dati di fatturazione</h2>
-        <form action={saveBillingDetails} className="compact-form stacked" data-testid="billing-form">
-          <label>Ragione sociale o nome<input name="billingName" defaultValue={sub?.billingName ?? context.businessName} required/></label>
-          <label>Partita IVA<input name="vatNumber" defaultValue={sub?.vatNumber ?? ""} inputMode="numeric" placeholder="11 cifre"/></label>
-          <label>Codice fiscale<input name="taxCode" defaultValue={sub?.taxCode ?? ""}/></label>
-          <label>Codice destinatario SDI<input name="sdiCode" defaultValue={sub?.sdiCode ?? ""} maxLength={7}/></label>
-          <label>PEC<input name="pec" type="email" defaultValue={sub?.pec ?? ""}/></label>
-          <label>Indirizzo<input name="billingAddress" defaultValue={sub?.billingAddress ?? ""} required/></label>
-          <label>Comune<input name="billingCity" defaultValue={sub?.billingCity ?? ""} required/></label>
-          <label>CAP<input name="billingPostalCode" defaultValue={sub?.billingPostalCode ?? ""} inputMode="numeric" required/></label>
-          {intent ? <><input type="hidden" name="piano" value={intent.plan}/><input type="hidden" name="intervallo" value={intent.interval}/></> : null}
-          <input type="hidden" name="billingCountry" value={sub?.billingCountry ?? "IT"}/>
-          <button className="primary-button">Salva dati di fatturazione</button>
-          <p className="muted">La fattura elettronica (SDI) viene emessa da Alpha Prenota con questi dati; Stripe invia la ricevuta del pagamento.</p>
-        </form>
+        <BillingForm intent={intent ? { plan: intent.plan, interval: intent.interval } : null} initial={{ billingName: sub?.billingName ?? context.businessName, vatNumber: sub?.vatNumber ?? "", taxCode: sub?.taxCode ?? "", sdiCode: sub?.sdiCode ?? "", pec: sub?.pec ?? "", billingAddress: sub?.billingAddress ?? "", billingCity: sub?.billingCity ?? "", billingPostalCode: sub?.billingPostalCode ?? "", billingCountry: sub?.billingCountry ?? "IT" }}/>
       </article>
     </section>
 
     {!free ? <section className="list-section">
       <h2>Piani</h2>
       {!configured ? <p className="error-message" data-testid="billing-not-configured">Pagamenti non configurati: l’acquisto online del piano non è ancora disponibile. Contatta l’assistenza Alpha Prenota.</p> : null}
-      {configured && !detailsOk ? <p className="muted">Compila i dati di fatturazione per scegliere un piano.</p> : null}
+      {configured && !detailsOk && !live ? <p className="error-message" data-testid="billing-details-missing">Completa prima i dati di fatturazione: poi i pulsanti “Abbonati” si attivano.</p> : null}
+      {configured && !live && detailsOk ? trialNote : null}
       {live ? <p className="muted">Per cambiare piano o disdire usa “Gestisci abbonamento”.</p> : null}
       <div className="data-list">{plans.map(plan => <article className="data-row" key={plan.id} data-testid="plan-card">
         <div><h3>{plan.name}{plan.id === current?.id ? " · piano attuale" : ""}</h3>
@@ -86,8 +77,8 @@ export default async function SubscriptionPage({ searchParams }: { searchParams:
           <p className="muted">{plan.maxStations ?? "Postazioni illimitate"}{plan.maxStations != null ? (plan.maxStations === 1 ? " postazione" : " postazioni") : ""} · {plan.maxStaff ?? "Staff illimitato"}{plan.maxStaff != null ? " staff" : ""} · {plan.modules.map(module => MODULE_LABELS[module]).join(", ") || "Funzioni base"}{plan.whatsappReminders ? " · Promemoria WhatsApp" : ""}</p>
         </div>
         {configured && !live ? <div className="button-row">
-          {plan.stripePriceMonthly ? <form action={startCheckout}><input type="hidden" name="planId" value={plan.id}/><input type="hidden" name="interval" value="month"/><button className="primary-button" disabled={!detailsOk}>Mensile</button></form> : null}
-          {plan.stripePriceYearly ? <form action={startCheckout}><input type="hidden" name="planId" value={plan.id}/><input type="hidden" name="interval" value="year"/><button className="ghost-button" disabled={!detailsOk}>Annuale</button></form> : null}
+          {plan.stripePriceMonthly ? <form action={startCheckout}><input type="hidden" name="planId" value={plan.id}/><input type="hidden" name="interval" value="month"/><button className="primary-button" disabled={!detailsOk} title={detailsOk ? undefined : "Completa prima i dati di fatturazione"}>Abbonati · {euro(plan.monthlyPriceCents)}/mese</button></form> : null}
+          {plan.stripePriceYearly ? <form action={startCheckout}><input type="hidden" name="planId" value={plan.id}/><input type="hidden" name="interval" value="year"/><button className="ghost-button" disabled={!detailsOk} title={detailsOk ? undefined : "Completa prima i dati di fatturazione"}>Abbonati · {euro(plan.yearlyPriceCents)}/anno</button></form> : null}
         </div> : null}
       </article>)}</div>
       {!plans.length ? <p className="muted">Nessun piano disponibile al momento.</p> : null}
